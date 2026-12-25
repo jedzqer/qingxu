@@ -116,18 +116,8 @@ class _TableBuilder extends MarkdownElementBuilder {
   ) => (element as _TableNode).table;
 }
 
-/// Both the structured comparison and ordinary Markdown use this layout.
+/// Lay out Markdown tables as a grid or stacked rows to fit the screen.
 class ReadingTable extends StatelessWidget {
-  ReadingTable({
-    super.key,
-    required List<String> columns,
-    required List<List<String>> rows,
-  }) : _cells = [
-         for (final row in [columns, ...rows])
-           [for (final value in row) TextSpan(text: value)],
-       ],
-       _align = List.filled(columns.length, TextAlign.start);
-
   const ReadingTable._rich(this._cells, this._align);
 
   final List<List<TextSpan>> _cells;

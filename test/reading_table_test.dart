@@ -66,13 +66,12 @@ void main() {
 
   testWidgets('纵向对比的标签等宽，长值换行仍留在同一列', (tester) async {
     const longValue = '沿途补水，松林里没有小卖部';
-    final table = ReadingTable(
-      columns: const ['物品', '什么时候用', '怎么选'],
-      rows: const [
-        ['水壶', longValue, '装满水再出发'],
-        ['薄外套', '起风时', '选轻便款'],
-      ],
-    );
+    final table = markdown('''
+| 物品 | 什么时候用 | 怎么选 |
+| --- | --- | --- |
+| 水壶 | $longValue | 装满水再出发 |
+| 薄外套 | 起风时 | 选轻便款 |
+''');
     for (final scale in [1.0, 1.8]) {
       await tester.pumpWidget(sample(table, width: 280, scale: scale));
       final start = tester.getTopLeft(find.text('水壶')).dx;
@@ -96,7 +95,7 @@ void main() {
     }
   });
 
-  testWidgets('空表安全忽略，只有表头的宽表格允许自然换行', (tester) async {
+  testWidgets('只有表头的宽表格允许自然换行', (tester) async {
     final table = markdown('''
 平台 | 功耗 | 启动速度 | 性能表现
 --- | --- | --- | ---
@@ -104,9 +103,7 @@ void main() {
     await tester.pumpWidget(sample(table, width: 230));
     expect(find.byType(Table), findsNothing);
     expect(find.text('性能表现'), findsOneWidget);
-    await tester.pumpWidget(
-      sample(ReadingTable(columns: const [], rows: const [])),
-    );
+    await tester.pumpWidget(sample(markdown('')));
     expect(find.byType(Table), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -132,14 +129,13 @@ x | y
     expect(find.text('后文'), findsOneWidget);
   });
 
-  testWidgets('结构化对比与 Markdown 共用相同的自适应排版', (tester) async {
-    final table = ReadingTable(
-      columns: const ['方案', '适用场景', '优点'],
-      rows: const [
-        ['购买材料', '希望快速补充材料的玩家', '省时省力'],
-        ['探索地图', '顺路探索的玩家', '不额外花费资金'],
-      ],
-    );
+  testWidgets('Markdown 表格在窄屏和宽屏间切换布局', (tester) async {
+    final table = markdown('''
+| 方案 | 适用场景 | 优点 |
+| --- | --- | --- |
+| 购买材料 | 希望快速补充材料的玩家 | 省时省力 |
+| 探索地图 | 顺路探索的玩家 | 不额外花费资金 |
+''');
     await tester.pumpWidget(sample(table, width: 240));
     expect(find.byType(Table), findsNothing);
     expect(find.text('购买材料'), findsOneWidget);

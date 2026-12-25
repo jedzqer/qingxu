@@ -7,6 +7,7 @@ enum AppTheme { system, light, dark }
 enum AppAccent { jade, blue, violet, rose, amber }
 
 class ChatPreferences {
+  static const defaultPersona = '你是一个 AI 助手。';
   static const maxPromptLength = 500;
 
   const ChatPreferences({
@@ -38,6 +39,8 @@ class ChatPreferences {
   final bool useInAppBrowser;
   final bool renderHtml;
   final String customPrompt;
+  String get persona =>
+      customPrompt.trim().isEmpty ? defaultPersona : customPrompt.trim();
   // The current user message counts as one turn. Zero keeps all history.
   final int contextTurns;
   final double? temperature;

@@ -41,7 +41,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('恢复默认偏好？'),
-        content: const Text('重置外观、聊天和回复偏好，包括自定义指令。模型、搜索工具和本地对话会保留。'),
+        content: const Text('重置外观、聊天和回复偏好，包括人设提示词。模型、搜索工具和本地对话会保留。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -311,11 +311,13 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _reply() {
     final prefs = _prefs;
-    return _section(Icons.auto_awesome_outlined, '回复设置', '自定义指令、上下文与温度', [
+    return _section(Icons.auto_awesome_outlined, '回复设置', '人设提示词、上下文与温度', [
       ListTile(
-        title: const Text('自定义指令'),
+        title: const Text('人设提示词'),
         subtitle: Text(
-          prefs.customPrompt.isEmpty ? '指定回答的语气、语言或格式' : '已启用，每次请求都会发送给模型',
+          prefs.customPrompt.trim().isEmpty
+              ? ChatPreferences.defaultPersona
+              : '已自定义，适用于所有对话',
         ),
         trailing: const Icon(Icons.edit_outlined),
         onTap: _editPrompt,
@@ -467,14 +469,16 @@ class _PromptDialogState extends State<_PromptDialog> {
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
-        title: const Text('自定义指令'),
+        title: const Text('人设提示词'),
         scrollable: true,
         content: SizedBox(
           width: 420,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('每次请求都会把指令发给所选模型服务，请勿填写敏感信息。留空即可关闭。'),
+              const Text(
+                '自定义助手的身份、语气或回答方式。留空使用默认人设。\n\n人设位于系统提示词开头，后面是排版和已启用的工具说明。每次请求都会发给所选模型服务，请勿填写敏感信息。',
+              ),
               const SizedBox(height: 16),
               TextFormField(
                 autofocus: true,
@@ -485,7 +489,7 @@ class _PromptDialogState extends State<_PromptDialog> {
                 maxLines: 6,
                 maxLength: ChatPreferences.maxPromptLength,
                 decoration: InputDecoration(
-                  hintText: '例如，先给结论，再用一个例子解释。',
+                  hintText: ChatPreferences.defaultPersona,
                   hintMaxLines: 3,
                   errorText: _failed ? '未能保存，请重试。' : null,
                 ),

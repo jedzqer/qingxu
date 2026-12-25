@@ -187,7 +187,8 @@ void main() {
     expect(store.settings.preferences.temperature, 1);
     await tap(tester, find.text('自定义温度'));
     expect(store.settings.preferences.temperature, isNull);
-    await tap(tester, find.text('自定义指令'));
+    await tap(tester, find.text('人设提示词'));
+    expect(find.text(ChatPreferences.defaultPersona), findsWidgets);
     await tester.enterText(find.byType(TextFormField), '  简明回答  ');
     await tap(tester, find.text('保存'));
     await tap(tester, find.text('模型设置'));
@@ -647,7 +648,7 @@ void main() {
     expect(store.settings.preferences.theme, AppTheme.system);
     expect(find.textContaining('未能保存偏好'), findsOneWidget);
     await tap(tester, find.text('回复设置'));
-    await tap(tester, find.text('自定义指令'));
+    await tap(tester, find.text('人设提示词'));
     await tester.enterText(find.byType(TextFormField), '使用中文');
     await tap(tester, find.text('保存'));
     expect(find.text('使用中文'), findsOneWidget);
@@ -655,6 +656,11 @@ void main() {
     store.fail = false;
     await tap(tester, find.text('保存'));
     expect(store.settings.preferences.customPrompt, '使用中文');
+    await tap(tester, find.text('人设提示词'));
+    await tester.enterText(find.byType(TextFormField), '   ');
+    await tap(tester, find.text('保存'));
+    expect(store.settings.preferences.persona, ChatPreferences.defaultPersona);
+    expect(find.text(ChatPreferences.defaultPersona), findsOneWidget);
   });
 }
 

@@ -43,9 +43,60 @@ void main() {
     onContextCompacted: compacted,
   );
 
-  test('联网或图片工具仅按本轮开关开放，开启只在末尾追加，旧工具名不能绕过开关', () async {
+  test('默认提示词和短问题能放入 600 token 的输入预算，组件示例可直接解析', () async {
+    final model = _ScriptedModel([]);
+    await generate(
+      model,
+      settings: const ApiSettings(
+        model: 'demo',
+        capabilities: ModelCapabilities(maxInputTokens: 600),
+      ),
+      history: const [ChatMessage(MessageRole.user, '如何准备徒步旅行？')],
+    );
+    final messages = model.requests.single;
+    expect(messages.last.text, '如何准备徒步旅行？');
+    final prompt = messages.first.text;
+    expect(prompt, startsWith('你是一个 AI 助手。\n\n【默认排版】'));
+    expect(prompt, isNot(contains('【离线 HTML】')));
+    expect(prompt, isNot(contains('【本轮联网搜索】')));
+    expect(parseReply(prompt).where((block) => block is! MarkdownBlock), [
+      isA<StepsBlock>(),
+      isA<MetricsBlock>(),
+      isA<NoticeBlock>(),
+      isA<DetailsBlock>(),
+      isA<QuestionBlock>(),
+    ]);
+  });
+
+  test('旧回复中未知组件仅发送可读内容，保留用户原文、受支持组件和代码示例', () async {
+    const unknown = '```qingxu\n{"type":"unknown","items":[["距离",12]]}\n```';
+    const notice = '```qingxu\n{"type":"notice","content":"带水"}\n```';
+    const example = '````markdown\n$unknown\n````';
+    const reply = '$unknown\n$notice\n$unknown\n$example';
+    const history = [
+      ChatMessage(MessageRole.user, unknown),
+      ChatMessage(MessageRole.assistant, reply),
+      ChatMessage(MessageRole.user, '继续'),
+    ];
+    final model = _ScriptedModel([]);
+    await generate(
+      model,
+      settings: const ApiSettings(model: 'demo'),
+      history: history,
+    );
+    final messages = model.requests.single;
+    expect(messages[1].text, unknown);
+    expect(messages[2].text, '距离\n\n12\n$notice\n距离\n\n12\n$example');
+    expect(history[1].text, reply);
+  });
+
+  test('人设在最前，按开关依次追加排版、组件、HTML、搜索，工具不能绕过开关', () async {
     final search = _Search();
-    final prefixes = <List<String>>[];
+    const prefs = ChatPreferences(
+      customPrompt: '  你是向导。\n请用中文。  ',
+      renderHtml: true,
+    );
+    final prefixes = <String>[];
     for (final settings in [
       configured.copyWith(searchEnabled: false),
       configured.copyWith(imageSearchEnabled: false),
@@ -55,13 +106,29 @@ void main() {
         if (!settings.canSearchImages)
           const ToolCall('phantom', 'image_search', '{"queries":["山"]}'),
       ]);
-      await generate(model, search: search, settings: settings);
+      await generate(
+        model,
+        search: search,
+        settings: settings.copyWith(preferences: prefs),
+      );
       final messages = model.requests.first;
-      prefixes.add([for (final m in messages.take(3)) m.text]);
-      expect(messages.last.text.startsWith('本轮问题'), isTrue);
-      expect(messages.last.text.contains('web_search'), settings.canSearch);
+      final prompt = messages.first.text;
+      expect(messages.first.role, MessageRole.system);
+      expect(prompt, startsWith('你是向导。\n请用中文。\n\n【默认排版】'));
+      expect(prompt, isNot(contains(ChatPreferences.defaultPersona)));
+      expect(prompt.indexOf('【可选组件】'), greaterThan(prompt.indexOf('【默认排版】')));
+      expect(
+        prompt.indexOf('【离线 HTML】'),
+        greaterThan(prompt.indexOf('【可选组件】')),
+      );
+      prefixes.add(prompt.split('\n\n【本轮联网搜索】').first);
+      expect(
+        messages.skip(1).map((m) => m.text),
+        conversation.map((m) => m.text),
+      );
+      expect(prompt.contains('web_search'), settings.canSearch);
       for (final token in ['图文混排', 'image_search', '"type":"image"']) {
-        expect(messages.last.text.contains(token), settings.canSearchImages);
+        expect(prompt.contains(token), settings.canSearchImages);
       }
       expect(model.names.first, [
         'get_local_time',
@@ -100,7 +167,10 @@ void main() {
     expect(search.imageRequests, [false]);
     expect(model.names.single, isEmpty);
     for (final word in ['图片', '配图', 'images', '不应发给模型']) {
-      expect(model.requests.single.last.text, isNot(contains(word)));
+      expect(
+        model.requests.single.map((m) => m.text).join(),
+        isNot(contains(word)),
+      );
     }
   });
 
@@ -348,7 +418,7 @@ void main() {
       onToolActivity: (_) {},
     );
     await run();
-    final prompt = model.requests.single.last.text;
+    final prompt = model.requests.single.first.text;
     expect(prompt, contains('未找到可用网页'));
     expect(prompt, contains('没有可用图片'));
     expect(prompt, isNot(contains('"type":"image"')));
@@ -404,12 +474,14 @@ void main() {
       expect(search.queries, ['查询景区']);
       expect(events, [results, '完成']);
       final messages = model.requests.single;
-      final prompt = messages.last.text;
+      final prompt = messages.first.text;
       expect(prompt, contains('图文混排'));
+      expect(prompt, isNot(contains('web_search')));
+      expect(prompt, isNot(contains('附件内容')));
       expect(prompt, contains('[1]'));
       expect(prompt, contains('"type":"image","id":1'));
       expect(messages.first.text, isNot(contains('开放时间')));
-      expect(messages.first.text, isNot(contains('图文混排')));
+      expect(messages.last.text, isNot(contains('图文混排')));
       expect(messages[2].text, contains('旧图'));
       expect(messages[2].text, isNot(contains('qingxu')));
       final turn = messages.last;
@@ -880,13 +952,18 @@ void main() {
         final messages = request['messages'] as List;
         expect(messages.first['role'], 'system');
         expect(messages.where((m) => m['role'] == 'system'), hasLength(1));
-        expect(messages.first['content'], contains('最多 3 列、6 行数据'));
-        expect(messages.first['content'], contains('每格不超过 12 个字'));
+        expect(
+          messages.first['content'],
+          contains(
+            '【默认排版】\n支持 Markdown 和代码高亮，请注明代码语言。\n'
+            '表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。\n\n【可选组件】',
+          ),
+        );
         expect(messages.first['content'], contains('可跳过'));
         for (final format in ['html-card', '```html 代码块', '@keyframes']) {
           expect(messages.first['content'], contains(format));
         }
-        expect(messages.first['content'], endsWith('请用中文回复。'));
+        expect(messages.first['content'], startsWith('请用中文回复。\n\n【默认排版】'));
         expect(messages[1], {'role': 'user', 'content': '现在几点？'});
       }
       final messages = requests.last['messages'] as List;
@@ -998,22 +1075,6 @@ void main() {
       expect(prompt, contains('```qingxu'));
       expect(prompt, isNot(contains('html-card')));
       expect(prompt, isNot(contains('```html 代码块')));
-      final examples = const LineSplitter()
-          .convert(prompt)
-          .where((line) => line.startsWith('{'));
-      final blocks = examples.map(
-        (line) => parseReply('```qingxu\n$line\n```').single,
-      );
-      expect(blocks, [
-        isA<StepsBlock>(),
-        isA<MetricsBlock>(),
-        isA<ProgressBlock>(),
-        isA<NoticeBlock>(),
-        isA<DetailsBlock>(),
-        isA<GroupBlock>(),
-        isA<ComparisonBlock>(),
-        isA<QuestionBlock>(),
-      ]);
     },
   );
 }

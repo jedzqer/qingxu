@@ -72,6 +72,23 @@ class _ReplyBodyState extends State<ReplyBody> {
     }
   }
 
+  // Only the layout changes. Survey answers still refer to the original
+  // block index, even when several preceding blocks share one card.
+  Iterable<(int, ReplyBlock, int)> get _sections sync* {
+    var start = 0;
+    while (start < _blocks.length) {
+      final first = _blocks[start];
+      var end = start + 1;
+      if (first is ReadingBlock) {
+        while (end < _blocks.length && _blocks[end] is ReadingBlock) {
+          end++;
+        }
+      }
+      yield (start, first, end);
+      start = end;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -149,7 +166,7 @@ class _ReplyBodyState extends State<ReplyBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (index, block) in _blocks.indexed) ...[
+        for (final (index, block, end) in _sections) ...[
           if (index != 0) const SizedBox(height: 18),
           MotionSwap(
             child: switch (block) {
@@ -167,21 +184,16 @@ class _ReplyBodyState extends State<ReplyBody> {
                 widget.renderHtml
                     ? ReplyHtml(block: block)
                     : markdown(block.code),
-              ReadingBlock() => ReadingComponent(
-                block: block,
+              ReadingBlock() => ReadingSection(
+                blocks: _blocks.sublist(index, end).cast<ReadingBlock>(),
                 markdown: markdown,
               ),
-              GroupBlock() => ReadingGroup(block: block, markdown: markdown),
               SearchImageBlock() => SearchFigure(
                 results: search,
                 id: block.id,
                 autoLoad: widget.autoLoadImages,
                 caption: block.caption,
                 onCopyLink: widget.onCopyLink,
-              ),
-              ComparisonBlock() => ReadingTable(
-                columns: block.columns,
-                rows: block.rows,
               ),
               QuestionBlock() => ReplyQuestions(
                 block: block,

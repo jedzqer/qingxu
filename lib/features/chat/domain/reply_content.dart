@@ -27,17 +27,9 @@ final class SearchImageBlock extends ReplyBlock {
   final String caption;
 }
 
-// Only these reading components can share a group. A group is
-// always one top-level block, so survey and search references stay stable.
 sealed class ReadingBlock extends ReplyBlock {
   const ReadingBlock(this.title);
   final String title;
-}
-
-final class GroupBlock extends ReplyBlock {
-  const GroupBlock(this.title, this.items);
-  final String title;
-  final List<ReadingBlock> items;
 }
 
 final class NoticeBlock extends ReadingBlock {
@@ -61,20 +53,9 @@ final class MetricsBlock extends ReadingBlock {
   final String caption;
 }
 
-final class ProgressBlock extends ReadingBlock {
-  const ProgressBlock(super.title, this.items);
-  final List<({String label, num percent})> items;
-}
-
 final class DetailsBlock extends ReadingBlock {
   const DetailsBlock(super.title, this.content);
   final String content;
-}
-
-final class ComparisonBlock extends ReplyBlock {
-  const ComparisonBlock({required this.columns, required this.rows});
-  final List<String> columns;
-  final List<List<String>> rows;
 }
 
 final class QuestionBlock extends ReplyBlock {
@@ -96,13 +77,47 @@ final class ChoiceQuestion {
 // Track ordinary code fences too: examples nested in a longer fence stay code.
 final _fences = RegExp(r'^ {0,3}(`+|~{3,})([^\r\n]*)', multiLine: true);
 
-List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
+List<ReplyBlock> parseReply(String text, {bool streaming = false}) =>
+    _parseReply(text, streaming: streaming);
+
+/// Avoid teaching the model unsupported formats from older replies. Keep
+/// supported components and ordinary code examples verbatim for follow-ups.
+String replyForHistory(String text) {
+  if (!text.contains('qingxu')) return text;
+  final output = StringBuffer();
+  var cursor = 0;
+  _parseReply(
+    text,
+    onFallback: (start, end, content) {
+      output.write(text.substring(cursor, start));
+      output.write(content);
+      cursor = end;
+    },
+  );
+  if (cursor == 0) return text;
+  output.write(text.substring(cursor));
+  return output.toString();
+}
+
+List<ReplyBlock> _parseReply(
+  String text, {
+  bool streaming = false,
+  void Function(int start, int end, String content)? onFallback,
+}) {
   final blocks = <ReplyBlock>[];
   var start = 0;
   String? fence;
   int? body;
+  var opening = 0;
   String? html;
   const formats = {'qingxu', 'html-card', 'html'};
+
+  void addComponent(ReplyBlock block, int end) {
+    if (block is MarkdownBlock) {
+      onFallback?.call(opening, end, block.text);
+    }
+    blocks.add(block);
+  }
 
   void markdownUntil(int end) {
     var content = text.substring(start, end);
@@ -119,7 +134,7 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
       if (body != null) {
         final source = text.substring(body, match.start);
         if (html == null) {
-          blocks.add(_decode(source));
+          addComponent(_decode(source), match.end);
         } else {
           blocks.add(
             HtmlBlock(
@@ -152,19 +167,18 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
     if (marker == '```' && formats.contains(info)) {
       html = info == 'qingxu' ? null : info;
       markdownUntil(match.start);
+      opening = match.start;
       body = match.end;
     }
   }
   if (body == null) {
     markdownUntil(text.length);
+  } else if (streaming) {
+    blocks.add(const PendingBlock());
+  } else if (html != null) {
+    blocks.add(MarkdownBlock('```html${text.substring(body)}'));
   } else {
-    blocks.add(
-      streaming
-          ? const PendingBlock()
-          : html != null
-          ? MarkdownBlock('```html${text.substring(body)}')
-          : _fallback(text.substring(body)),
-    );
+    addComponent(_fallback(text.substring(body)), text.length);
   }
   return blocks;
 }
@@ -179,25 +193,6 @@ ReplyBlock _decode(String source) {
         if (id is! int || id < 1) throw const FormatException();
         final caption = data['caption'];
         return SearchImageBlock(id, caption is String ? caption.trim() : '');
-      case 'group':
-        return GroupBlock(
-          _optional(data['title']),
-          _items(data['items'], 6).map((item) {
-            if (item is! Map) throw const FormatException();
-            return _readingBlock(item);
-          }).toList(),
-        );
-      case 'comparison':
-        final columns = _strings(data['columns'], 12);
-        final rows = _items(data['rows'], 100).map((row) {
-          final cells = _items(row, columns.length);
-          if (cells.length != columns.length) throw const FormatException();
-          return [
-            for (final cell in cells)
-              cell is num ? cell.toString() : _text(cell),
-          ];
-        }).toList();
-        return ComparisonBlock(columns: columns, rows: rows);
       case 'question':
         final questions = _items(data['questions'], 8).map((item) {
           if (item is! Map ||
@@ -279,31 +274,13 @@ ReadingBlock _readingBlock(Map data) {
         }),
         _optional(data['caption']),
       );
-    case 'progress':
-      return ProgressBlock(
-        title,
-        _rows(items, 12, (item) {
-          final row = _items(item, 2);
-          final value = row.elementAtOrNull(1);
-          final percent = value is num
-              ? value
-              : num.tryParse(_text(value).replaceFirst(RegExp(r'%$'), ''));
-          if (percent == null ||
-              !percent.isFinite ||
-              percent < 0 ||
-              percent > 100) {
-            throw const FormatException();
-          }
-          return (label: _text(row.first), percent: percent);
-        }),
-      );
     default:
       throw const FormatException();
   }
 }
 
-// Independent items can survive a malformed sibling. Tables and surveys
-// still require exact row/option positions and are validated as a whole.
+// Independent items can survive a malformed sibling. Surveys still require
+// exact option positions and are validated as a whole.
 List<T> _rows<T>(Object? items, int limit, T Function(Object?) decode) {
   final rows = <T>[];
   for (final item in _items(items, limit)) {
@@ -335,8 +312,10 @@ List<String> _strings(Object? value, int limit) {
   return items.map(_text).toList();
 }
 
-// Recover complete strings even when the stream stopped inside an object.
-final _values = RegExp(r'("(?:[^"\\]|\\.)*")(\s*:)?');
+// Recover complete strings and numbers even when the stream stopped inside an object.
+final _values = RegExp(
+  r'("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(\s*:)?',
+);
 
 MarkdownBlock _fallback(String source) {
   final raw = source.trim();
@@ -352,7 +331,12 @@ MarkdownBlock _fallback(String source) {
       skip = false;
     } else {
       try {
-        parts.add(_text(jsonDecode(match[1]!)));
+        final value = jsonDecode(match[1]!);
+        if (value is num) {
+          if (value.isFinite) parts.add(value.toString());
+        } else {
+          parts.add(_text(value));
+        }
       } on FormatException {
         continue;
       }
@@ -370,14 +354,6 @@ String readableReply(String text) => parseReply(text)
         SearchImageBlock() =>
           block.caption.isEmpty ? '[图片]' : '[图片：${block.caption}]',
         ReadingBlock() => _readableBlock(block),
-        GroupBlock() => [
-          if (block.title.isNotEmpty) block.title,
-          ...block.items.map(_readableBlock),
-        ].join('\n\n'),
-        ComparisonBlock() => [
-          block.columns,
-          ...block.rows,
-        ].map((row) => row.join('\t')).join('\n'),
         QuestionBlock() =>
           block.questions
               .map(
@@ -409,9 +385,6 @@ String _readableBlock(ReadingBlock block) => [
     MetricsBlock() => [
       for (final item in block.items) '${item.label}　${item.value}${item.unit}',
       if (block.caption.isNotEmpty) block.caption,
-    ],
-    ProgressBlock() => [
-      for (final item in block.items) '${item.label}　${item.percent}%',
     ],
   },
 ].join('\n');

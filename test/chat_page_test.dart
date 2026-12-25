@@ -11,6 +11,7 @@ import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 import 'package:qingxu/features/chat/presentation/conversation_sidebar.dart';
+import 'package:qingxu/features/chat/presentation/reading_components.dart';
 import 'package:qingxu/features/chat/presentation/reply_body.dart';
 import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
@@ -928,8 +929,64 @@ void main() {
     expect(clipboard, [isA<String>(), reply, reply]);
   });
 
+  testWidgets('流式追加的相邻组件共享卡片，已展开的说明保持原位且能独立收起', (tester) async {
+    const details = '''```qingxu
+{"type":"details","title":"补充说明","content":"带上水"}
+```''';
+    const notice = '''```qingxu
+{"type":"notice","content":"雨后路滑"}
+```''';
+    Future<void> show(String text, {bool streaming = true}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ReplyBody(
+                message: ChatMessage(MessageRole.assistant, text),
+                streaming: streaming,
+                nextMessage: null,
+                onSubmit: null,
+                onCopyLink: (_) {},
+                onOpenLink: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final sections = find.byType(ReadingSection);
+    final titles = find.text('补充说明');
+    await show(details);
+    await tester.tap(titles);
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(titles);
+    expect(find.text('带上水'), findsOneWidget);
+    await show('$details\n\n${notice.substring(0, 15)}');
+    expect(tester.widget<ReadingSection>(sections).blocks, hasLength(1));
+    const joined = '$details\n\n$notice\n$details';
+    await show(joined);
+    expect(tester.widget<ReadingSection>(sections).blocks, hasLength(3));
+    expect(tester.getTopLeft(titles.first), before);
+    expect(find.text('带上水'), findsOneWidget);
+    await tester.tap(titles.last);
+    await tester.pumpAndSettle();
+    expect(find.text('带上水'), findsNWidgets(2));
+    await show('$joined\n\n正文\n\n$notice', streaming: false);
+    expect(
+      tester.widgetList<ReadingSection>(sections).map((s) => s.blocks.length),
+      [3, 1],
+    );
+    expect(find.text('带上水'), findsNWidgets(2));
+    await tester.tap(titles.first);
+    await tester.pumpAndSettle();
+    expect(find.text('带上水'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final width in [320.0, 1050.0]) {
-    testWidgets('带时间的流程、组合指标与提醒适配主题和字号 $width', (tester) async {
+    testWidgets('带时间的流程、指标与提醒适配主题和字号 $width', (tester) async {
       final (chat, _) = await mount(
         tester,
         width: width,
@@ -947,11 +1004,10 @@ void main() {
 {"type":"steps","items":[["从湖边的旧书亭沿着木栈道出发","步行至桥边","16:00"],"折返"]}
 ```
 ```qingxu
-{"type":"group","items":[
-  {"type":"metrics","items":[["估计里程",12.5,"公里"],["路线难度","轻松"]]},
-  {"type":"progress","items":[["已完成",40]]},
-  {"type":"notice","level":"warning","content":"地面湿滑"}
-]}
+{"type":"metrics","items":[["估计里程",12.5,"公里"],["路线难度","轻松"]]}
+```
+```qingxu
+{"type":"notice","level":"warning","content":"地面湿滑"}
 ```'''),
             ],
           ),
@@ -959,6 +1015,12 @@ void main() {
       );
       chat.select('timeline');
       await tester.pumpAndSettle();
+      final card = find.byType(ReadingSection);
+      expect(card, findsOneWidget);
+      expect(
+        find.descendant(of: card, matching: find.byType(Divider)),
+        findsNWidgets(2),
+      );
       expect(find.text('1'), findsNothing);
       expect(find.text('2'), findsNothing);
       final time = find.text('16:00');
@@ -968,11 +1030,6 @@ void main() {
         find.byIcon(Icons.warning_amber_rounded),
       );
       expect(icon.color, scheme.primary);
-      final progress = tester.widget<LinearProgressIndicator>(
-        find.byType(LinearProgressIndicator),
-      );
-      expect(progress.color, scheme.primary);
-      expect(progress.value, .4);
       expect(find.text('地面湿滑'), findsOneWidget);
       final first = tester.getTopLeft(find.text('估计里程'));
       final second = tester.getTopLeft(find.text('路线难度'));
@@ -1122,7 +1179,7 @@ https://example.org/news
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('离线流程示例分批出现，步骤和组合内容不会暴露 JSON', (tester) async {
+  testWidgets('离线流程示例分批出现，步骤和指标不会暴露 JSON', (tester) async {
     final (chat, _) = await mount(tester);
     expect(chat.send('流程示例'), isTrue);
     await tester.pump();
@@ -1133,7 +1190,7 @@ https://example.org/news
     await tester.pumpAndSettle();
     expect(chat.busy, isFalse);
     expect(find.text('整理旅行相册'), findsOneWidget);
-    expect(find.text('60%'), findsOneWidget);
+    expect(find.text('已整理'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
     expect(find.text('相似的照片怎么选？'), findsOneWidget);
     expect(tester.takeException(), isNull);

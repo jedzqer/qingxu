@@ -5,10 +5,6 @@ const _notice = '''```qingxu
 {"type":"notice","level":"important","title":"注意","content":"请先备份。"}
 ```''';
 
-const _comparison = '''```qingxu
-{"type":"comparison","columns":["方案","适用场景"],"rows":[["步行","短途"],["骑行","长途"]]}
-```''';
-
 const _question = '''```qingxu
 {"type":"question","questions":[
   {"type":"single","title":"出行方式？","options":["步行","骑行"]},
@@ -17,45 +13,43 @@ const _question = '''```qingxu
 ```''';
 
 void main() {
-  test('组合只占一个位置，复制保留顺序、时间、数值和折叠正文', () {
-    const group = '''```qingxu
-{"type":"group","title":"步行计划","items":[
-  {"type":"metrics","items":[["路程",2.5,"公里"],["难度","轻松"]],"caption":"仅供参考"},
-  {"type":"steps","items":[["码头","向北走","16:00"],["木桥","休息"],"返回"]},
-  {"type":"progress","items":[["步行","75%"],["休息",25]]},
-  {"type":"notice","content":"带水"},
-  {"type":"details","title":"补充","content":"**穿防滑鞋**"}
-]}
+  test('独立组件复制时保留时间、数值和折叠正文', () {
+    const text = '''```qingxu
+{"type":"metrics","items":[["路程",2.5,"公里"],["难度","轻松"]],"caption":"仅供参考"}
+```
+```qingxu
+{"type":"steps","title":"步行计划","items":[["码头","向北走","16:00"],["木桥","休息"],"返回"]}
+```
+```qingxu
+{"type":"details","title":"补充","content":"**穿防滑鞋**"}
 ```''';
-    final text = '正文\n$group\n$_question';
-    final blocks = parseReply(text);
-    expect(blocks, [
-      isA<MarkdownBlock>(),
-      isA<GroupBlock>(),
-      isA<QuestionBlock>(),
-    ]);
-    expect((blocks[1] as GroupBlock).items, hasLength(5));
-    expect(readableReply(group), '''步行计划
-
-路程　2.5公里
+    expect(readableReply(text), '''路程　2.5公里
 难度　轻松
 仅供参考
 
+步行计划
 1. 16:00 码头 向北走
 2. 木桥 休息
 3. 返回
 
-步行　75%
-休息　25%
-
-带水
-
 补充
 **穿防滑鞋**''');
-    final partial = group.substring(0, group.indexOf('休息'));
+  });
+
+  test('旧消息中的未知组件只保留文字和数字，后续问卷位置不变', () {
+    const unknown = '''```qingxu
+{"type":"unknown","title":"步行计划","items":[{"type":"metrics","items":[["路程",2.5,"公里"]]}]}
+```''';
+    expect(parseReply('正文\n$unknown\n$_question'), [
+      isA<MarkdownBlock>(),
+      isA<MarkdownBlock>(),
+      isA<QuestionBlock>(),
+    ]);
+    expect(readableReply(unknown), '步行计划\n\n路程\n\n2.5\n\n公里');
+    final partial = unknown.substring(0, unknown.indexOf('公里'));
     expect(parseReply(partial, streaming: true).single, isA<PendingBlock>());
-    expect(readableReply(partial), contains('码头'));
-    expect(readableReply(partial), isNot(contains('"type"')));
+    expect(readableReply(partial), contains('路程'));
+    expect(replyForHistory(partial), readableReply(partial));
   });
 
   test('可省略提醒标题，未知级别回退为普通提示', () {
@@ -67,28 +61,14 @@ void main() {
     expect(readableReply(text), '提示正文');
   });
 
-  test('保留有效项目，忽略无效数据，不把越界比例画成有效数值', () {
+  test('保留有效项目，忽略无效数据', () {
     const text = '''```qingxu
 {"type":"metrics","items":[[],["负载",0],{},["路程"],["状态",null]]}
 ```
 ```qingxu
 {"type":"steps","items":[null,[""],["检查"],false]}
-```
-```qingxu
-{"type":"progress","items":[["甲",-1],["乙",0],["丙",100],["丁",101],["戊","NaN"],["己",1e400]]}
 ```''';
-    expect(readableReply(text), '负载　0\n\n1. 检查\n\n乙　0%\n丙　100%');
-  });
-
-  test('不嵌套组合，不在组内生成问卷、图片或 HTML', () {
-    for (final type in ['group', 'question', 'image', 'html']) {
-      final text =
-          '''```qingxu
-{"type":"group","title":"行程","items":[{"type":"$type","id":1,"items":[{"type":"notice","content":"出发"}]}]}
-```''';
-      expect(parseReply(text).single, isA<MarkdownBlock>());
-      expect(readableReply(text), contains('行程'));
-    }
+    expect(readableReply(text), '负载　0\n\n1. 检查');
   });
 
   test('HTML 只渲染完整的专用代码块', () {
@@ -138,23 +118,19 @@ void main() {
   test(
     'mixed blocks preserve order, CRLF, choices, and human-readable copying',
     () {
-      final text = '正文\n\n$_notice\n$_comparison\n补充\n$_question'.replaceAll(
-        '\n',
-        '\r\n',
-      );
+      final text = '正文\n\n$_notice\n补充\n$_question'.replaceAll('\n', '\r\n');
       final blocks = parseReply(text);
-      expect(blocks, hasLength(5));
+      expect(blocks, hasLength(4));
       expect((blocks.first as MarkdownBlock).text, '正文');
       expect((blocks[1] as NoticeBlock).content, '请先备份。');
-      expect((blocks[2] as ComparisonBlock).rows.last, ['骑行', '长途']);
-      expect((blocks[3] as MarkdownBlock).text, '补充');
+      expect((blocks[2] as MarkdownBlock).text, '补充');
       final questions = (blocks.last as QuestionBlock).questions;
       expect(questions.first.multiple, isFalse);
       expect(questions.last.multiple, isTrue);
       expect(questions.last.options, ['轻便', '省时']);
       expect(
         readableReply(text),
-        '正文\n\n注意\n请先备份。\n\n方案\t适用场景\n步行\t短途\n骑行\t长途\n\n补充\n\n出行方式？\n- 步行\n- 骑行\n\n偏好？\n- 轻便\n- 省时',
+        '正文\n\n注意\n请先备份。\n\n补充\n\n出行方式？\n- 步行\n- 骑行\n\n偏好？\n- 轻便\n- 省时',
       );
     },
   );
@@ -172,17 +148,6 @@ void main() {
     }
   });
 
-  test('comparisons also retain model-generated numeric values', () {
-    final text = _comparison
-        .replaceFirst('适用场景', '耗时')
-        .replaceFirst('"短途"', '2.5');
-    expect((parseReply(text).single as ComparisonBlock).rows.first, [
-      '步行',
-      '2.5',
-    ]);
-    expect(readableReply(text), contains('2.5'));
-  });
-
   test(
     'malformed or stopped blocks preserve readable text without controls',
     () {
@@ -198,10 +163,6 @@ void main() {
         expect(fallback, isNot(contains('single')));
         expect(fallback, isNot(contains('{')));
       }
-      expect(
-        parseReply(_comparison.replaceFirst(',"短途"', '')).single,
-        isA<MarkdownBlock>(),
-      );
       expect(parseReply('```qingxu\n{').single, isA<MarkdownBlock>());
       expect(readableReply('```qingxu\n请先备份。\n```'), '请先备份。');
     },

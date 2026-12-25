@@ -4,79 +4,62 @@ import 'package:flutter/material.dart';
 import '../domain/reply_content.dart';
 import 'motion_swap.dart';
 
-class ReadingGroup extends StatelessWidget {
-  const ReadingGroup({super.key, required this.block, required this.markdown});
-
-  final GroupBlock block;
-  final Widget Function(String) markdown;
-
-  @override
-  Widget build(BuildContext context) => _Surface(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (block.title.isNotEmpty) _Heading(block.title),
-        for (final (index, item) in block.items.indexed) ...[
-          if (index > 0) const Divider(height: 28),
-          ReadingComponent(block: item, markdown: markdown, grouped: true),
-        ],
-      ],
-    ),
-  );
-}
-
-class ReadingComponent extends StatelessWidget {
-  const ReadingComponent({
+class ReadingSection extends StatelessWidget {
+  const ReadingSection({
     super.key,
-    required this.block,
+    required this.blocks,
     required this.markdown,
-    this.grouped = false,
   });
 
-  final ReadingBlock block;
+  final List<ReadingBlock> blocks;
   final Widget Function(String) markdown;
-  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
-    final block = this.block;
+    final scheme = Theme.of(context).colorScheme;
+    final framed =
+        blocks.length > 1 ||
+        blocks.first is NoticeBlock ||
+        blocks.first is MetricsBlock;
+    // Keep the inset and widget tree stable as the next item streams in.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: framed ? scheme.primary.withValues(alpha: .055) : null,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (index, block) in blocks.indexed) ...[
+              if (index > 0) Divider(height: 28, color: scheme.outlineVariant),
+              _component(index, block),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _component(int index, ReadingBlock block) {
     Widget titled(Widget child) => SelectionArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [if (block.title.isNotEmpty) _Heading(block.title), child],
       ),
     );
-    final content = switch (block) {
+    return switch (block) {
       DetailsBlock() => _Details(
-        key: ValueKey((block.title, block.content)),
+        key: ValueKey((index, block.title, block.content)),
         title: block.title,
         child: markdown(block.content),
       ),
       NoticeBlock() => _Notice(block: block, child: markdown(block.content)),
       StepsBlock() => titled(_Steps(block)),
       MetricsBlock() => titled(_Metrics(block)),
-      ProgressBlock() => titled(_Progress(block)),
     };
-    if (!grouped && (block is NoticeBlock || block is MetricsBlock)) {
-      return _Surface(child: content);
-    }
-    return content;
   }
-}
-
-class _Surface extends StatelessWidget {
-  const _Surface({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.primary.withValues(alpha: .055),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: child,
-  );
 }
 
 const _title = TextStyle(
@@ -343,48 +326,6 @@ class _Metrics extends StatelessWidget {
           ],
         );
       },
-    );
-  }
-}
-
-class _Progress extends StatelessWidget {
-  const _Progress(this.block);
-  final ProgressBlock block;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, item) in block.items.indexed) ...[
-          if (index > 0) const SizedBox(height: 14),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(item.label, style: const TextStyle(fontSize: 16)),
-              Text(
-                '${item.percent}%',
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-          const SizedBox(height: 7),
-          ExcludeSemantics(
-            child: LinearProgressIndicator(
-              value: item.percent / 100,
-              color: scheme.primary,
-              backgroundColor: scheme.primary.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(4),
-              minHeight: 4,
-              stopIndicatorRadius: 0,
-              trackGap: 0,
-            ),
-          ),
-        ],
-      ],
     );
   }
 }
