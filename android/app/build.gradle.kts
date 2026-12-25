@@ -29,11 +29,23 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            val directory = File(System.getProperty("user.home"), ".android/qingxu-release")
+            storeFile = directory.resolve("qingxu.p12")
+            storeType = "PKCS12"
+            keyAlias = "qingxu"
+            val passFile = directory.resolve("store-pass.txt")
+            if (passFile.isFile) {
+                storePassword = passFile.readText().trim()
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
