@@ -102,6 +102,94 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _editThinking() async {
+    final settings = _chat.settings;
+    final levels = settings.thinkingLevels;
+    var enabled = settings.useThinking;
+    var index = levels.indexOf(settings.preferredLevel ?? ThinkingEffort.none);
+    final capabilities = await showDialog<ModelCapabilities>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          scrollable: true,
+          title: const Text('思考设置'),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('启用思考'),
+                  value: enabled,
+                  onChanged: (v) => refresh(() => enabled = v),
+                ),
+                if (levels.isNotEmpty && enabled) ...[
+                  Text('思考级别 · ${levels[index].title}（${levels[index].label}）'),
+                  if (levels.length > 1) ...[
+                    Slider(
+                      value: index.toDouble(),
+                      max: levels.length - 1.0,
+                      divisions: levels.length - 1,
+                      label: levels[index].title,
+                      onChanged: (v) => refresh(() => index = v.round()),
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (var i = 0; i < levels.length; i++)
+                          TextButton(
+                            onPressed: () => refresh(() => index = i),
+                            child: Text(levels[i].title),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                context,
+                settings.capabilities.copyWith(
+                  thinkingEnabled: enabled,
+                  effort: index < 0 ? null : levels[index],
+                ),
+              ),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || capabilities == null || settings != _chat.settings) return;
+    final saved = await _chat.saveSettings(
+      settings.copyWith(
+        capabilities: capabilities,
+        profiles: [
+          for (final p in settings.profiles)
+            if (p.model == settings.model &&
+                p.format == settings.format &&
+                p.baseUrl == settings.baseUrl &&
+                p.apiKey == settings.apiKey)
+              p.copyWith(capabilities: capabilities)
+            else
+              p,
+        ],
+      ),
+    );
+    if (mounted && !saved) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('未能保存思考设置，请重试。')));
+    }
+  }
+
   Future<void> _toggleSearch() async {
     final settings = _chat.settings;
     if (!settings.hasSearchKey) {
@@ -528,6 +616,22 @@ class _ChatPageState extends State<ChatPage> {
                       onSettings: () => showSearchSettings(context, _chat),
                     ),
                   ),
+                  if (_chat.settings.capabilities.reasoning)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: IconButton(
+                        tooltip: '思考设置',
+                        isSelected: _chat.settings.useThinking,
+                        selectedIcon: Icon(
+                          Icons.psychology,
+                          color: scheme.primary,
+                        ),
+                        icon: const Icon(Icons.psychology_outlined),
+                        onPressed: _chat.busy || _picking
+                            ? null
+                            : _editThinking,
+                      ),
+                    ),
                   Expanded(
                     child: TextField(
                       controller: _input,

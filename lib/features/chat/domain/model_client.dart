@@ -3,8 +3,8 @@ import 'dart:async';
 import 'chat_models.dart';
 
 // Public catalogs must never receive credentials, conversation text or model IDs.
-typedef ModelCapabilityLoader = Future<Map<String, ModelCapabilities>> Function(
-  String providerId,
+typedef CapabilityCatalog = Map<String, Map<String, ModelCapabilities>>;
+typedef ModelCapabilityLoader = Future<CapabilityCatalog> Function(
   ChatCancellation cancellation,
 );
 

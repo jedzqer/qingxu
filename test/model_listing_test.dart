@@ -110,7 +110,7 @@ void main() {
         expect(unknown.vision || unknown.tools || unknown.reasoning, isFalse);
         expect(models['a']!.vision, isTrue);
         expect(models['a']!.reasoning, isTrue);
-        expect(models['a']!.thinkingEnabled, isFalse);
+        expect(models['a']!.thinkingEnabled, isTrue);
         expect(models['a']!.tools, !gemini && !anthropic);
         expect(models['a']!.maxOutputTokens, 1024);
         expect(models['a']!.maxInputTokens, gemini || anthropic ? 8192 : null);

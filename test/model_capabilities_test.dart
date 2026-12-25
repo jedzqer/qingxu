@@ -46,7 +46,13 @@ void main() {
               'input': ['image'],
             },
             'reasoning': true,
-            'thinkingEnabled': true,
+            'reasoning_options': [
+              {'type': 'toggle'},
+              {
+                'type': 'effort',
+                'values': ['low', 'high', 'max', 'unexpected', 'high'],
+              },
+            ],
             'tool_call': true,
             'limit': {'context': 8192, 'input': 6144, 'output': 2048},
           },
@@ -78,7 +84,19 @@ void main() {
     expect(catalog['openai']!.keys, ['sample']);
     final sample = catalog['openai']!['sample']!;
     expect(sample.vision && sample.reasoning && sample.tools, isTrue);
-    expect(sample.thinkingEnabled, isFalse);
+    expect(sample.thinkingEnabled, isTrue);
+    expect(sample.efforts, [
+      ThinkingEffort.low,
+      ThinkingEffort.high,
+      ThinkingEffort.max,
+    ]);
+    final manual = sample.copyWith(
+      thinkingEnabled: false,
+      manualEfforts: true,
+      efforts: [ThinkingEffort.high],
+    );
+    expect(manual.supplement(sample).thinkingEnabled, isFalse);
+    expect(manual.supplement(sample).efforts, [ThinkingEffort.high]);
     expect(sample.contextLength, 8192);
     expect(sample.maxInputTokens, 6144);
     expect(sample.maxOutputTokens, 2048);
@@ -91,9 +109,24 @@ void main() {
     expect(() => parseModelCatalog({}), throwsFormatException);
   });
 
+  test('按地址、上游和完整 ID 匹配，同名冲突时保留原设置', () {
+    const original = ModelCapabilities(contextLength: 8000);
+    const gateway = ModelCapabilities(contextLength: 4000);
+    const catalog = {
+      'proxy': {'gpt-test': gateway, 'shared': gateway, 'same': original},
+      'openai': {'gpt-test': original, 'shared': original, 'same': original},
+    };
+    expect(catalog.lookup('gpt-test', provider: 'proxy'), gateway);
+    expect(catalog.lookup('gpt-test'), original);
+    expect(catalog.lookup('openai/shared'), original);
+    expect(catalog.lookup('shared'), isNull);
+    expect(catalog.lookup('same'), original);
+    expect(catalog.lookup('gpt-test-extra'), isNull);
+  });
+
   test('取消后不下载目录', () async {
     await expectLater(
-      fetchModelCapabilities('openai', ChatCancellation()..stop()),
+      fetchModelCapabilities(ChatCancellation()..stop()),
       throwsA(isA<RequestStopped>()),
     );
   });
@@ -105,6 +138,9 @@ void main() {
         const ModelCapabilities(
           reasoning: true,
           thinkingEnabled: true,
+          manualEfforts: true,
+          efforts: [ThinkingEffort.low, ThinkingEffort.max],
+          effort: ThinkingEffort.max,
           maxInputTokens: 6000,
           extras: {'futureFlag': true},
         ).supplement(
@@ -133,6 +169,8 @@ void main() {
     final active = other.choose(other.current!, 'alpha');
     expect(active.canUseTools, isFalse);
     expect(active.useThinking, isTrue);
+    expect(active.thinkingLevel, ThinkingEffort.max);
+    expect(active.capabilities.manualEfforts, isTrue);
     for (final capabilities in [
       restored.capabilities,
       restored.profiles.first.capabilities,

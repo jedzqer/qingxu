@@ -6,16 +6,12 @@ import 'dart:typed_data';
 
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
-import '../domain/model_providers.dart';
-
-typedef _Catalog = Map<String, Map<String, ModelCapabilities>>;
 
 // Cache only the compact, public subset, never a provider configuration.
-_Catalog? _cache;
+CapabilityCatalog? _cache;
 final _age = Stopwatch();
 
-Future<Map<String, ModelCapabilities>> fetchModelCapabilities(
-  String providerId,
+Future<CapabilityCatalog> fetchModelCapabilities(
   ChatCancellation cancellation,
 ) async {
   cancellation.check();
@@ -45,10 +41,10 @@ Future<Map<String, ModelCapabilities>> fetchModelCapabilities(
       client.close(force: true);
     }
   }
-  return _cache![providerId] ?? const {};
+  return _cache!;
 }
 
-Future<_Catalog> _download(
+Future<CapabilityCatalog> _download(
   HttpClient client,
   ChatCancellation cancellation,
 ) async {
@@ -73,12 +69,19 @@ Future<_Catalog> _download(
 
 /// Match provider and model identifiers verbatim. Discard all remote URLs,
 /// prices, prose and other metadata we cannot apply to local model settings.
-Map<String, Map<String, ModelCapabilities>> parseModelCatalog(Object? payload) {
+CapabilityCatalog parseModelCatalog(Object? payload) {
   if (payload is! Map) throw const FormatException();
   final catalog = <String, Map<String, ModelCapabilities>>{};
-  for (final preset in ProviderPreset.all) {
-    final provider = payload[preset.id];
-    if (provider is! Map || provider['id'] != preset.id) continue;
+  for (final entry in payload.entries) {
+    final key = entry.key;
+    final provider = entry.value;
+    if (key is! String ||
+        key.isEmpty ||
+        key.length > 512 ||
+        provider is! Map ||
+        provider['id'] != key) {
+      continue;
+    }
     final rows = provider['models'];
     if (rows is! Map) continue;
     final models = <String, ModelCapabilities>{};
@@ -97,7 +100,15 @@ Map<String, Map<String, ModelCapabilities>> parseModelCatalog(Object? payload) {
       final limit = row['limit'];
       int? tokens(String key) =>
           ModelCapabilities.tokenLimit(limit is Map ? limit[key] : null);
+      final options = row['reasoning_options'];
+      final effort = options is List
+          ? options
+                .whereType<Map>()
+                .where((option) => option['type'] == 'effort')
+                .firstOrNull
+          : null;
       models[id] = ModelCapabilities(
+        efforts: ThinkingEffort.parse(effort?['values']),
         vision: inputs is List && inputs.contains('image'),
         reasoning: row['reasoning'] == true,
         tools: row['tool_call'] == true,
@@ -106,8 +117,8 @@ Map<String, Map<String, ModelCapabilities>> parseModelCatalog(Object? payload) {
         maxOutputTokens: tokens('output'),
       );
     }
-    if (models.isNotEmpty) catalog[preset.id] = Map.unmodifiable(models);
+    if (models.isNotEmpty) catalog[key] = Map.unmodifiable(models);
   }
   if (catalog.isEmpty) throw const FormatException();
-  return catalog;
+  return Map.unmodifiable(catalog);
 }

@@ -130,12 +130,17 @@ class LocalChatStore implements ChatStore {
         'tools',
         'reasoning',
         'thinkingEnabled',
+        'efforts',
+        'manualEfforts',
+        'effort',
       }),
       vision: flags['vision'] == true,
       tools: flags['tools'] == true,
       reasoning: flags['reasoning'] == true,
-      thinkingEnabled:
-          flags['reasoning'] == true && flags['thinkingEnabled'] == true,
+      thinkingEnabled: flags['thinkingEnabled'] != false,
+      manualEfforts: flags['manualEfforts'] == true,
+      efforts: ThinkingEffort.parse(flags['efforts']),
+      effort: ThinkingEffort.values.asNameMap()[flags['effort']],
     );
   }
 
@@ -148,6 +153,10 @@ class LocalChatStore implements ChatStore {
     'tools': value.tools,
     'reasoning': value.reasoning,
     'thinkingEnabled': value.thinkingEnabled,
+    if (value.manualEfforts) 'manualEfforts': true,
+    if (value.efforts.isNotEmpty)
+      'efforts': value.efforts.map((e) => e.value).toList(),
+    'effort': ?value.effort?.name,
   };
 
   ApiFormat _format(Object? name) => name == null

@@ -540,10 +540,12 @@ void main() {
         }
         await response.close();
       });
-      for (final (supports, enabled) in [
-        (true, false),
-        (false, true),
-        (true, true),
+      for (final (supports, enabled, custom) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (true, true, true),
+        (true, false, true),
       ]) {
         final received = StringBuffer();
         await ChatEngine(const OpenAiChatClient(), const [
@@ -551,12 +553,18 @@ void main() {
         ]).generate(
           settings: ApiSettings(
             baseUrl: 'http://127.0.0.1:${server.port}/v1',
-            model: 'mock',
+            model: custom && format == ApiFormat.chatCompletions
+                ? 'deepseek-v4-pro'
+                : 'mock',
             format: format,
             toolsEnabled: enabled,
             capabilities: ModelCapabilities(
               reasoning: supports,
               thinkingEnabled: enabled,
+              efforts: custom
+                  ? const [ThinkingEffort.low, ThinkingEffort.high]
+                  : const [],
+              effort: custom ? ThinkingEffort.low : null,
               tools: supports,
             ),
             preferences: const ChatPreferences(temperature: 0.5),
@@ -575,11 +583,34 @@ void main() {
         );
         final config = (body['generationConfig'] ?? body) as Map;
         expect(config['temperature'], active ? null : 0.5);
+        if (custom) {
+          switch (format) {
+            case ApiFormat.chatCompletions:
+              expect(config['thinking'], {
+                'type': active ? 'enabled' : 'disabled',
+              });
+              expect(config['reasoning_effort'], active ? 'low' : null);
+            case ApiFormat.responses:
+              expect(config['reasoning'], active ? {'effort': 'low'} : null);
+            case ApiFormat.anthropic:
+              expect(config['thinking'], active ? {'type': 'adaptive'} : null);
+              expect(
+                config['output_config'],
+                active ? {'effort': 'low'} : null,
+              );
+            case ApiFormat.gemini:
+              expect(
+                config['thinkingConfig'],
+                active ? {'thinkingLevel': 'LOW'} : null,
+              );
+          }
+          continue;
+        }
         switch (format) {
           case ApiFormat.chatCompletions:
-            expect(config['reasoning_effort'], active ? 'medium' : null);
+            expect(config['reasoning_effort'], isNull);
           case ApiFormat.responses:
-            expect(config['reasoning'], active ? {'effort': 'medium'} : null);
+            expect(config['reasoning'], isNull);
           case ApiFormat.anthropic:
             expect(
               config['thinking'],

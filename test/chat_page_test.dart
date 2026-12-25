@@ -40,6 +40,69 @@ void main() {
     return (chat, store);
   }
 
+  for (final width in [320.0, 960.0]) {
+    testWidgets('输入框按当前模型显示思考档位并保存选择 $width', (tester) async {
+      final (chat, store) = await mount(tester, width: width);
+      expect(find.byTooltip('思考设置'), findsNothing);
+      await chat.saveSettings(
+        chat.settings.copyWith(
+          profiles: const [
+            ApiProfile(
+              name: '测试',
+              baseUrl: ApiSettings.demoUrl,
+              model: 'mock',
+              apiKey: '',
+              capabilities: ModelCapabilities(reasoning: true),
+            ),
+            ApiProfile(
+              name: '测试',
+              baseUrl: ApiSettings.demoUrl,
+              model: 'other',
+              apiKey: '',
+              capabilities: ModelCapabilities(reasoning: true),
+            ),
+          ],
+          capabilities: const ModelCapabilities(
+            reasoning: true,
+            efforts: [
+              ThinkingEffort.low,
+              ThinkingEffort.high,
+              ThinkingEffort.max,
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('思考设置'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Slider>(find.byType(Slider)).divisions, 2);
+      expect(find.text('Medium'), findsNothing);
+      await tester.drag(find.byType(Slider), const Offset(200, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(store.settings.thinkingLevel, ThinkingEffort.max);
+      await tester.tap(find.byTooltip('思考设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('启用思考'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(store.settings.useThinking, isFalse);
+      expect(store.settings.preferredLevel, ThinkingEffort.max);
+      expect(
+        store.settings.profiles.first.capabilities.effort,
+        ThinkingEffort.max,
+      );
+      expect(
+        store.settings.profiles.first.capabilities.thinkingEnabled,
+        isFalse,
+      );
+      expect(store.settings.profiles.last.capabilities.thinkingEnabled, isTrue);
+      expect(store.settings.profiles.last.capabilities.effort, isNull);
+    });
+  }
+
   List<Conversation> examples() => [
     Conversation(
       id: 'a',
@@ -382,7 +445,7 @@ void main() {
       isTrue,
     );
     expect(store.settings.capabilities.reasoning, isTrue);
-    expect(store.settings.useThinking, isFalse);
+    expect(store.settings.useThinking, isTrue);
     expect(store.settings.canUseTools, isFalse);
     expect(store.settings.apiKey, isEmpty);
     expect((await chat.importModels([old, added, active])).updated, 0);

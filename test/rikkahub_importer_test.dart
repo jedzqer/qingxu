@@ -282,7 +282,12 @@ void main() {
       false,
       false,
     ]);
-    expect(profiles.every((p) => !p.capabilities.thinkingEnabled), isTrue);
+    expect(
+      profiles.every(
+        (p) => p.capabilities.thinkingEnabled == p.capabilities.reasoning,
+      ),
+      isTrue,
+    );
     expect(profiles.every((p) => !p.toolsEnabled), isTrue);
   });
 

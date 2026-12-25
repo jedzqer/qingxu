@@ -145,20 +145,37 @@ class _ProviderEditorState extends State<_ProviderEditor> {
 
   Future<void> _supplement(ProviderPreset? preset) async {
     FocusScope.of(context).unfocus();
-    final provider = preset ?? await _chooseCatalog(context);
-    if (!mounted || provider == null) return;
-    final updates = await showDialog<Map<String, ModelCapabilities>>(
+    final catalog = await showDialog<CapabilityCatalog>(
       context: context,
       useRootNavigator: false,
-      builder: (_) => _CapabilityPreview(
-        provider: provider,
-        models: _capabilities,
-        load: widget.chat.loadCapabilities!,
-      ),
+      builder: (_) => _CapabilityDownload(widget.chat.loadCapabilities!),
     );
-    if (mounted && updates != null) {
-      setState(() => _capabilities.addAll(updates));
-    }
+    if (!mounted || catalog == null) return;
+    var updated = 0;
+    var unmatched = 0;
+    setState(() {
+      _capabilities.updateAll((id, current) {
+        final metadata = catalog.lookup(id, provider: preset?.id);
+        if (metadata == null) {
+          unmatched++;
+          return current;
+        }
+        final next = current.supplement(metadata);
+        if (next.metadata == current.metadata) return current;
+        updated++;
+        return next;
+      });
+    });
+    final message = [
+      if (updated > 0)
+        '已补全 $updated 个模型，保存设置后生效。'
+      else if (unmatched < _capabilities.length)
+        '已匹配的模型无需补充。',
+      if (unmatched > 0) '$unmatched 个模型未找到明确匹配，已保留原设置。',
+    ].join();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _save() async {
@@ -339,8 +356,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                             : (v) => setCapabilities(
                                 capabilities.copyWith(
                                   reasoning: v,
-                                  thinkingEnabled:
-                                      v && capabilities.thinkingEnabled,
+                                  thinkingEnabled: v,
                                 ),
                               ),
                       ),
@@ -367,6 +383,47 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                               capabilities.copyWith(thinkingEnabled: v),
                             ),
                     ),
+                  if (capabilities.reasoning) ...[
+                    const Text('支持的思考级别'),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final level in ThinkingEffort.values)
+                          FilterChip(
+                            label: Text(level.title),
+                            selected: capabilities.efforts.contains(level),
+                            onSelected: _saving
+                                ? null
+                                : (selected) {
+                                    final levels = capabilities.efforts.toSet();
+                                    if (selected) {
+                                      levels.add(level);
+                                    } else {
+                                      levels.remove(level);
+                                    }
+                                    setCapabilities(
+                                      capabilities.copyWith(
+                                        efforts: ThinkingEffort.values
+                                            .where(levels.contains)
+                                            .toList(),
+                                        manualEfforts: true,
+                                      ),
+                                    );
+                                  },
+                          ),
+                      ],
+                    ),
+                    const Text('按服务商文档勾选。None 表示支持显式关闭思考。'),
+                    if (capabilities.manualEfforts)
+                      TextButton(
+                        onPressed: _saving
+                            ? null
+                            : () => setCapabilities(
+                                capabilities.copyWith(manualEfforts: false),
+                              ),
+                        child: const Text('允许下次从目录更新级别'),
+                      ),
+                  ],
                   if (capabilities.tools &&
                       _format != ApiFormat.chatCompletions)
                     const Text('当前仅 Chat Completions 协议可调用工具。'),
@@ -585,7 +642,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                 ),
                 Text(
                   provider == null
-                      ? '自定义服务可手动选择参考目录。仅在本机按模型 ID 匹配，不更改连接设置。'
+                      ? '在本机按模型 ID 自动匹配，不上传密钥和模型名称。自定义服务的限制可能不同，请核对后保存。'
                       : '下载公开目录，在本机匹配 ${provider.name} 的模型，不上传密钥和模型名称。',
                   style: theme.textTheme.bodySmall,
                 ),

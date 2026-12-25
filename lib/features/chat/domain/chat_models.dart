@@ -83,25 +83,51 @@ class ImportedBackup {
 
 enum ApiFormat { chatCompletions, responses, anthropic, gemini }
 
-// Capabilities describe one model. Importing support for a feature never
-// authorizes local tools or asks a provider to incur extra thinking costs.
+enum ThinkingEffort {
+  none('关闭思考'),
+  standard('默认'),
+  minimal('最低'),
+  low('低'),
+  medium('中'),
+  high('高'),
+  xhigh('超高'),
+  max('最高');
+
+  const ThinkingEffort(this.label);
+  final String label;
+
+  String get value => this == standard ? 'default' : name;
+  String get title => value[0].toUpperCase() + value.substring(1);
+
+  static List<ThinkingEffort> parse(Object? raw) => raw is List
+      ? List.unmodifiable(values.where((level) => raw.contains(level.value)))
+      : const [];
+}
+
 class ModelCapabilities {
   const ModelCapabilities({
     this.vision = false,
     this.reasoning = false,
     this.tools = false,
-    this.thinkingEnabled = false,
+    bool? thinkingEnabled,
+    this.efforts = const [],
+    this.manualEfforts = false,
+    this.effort,
     this.contextLength,
     this.maxInputTokens,
     this.maxOutputTokens,
     this.extras = const {},
-  }) : legacy = false;
+  }) : thinkingEnabled = reasoning && (thinkingEnabled ?? true),
+       legacy = false;
 
   const ModelCapabilities.legacy({required this.tools})
     : legacy = true,
       vision = false,
       reasoning = false,
       thinkingEnabled = false,
+      efforts = const [],
+      manualEfforts = false,
+      effort = null,
       contextLength = null,
       maxInputTokens = null,
       maxOutputTokens = null,
@@ -112,6 +138,9 @@ class ModelCapabilities {
   final bool reasoning;
   final bool tools;
   final bool thinkingEnabled;
+  final List<ThinkingEffort> efforts;
+  final bool manualEfforts;
+  final ThinkingEffort? effort;
 
   // Some providers cap input separately from the combined context window.
   // Unknown limits must not become an implicit zero when restoring a profile.
@@ -128,6 +157,9 @@ class ModelCapabilities {
     bool? reasoning,
     bool? tools,
     bool? thinkingEnabled,
+    List<ThinkingEffort>? efforts,
+    bool? manualEfforts,
+    ThinkingEffort? effort,
     int? contextLength,
     int? maxInputTokens,
     int? maxOutputTokens,
@@ -138,7 +170,10 @@ class ModelCapabilities {
     tools: tools ?? this.tools,
     thinkingEnabled:
         (reasoning ?? this.reasoning) &&
-        (thinkingEnabled ?? this.thinkingEnabled),
+        (thinkingEnabled ?? (!this.reasoning || this.thinkingEnabled)),
+    efforts: efforts ?? this.efforts,
+    manualEfforts: manualEfforts ?? this.manualEfforts,
+    effort: effort ?? this.effort,
     contextLength: replaceLimits
         ? contextLength
         : contextLength ?? this.contextLength,
@@ -249,6 +284,42 @@ class ApiSettings {
       format == ApiFormat.chatCompletions && toolsEnabled && capabilities.tools;
   bool get useThinking =>
       capabilities.reasoning && capabilities.thinkingEnabled;
+
+  bool get isDeepSeek =>
+      format == ApiFormat.chatCompletions &&
+      (Uri.tryParse(baseUrl)?.host == 'api.deepseek.com' ||
+          model.toLowerCase().split('/').last.startsWith('deepseek-'));
+
+  List<ThinkingEffort> get thinkingLevels {
+    if (!capabilities.reasoning) return const [];
+
+    return capabilities.efforts.where((v) => v != ThinkingEffort.none).toList();
+  }
+
+  ThinkingEffort? get thinkingLevel => useThinking ? preferredLevel : null;
+
+  ThinkingEffort? get preferredLevel {
+    final levels = thinkingLevels;
+    for (final level in [
+      capabilities.effort,
+      ThinkingEffort.standard,
+      ThinkingEffort.medium,
+      ThinkingEffort.high,
+    ]) {
+      if (levels.contains(level)) return level;
+    }
+    return levels.firstOrNull;
+  }
+
+  String? get requestEffort {
+    if (!capabilities.reasoning) return null;
+    if (!useThinking) {
+      return !isDeepSeek && capabilities.efforts.contains(ThinkingEffort.none)
+          ? 'none'
+          : null;
+    }
+    return thinkingLevel?.value;
+  }
 
   ApiSettings copyWith({
     ApiFormat? format,

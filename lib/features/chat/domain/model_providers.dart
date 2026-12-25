@@ -1,4 +1,5 @@
 import 'chat_models.dart';
+import 'model_client.dart';
 
 /// The endpoint is a reviewed local default. Public catalog data can only
 /// supplement model metadata, never configure where credentials are sent.
@@ -65,12 +66,59 @@ class ProviderPreset {
   }
 }
 
+extension CapabilityLookup on CapabilityCatalog {
+  ModelCapabilities? lookup(String id, {String? provider}) {
+    final direct = this[provider]?[id];
+    if (direct != null) return direct;
+
+    // A gateway may expose the upstream model as provider/model.
+    final slash = id.indexOf('/');
+    if (slash > 0) {
+      final upstream = this[id.substring(0, slash)]?[id.substring(slash + 1)];
+      if (upstream != null) return upstream;
+    }
+    const origins = {
+      'gpt-': 'openai',
+      'claude-': 'anthropic',
+      'gemini-': 'google',
+      'deepseek-': 'deepseek',
+      'grok-': 'xai',
+    };
+    for (final origin in origins.entries) {
+      if (!id.startsWith(origin.key)) continue;
+      final official = this[origin.value]?[id];
+      if (official != null) return official;
+    }
+
+    // Never let directory order decide between conflicting entries.
+    ModelCapabilities? match;
+    for (final models in values) {
+      final candidate = models[id];
+      if (candidate == null) continue;
+      if (match != null && match.metadata != candidate.metadata) return null;
+      match = candidate;
+    }
+    return match;
+  }
+}
+
 extension PublicModelMetadata on ModelCapabilities {
+  (bool, bool, bool, int?, int?, int?, String) get metadata => (
+    vision,
+    reasoning,
+    tools,
+    contextLength,
+    maxInputTokens,
+    maxOutputTokens,
+    efforts.join(','),
+  );
+
   /// Only fill gaps. An endpoint can have lower limits than a public model,
-  /// and recognizing reasoning support is separate from enabling reasoning.
+  /// and an explicit opt-out must survive subsequent catalog refreshes.
   ModelCapabilities supplement(ModelCapabilities metadata) => copyWith(
     vision: vision || metadata.vision,
     reasoning: reasoning || metadata.reasoning,
+    efforts: metadata.reasoning && !manualEfforts ? metadata.efforts : efforts,
     tools: tools || metadata.tools,
     contextLength: contextLength ?? metadata.contextLength,
     maxInputTokens: maxInputTokens ?? metadata.maxInputTokens,

@@ -55,9 +55,12 @@ class OpenAiChatClient implements ModelClient {
                       ? 'max_completion_tokens'
                       : 'max_tokens'):
                   ?settings.capabilities.maxOutputTokens,
-              if (settings.useThinking)
-                'reasoning_effort': 'medium'
-              else
+              if (settings.isDeepSeek && settings.capabilities.reasoning)
+                'thinking': {
+                  'type': settings.useThinking ? 'enabled' : 'disabled',
+                },
+              'reasoning_effort': ?settings.requestEffort,
+              if (!settings.useThinking)
                 'temperature': ?settings.preferences.temperature,
               'messages': messages.map(_encodeMessage).toList(),
               if (settings.canUseTools && tools.isNotEmpty)

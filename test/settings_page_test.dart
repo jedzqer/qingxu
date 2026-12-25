@@ -226,9 +226,11 @@ void main() {
     await tap(tester, find.text('视觉'));
     await tap(tester, find.text('beta'));
     await tap(tester, find.text('思考'));
-    await tap(tester, find.text('启用思考'));
     await tap(tester, find.text('工具调用'));
     await tap(tester, find.text('启用工具调用'));
+    await tap(tester, find.text('Low'));
+    await tap(tester, find.text('High'));
+    await tap(tester, find.text('Max'));
     await tap(tester, find.text('保存设置'));
     expect(find.text('服务甲'), findsOneWidget);
     expect(find.text('2 个模型'), findsOneWidget);
@@ -245,6 +247,11 @@ void main() {
     expect(find.byTooltip('已启用思考'), findsOneWidget);
     await tap(tester, find.text('beta'));
     expect(store.settings.model, 'beta');
+    expect(store.settings.thinkingLevels, [
+      ThinkingEffort.low,
+      ThinkingEffort.high,
+      ThinkingEffort.max,
+    ]);
     expect(store.settings.capabilities.vision, isFalse);
     expect(store.settings.canUseTools, isTrue);
     expect(store.settings.useThinking, isTrue);
@@ -276,7 +283,7 @@ void main() {
     expect(store.settings.profiles.last.capabilities.vision, isFalse);
   });
 
-  testWidgets('预设不带凭据，公开目录按需预览，支持手动调整和清空限制', (tester) async {
+  testWidgets('预设不带凭据，公开目录按需补全，支持手动调整和清空限制', (tester) async {
     var loads = 0;
     final store = await mount(
       tester,
@@ -287,17 +294,18 @@ void main() {
         expect(settings.format, ApiFormat.chatCompletions);
         return const {'sample': ModelCapabilities(contextLength: 8000)};
       },
-      loadCapabilities: (id, _) async {
-        expect(id, 'deepseek');
+      loadCapabilities: (_) async {
         loads++;
         return const {
-          'sample': ModelCapabilities(
-            contextLength: 12000,
-            maxOutputTokens: 4096,
-            reasoning: true,
-            tools: true,
-          ),
-          'other': ModelCapabilities(vision: true),
+          'deepseek': {
+            'sample': ModelCapabilities(
+              contextLength: 12000,
+              maxOutputTokens: 4096,
+              reasoning: true,
+              tools: true,
+            ),
+            'other': ModelCapabilities(vision: true),
+          },
         };
       },
     );
@@ -310,11 +318,7 @@ void main() {
     final supplement = find.text('从 models.dev 补全能力');
     await tap(tester, supplement);
     expect(loads, 1);
-    expect(find.textContaining('思考 · 工具调用 · 输出 4096'), findsOneWidget);
-    await tap(tester, find.byType(CloseButton));
-    expect(find.text('启用思考'), findsNothing);
-    await tap(tester, supplement);
-    await tap(tester, find.text('应用所选（1）'));
+    expect(find.text('启用思考'), findsOneWidget);
     expect(store.settings.profiles, isEmpty);
     await tap(tester, find.text('上下文与输出限制'));
     final fields = find.descendant(
@@ -337,21 +341,23 @@ void main() {
     expect(model.maxInputTokens, 6400);
     expect(model.reasoning, isTrue);
     expect(model.tools, isTrue);
-    expect(store.settings.useThinking, isFalse);
+    expect(store.settings.useThinking, isTrue);
     expect(store.settings.canUseTools, isFalse);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('自定义服务显式选择能力目录，地址和密钥保持原样', (tester) async {
+  testWidgets('自定义服务直接按模型匹配，地址和密钥保持原样', (tester) async {
     const address = 'https://proxy.invalid/v1';
-    String? selected;
+    var loaded = false;
     final store = await mount(
       tester,
       width: 390,
       listModels: (_, _) async => const {'sample': ModelCapabilities()},
-      loadCapabilities: (provider, _) async {
-        selected = provider;
-        return const {'sample': ModelCapabilities(vision: true)};
+      loadCapabilities: (_) async {
+        loaded = true;
+        return const {
+          'extra': {'sample': ModelCapabilities(vision: true)},
+        };
       },
     );
     await tap(tester, find.text('模型设置'));
@@ -362,14 +368,45 @@ void main() {
     await tap(tester, find.text('sample'));
     await tap(tester, find.text('添加所选（1）'));
     await tap(tester, find.text('从 models.dev 补全能力'));
-    expect(selected, isNull);
-    await tap(tester, find.text('DeepSeek'));
-    expect(selected, 'deepseek');
-    await tap(tester, find.text('应用所选（1）'));
+    expect(loaded, isTrue);
     await tap(tester, find.text('保存设置'));
     expect(store.settings.baseUrl, address);
     expect(store.settings.apiKey, 'fixture');
     expect(store.settings.capabilities.vision, isTrue);
+  });
+
+  testWidgets('同一自定义地址一次补全多个来源，未匹配的模型保持原样', (tester) async {
+    final store = await mount(
+      tester,
+      width: 390,
+      loadCapabilities: (_) async => const {
+        'extra': {'alpha': ModelCapabilities(contextLength: 4096)},
+        'openai': {'beta': ModelCapabilities(vision: true)},
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    await tester.enterText(
+      find.byType(TextFormField).at(1),
+      'https://proxy.invalid/v1',
+    );
+    await tester.enterText(find.byType(TextFormField).at(2), 'fixture');
+    await tester.enterText(
+      find.byType(TextFormField).last,
+      'alpha,openai/beta,unknown',
+    );
+    await tap(tester, find.byTooltip('添加模型'));
+    await tap(tester, find.text('从 models.dev 补全能力'));
+    expect(find.textContaining('已补全 2 个模型'), findsOneWidget);
+    await tap(tester, find.text('保存设置'));
+    final models = {
+      for (final profile in store.settings.profiles)
+        profile.model: profile.capabilities,
+    };
+    expect(models['alpha']!.contextLength, 4096);
+    expect(models['openai/beta']!.vision, isTrue);
+    expect(models['unknown']!.vision, isFalse);
+    expect(models['unknown']!.contextLength, isNull);
   });
 
   testWidgets('离线获取模型列表支持搜索、多选、保留原能力和提交前取消', (tester) async {
@@ -406,7 +443,7 @@ void main() {
     expect(models.first.capabilities.tools, isFalse);
     expect(models[1].capabilities.vision, isTrue);
     expect(models.last.capabilities.reasoning, isTrue);
-    expect(models.last.capabilities.thinkingEnabled, isFalse);
+    expect(models.last.capabilities.thinkingEnabled, isTrue);
   });
 
   testWidgets('获取列表前阻止跨服务复用密钥，关闭弹窗取消在途请求', (tester) async {
