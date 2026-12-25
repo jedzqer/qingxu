@@ -157,13 +157,22 @@ class ReplyHtml extends StatelessWidget {
     if (doc.body!.text.trim().isEmpty) {
       return ReplyCodeBlock(text: block.source, language: 'html');
     }
+    final child = HtmlWidget(content);
+    final roots = doc.body!.nodes.where(
+      (node) => node is dom.Element || (node.text ?? '').trim().isNotEmpty,
+    );
+    final root = roots.singleOrNull;
+    if (root is dom.Element &&
+        RegExp(
+          r'(?:^|;)\s*background(?:-color)?\s*:',
+          caseSensitive: false,
+        ).hasMatch(root.attributes['style'] ?? '')) {
+      return ClipRRect(borderRadius: BorderRadius.circular(12), child: child);
+    }
     return Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: HtmlWidget(content),
-      ),
+      child: Padding(padding: const EdgeInsets.all(16), child: child),
     );
   }
 }

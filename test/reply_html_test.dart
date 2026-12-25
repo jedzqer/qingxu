@@ -1,8 +1,62 @@
+import 'dart:ui' as ui;
+
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html;
+import 'package:qingxu/features/chat/domain/reply_content.dart';
 import 'package:qingxu/features/chat/presentation/reply_html.dart';
 
 void main() {
+  testWidgets('内嵌卡片背景铺满宽度，只保留 HTML 指定的内边距', (tester) async {
+    for (final property in ['background-color', 'background']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: const Key('card'),
+              child: SizedBox(
+                width: 320,
+                child: ReplyHtml(
+                  block: HtmlBlock(
+                    '\n<div style="padding:12px; $property: #e0f2fe;color:#164e63">'
+                    '<strong>指标</strong><p>示例内容</p></div>\n',
+                    page: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Card), findsNothing);
+      final card = tester.getRect(find.byType(ReplyHtml));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const Key('card')),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final pixels = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        final w = image.width, h = image.height;
+        image.dispose();
+        for (final (x, y) in [
+          (0, h ~/ 2),
+          (w - 1, h ~/ 2),
+          (w ~/ 2, 0),
+          (w ~/ 2, h - 2),
+        ]) {
+          expect(pixels!.getUint32(4 * (y * w + x)), 0xe0f2feff);
+        }
+      });
+      final title = tester.getTopLeft(find.text('指标', findRichText: true));
+      expect(title - card.topLeft, const Offset(12, 12));
+    }
+  });
+
   test('页面保留 CSS 动画并遵循减少动画偏好', () {
     final doc = html.parse(
       '<div class="dot"></div><style>@keyframes move{to{transform:translateX(100px)}}</style>',
