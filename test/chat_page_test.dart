@@ -55,6 +55,74 @@ void main() {
     ),
   ];
 
+  testWidgets('历史压缩提示跟随回复版本，在两侧布局切换时保留', (tester) async {
+    final (chat, store) = await mount(
+      tester,
+      model: _Model(),
+      history: [
+        Conversation(
+          id: 'long',
+          messages: [
+            const ChatMessage(MessageRole.user, '开头'),
+            ChatMessage(MessageRole.assistant, 'a' * 4500),
+          ],
+        ),
+      ],
+    );
+    chat.select('long');
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        capabilities: const ModelCapabilities(contextLength: 1500),
+      ),
+    );
+    expect(chat.send('继续'), isTrue);
+    await tester.pumpAndSettle();
+    expect(store.history.single.messages.last.compactedTurns, 1);
+    expect(store.history.single.messages[1].text.length, 4500);
+    await tester.scrollUntilVisible(
+      find.text('已压缩 1 轮上下文'),
+      500,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已压缩 1 轮上下文'), findsOneWidget);
+    tester.view.physicalSize = const Size(1100, 844);
+    await tester.pumpAndSettle();
+    expect(find.text('已压缩 1 轮上下文'), findsOneWidget);
+    await chat.saveSettings(
+      chat.settings.copyWith(capabilities: const ModelCapabilities()),
+    );
+    chat.retry();
+    await tester.pumpAndSettle();
+    expect(find.text('已压缩 1 轮上下文'), findsNothing);
+    expect(store.history.single.messages.last.versions.first.compactedTurns, 1);
+  });
+
+  testWidgets('新版数据读取失败时阻止空记录写回，重试后恢复原会话', (tester) async {
+    final store = _MemoryStore()
+      ..settings = const ApiSettings(model: 'demo')
+      ..history = examples()
+      ..unsupported = true;
+    final chat = ChatController(store, ChatEngine(_Model(), const []));
+    addTearDown(chat.dispose);
+    await chat.load();
+    await tester.pumpWidget(QingxuApp(chat: chat));
+    expect(find.textContaining('原文件已保留'), findsOneWidget);
+    expect(chat.needsOnboarding, isFalse);
+    expect(chat.send('不能写入'), isFalse);
+    expect(await chat.saveSettings(const ApiSettings()), isFalse);
+    store.unsupported = false;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(chat.loadFailed, isFalse);
+    expect(chat.conversations.map((item) => item.id), ['a', 'b']);
+  });
+
   test('首次引导仅面向成功读取且没有设置与对话的新用户', () async {
     final store = _MemoryStore();
     final chat = ChatController(store, ChatEngine(_Model(), const []));
@@ -633,6 +701,170 @@ void main() {
     expect(find.byType(ActionChip), findsNWidgets(2));
   });
 
+  List<String> browserRequests(WidgetTester tester, {bool success = true}) {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final opened = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'launch');
+      expect(call.arguments['useWebView'], isFalse);
+      opened.add(call.arguments['url'] as String);
+      return success;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    return opened;
+  }
+
+  List<String> clipboardWrites(WidgetTester tester) {
+    final writes = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        writes.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    return writes;
+  }
+
+  testWidgets('正文、表格、裸网址和搜索引用只在点击时交给系统浏览器', (tester) async {
+    final opened = browserRequests(tester);
+    final (chat, _) = await mount(
+      tester,
+      width: 1000,
+      history: [
+        Conversation(
+          id: 'links',
+          messages: const [
+            ChatMessage(MessageRole.user, '查看来源'),
+            ChatMessage(
+              MessageRole.assistant,
+              '''[文档](https://example.org/docs?q=lake&n=1)
+
+https://example.org/news
+
+| 名称 | 来源 |
+|---|---|
+| 西湖 | [地图](https://example.org/map) |
+
+[1]
+
+[本地](file:///hidden)''',
+              search: SearchResults(
+                sources: [
+                  SearchSource(title: '百科', url: 'https://example.org/lake'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    chat.select('links');
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    for (final label in ['文档', 'https://example.org/news', '地图', '[1]', '本地']) {
+      // A table cell spans its entire column, only the glyphs are a link.
+      await tester.tapAt(
+        tester.getTopLeft(find.text(label)) + const Offset(8, 10),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(opened, [
+      'https://example.org/docs?q=lake&n=1',
+      'https://example.org/news',
+      'https://example.org/map',
+      'https://example.org/lake',
+    ]);
+    expect(find.textContaining('仅支持打开'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('内置浏览器缺失时仍可复制、返回，保留草稿和原会话', (tester) async {
+    final opened = browserRequests(tester, success: false);
+    final clipboard = clipboardWrites(tester);
+    final (chat, _) = await mount(
+      tester,
+      width: 320,
+      history: [
+        Conversation(
+          id: 'links',
+          messages: const [
+            ChatMessage(MessageRole.user, '看看这篇文章'),
+            ChatMessage(
+              MessageRole.assistant,
+              '[文章](https://example.org/article)',
+            ),
+          ],
+        ),
+      ],
+      preferences: const ChatPreferences(useInAppBrowser: true),
+    );
+    chat.select('links');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '等会儿再发');
+    await tester.tap(find.text('文章'));
+    await tester.pumpAndSettle();
+    expect(find.text('example.org'), findsOneWidget);
+    expect(find.textContaining('内置浏览器不可用'), findsOneWidget);
+    expect(clipboard, isEmpty);
+    expect(opened, isEmpty);
+    await tester.tap(find.byTooltip('复制网页链接'));
+    await tester.pumpAndSettle();
+    expect(clipboard, ['https://example.org/article']);
+    await tester.tap(find.byTooltip('用系统浏览器打开'));
+    await tester.pumpAndSettle();
+    expect(opened, ['https://example.org/article']);
+    expect(find.text('无法打开系统浏览器。'), findsOneWidget);
+    expect(find.text('复制链接'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(chat.selectedId, 'links');
+    expect(find.text('等会儿再发'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('代码块可独立换行、复制，保留缩进和行尾空格', (tester) async {
+    final clipboard = clipboardWrites(tester);
+    const code = '  if (a < b && c > d) {\n    print("保持代码的缩进和行尾空格");  \n  }  ';
+    const reply = '正文含有 `行内代码`\n\n~~~dart example\n$code\n~~~';
+    final (chat, _) = await mount(
+      tester,
+      width: 320,
+      preferences: const ChatPreferences(textScale: 1.3),
+      history: [
+        Conversation(
+          id: 'code',
+          messages: const [
+            ChatMessage(MessageRole.user, '示例'),
+            ChatMessage(MessageRole.assistant, reply),
+          ],
+        ),
+      ],
+    );
+    chat.select('code');
+    await tester.pumpAndSettle();
+    expect(find.text('dart'), findsOneWidget);
+    expect(find.byTooltip('复制代码'), findsOneWidget);
+    final before = tester.getSize(find.text(code));
+    await tester.tap(find.byTooltip('自动换行'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.text(code)).height, greaterThan(before.height));
+    expect(find.byTooltip('取消自动换行'), findsOneWidget);
+    await tester.tap(find.byTooltip('复制代码'));
+    await tester.pumpAndSettle();
+    expect(clipboard, [code]);
+    expect(find.text('已复制代码'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('复制消息').last);
+    await tester.tap(find.byTooltip('复制消息').last);
+    await tester.pumpAndSettle();
+    expect(clipboard, [code, reply]);
+    expect(tester.takeException(), isNull);
+  });
+
   Future<void> showSample(WidgetTester tester, ChatController chat) async {
     expect(chat.send('阅读示例'), isTrue);
     await tester.pump();
@@ -760,6 +992,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(color(), isNot(initial));
     expect(color(), Theme.of(tester.element(globe)).colorScheme.primary);
+    await tester.longPress(globe);
+    await tester.pumpAndSettle();
+    expect(find.text('图片搜索'), findsOneWidget);
+    await tester.tap(find.text('图片搜索'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.settings.canSearch, isTrue);
+    expect(store.settings.canSearchImages, isFalse);
+    expect(find.text('草稿'), findsOneWidget);
     await tester.tap(find.byTooltip('关闭联网搜索'));
     await tester.pumpAndSettle();
     expect(store.settings.searchEnabled, isFalse);
@@ -773,6 +1014,48 @@ void main() {
     expect(chat.settings.canSearch, isFalse);
     expect(find.text('未能保存联网搜索设置，请重试。'), findsOneWidget);
     expect(find.text('草稿'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('对话中开启搜索无需确认，从设置清除搜索密钥需确认，取消不会改动配置', (tester) async {
+    final (chat, store) = await mount(tester, width: 1000, history: examples());
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        baseUrl: 'https://model.invalid/v1',
+        tavilyApiKey: 'fixture',
+        searchEnabled: false,
+      ),
+    );
+    chat.select('b');
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('开启联网搜索'));
+    expect(store.settings.canSearchImages, isTrue);
+    expect(find.byIcon(Icons.image_rounded), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tap(find.text('设置'));
+    await tap(find.text('搜索工具'));
+    await tap(find.text('图片搜索'));
+    await tap(find.text('保存'));
+    expect(store.settings.canSearch, isTrue);
+    expect(store.settings.canSearchImages, isFalse);
+    expect(find.text('Tavily · 仅网页'), findsOneWidget);
+    await tap(find.text('搜索工具'));
+    await tap(find.text('清除密钥'));
+    await tap(find.text('保存'));
+    expect(find.textContaining('上下文缓存'), findsOneWidget);
+    await tap(find.text('保持开启'));
+    expect(store.settings.canSearch, isTrue);
+    expect(find.text('Tavily 联网搜索'), findsOneWidget);
+    await tap(find.text('保存'));
+    await tap(find.text('确认关闭'));
+    expect(store.settings.hasSearchKey, isFalse);
+    expect(store.history, hasLength(2));
     expect(tester.takeException(), isNull);
   });
 
@@ -819,12 +1102,46 @@ void main() {
     }
     await tester.tap(find.byTooltip('关闭联网搜索'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('上下文缓存'), findsOneWidget);
+    await tester.tap(find.text('保持开启'));
+    await tester.pumpAndSettle();
+    expect(store.settings.canSearch, isTrue);
+    await tester.tap(find.byTooltip('关闭联网搜索'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认关闭'));
+    await tester.pumpAndSettle();
+    expect(store.settings.canSearch, isFalse);
     chat.retry();
     await tester.pumpAndSettle();
     final latest = chat.selected!.messages.last;
     expect(latest.versions.first.search, same(original.search));
     expect(latest.search, isNull);
     expect(search.calls, 3);
+  });
+
+  testWidgets('只搜索网页时，即使曾允许自动加载也不请求或自动加载图片', (tester) async {
+    final search = _DelayedSearch();
+    final store = _MemoryStore()
+      ..settings = const ApiSettings(
+        model: 'example',
+        tavilyApiKey: 'fixture',
+        imageSearchEnabled: false,
+        autoLoadSearchImages: true,
+      );
+    final chat = ChatController(
+      store,
+      ChatEngine(_Model(), const [], search: search),
+    );
+    addTearDown(chat.dispose);
+    await chat.load();
+    await tester.pumpWidget(QingxuApp(chat: chat));
+    expect(find.byIcon(Icons.image_rounded), findsNothing);
+    chat.send('西湖');
+    await tester.pumpAndSettle();
+    final results = chat.selected!.messages.last.search!;
+    expect(search.requestedImages, isFalse);
+    expect(results.sources.single.title, '西湖');
+    expect(chat.autoLoadImagesFor(results), isFalse);
   });
 
   testWidgets('新回复可自动加载配图，重新打开或停止流式生成后只保留引用', (tester) async {
@@ -1167,6 +1484,7 @@ void main() {
 
 class _MemoryStore implements ChatStore {
   var settings = const ApiSettings();
+  bool unsupported = false;
   List<Conversation> history = [];
   bool failHistoryWrite = false;
   bool failSettingsWrite = false;
@@ -1175,7 +1493,10 @@ class _MemoryStore implements ChatStore {
   Future<ApiSettings> readSettings() async => settings;
 
   @override
-  Future<List<Conversation>> readConversations() async => history;
+  Future<List<Conversation>> readConversations() async {
+    if (unsupported) throw const UnsupportedStorageVersion();
+    return history;
+  }
 
   @override
   Future<void> writeSettings(ApiSettings settings) async {
@@ -1193,14 +1514,17 @@ class _MemoryStore implements ChatStore {
 class _DelayedSearch implements WebSearchClient {
   bool fail = false;
   int calls = 0;
+  bool? requestedImages;
 
   @override
   Future<SearchResults> search({
     required String apiKey,
     required String query,
     required ChatCancellation cancellation,
+    bool includeImages = true,
   }) async {
     calls++;
+    requestedImages = includeImages;
     await Future<void>.delayed(const Duration(milliseconds: 500));
     cancellation.check();
     if (fail) throw const ChatException('搜索失败');

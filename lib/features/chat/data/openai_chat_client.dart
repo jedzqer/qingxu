@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
@@ -50,6 +51,10 @@ class OpenAiChatClient implements ModelClient {
           ? {
               'model': settings.model,
               'stream': true,
+              (endpoint.host == 'api.openai.com'
+                      ? 'max_completion_tokens'
+                      : 'max_tokens'):
+                  ?settings.capabilities.maxOutputTokens,
               if (settings.useThinking)
                 'reasoning_effort': 'medium'
               else
@@ -72,6 +77,10 @@ class OpenAiChatClient implements ModelClient {
       request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close().timeout(_idleTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (const {400, 413, 422}.contains(response.statusCode) &&
+            await _contextRejected(response)) {
+          throw const ContextOverflow();
+        }
         if (const {400, 413, 415, 422}.contains(response.statusCode) &&
             messages.any((message) => message.attachments.isNotEmpty)) {
           throw ChatException(
@@ -128,6 +137,32 @@ class OpenAiChatClient implements ModelClient {
       throw const ChatException('API 地址或密钥格式无效。');
     } finally {
       client.close(force: true);
+    }
+  }
+
+  // Inspect only bounded structured errors. Never expose an error body,
+  // which can echo private messages. Do not retry arbitrary 4xx responses.
+  Future<bool> _contextRejected(HttpClientResponse response) async {
+    try {
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(const Duration(seconds: 5))) {
+        if (bytes.length + chunk.length > 16384) return false;
+        bytes.add(chunk);
+      }
+      final body = jsonDecode(utf8.decode(bytes.takeBytes()));
+      if (body is! Map || body['error'] is! Map) return false;
+      final error = body['error'] as Map;
+      if (error['code'] == 'context_length_exceeded') return true;
+      final message = error['message'];
+      return message is String &&
+          RegExp(
+            r'maximum context length|context window exceeded|prompt is too long|input token count .* exceeds',
+            caseSensitive: false,
+          ).hasMatch(message);
+    } on FormatException {
+      return false;
+    } on TimeoutException {
+      return false;
     }
   }
 

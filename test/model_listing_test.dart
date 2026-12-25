@@ -64,11 +64,15 @@ void main() {
                 'name': 'models/a',
                 'supportedGenerationMethods': ['generateContent'],
                 'thinking': true,
+                'inputTokenLimit': 8192,
+                'outputTokenLimit': 1024,
                 'inputModalities': ['image'],
               }
             else if (anthropic)
               {
                 'id': 'a',
+                'max_input_tokens': 8192,
+                'max_tokens': 1024,
                 'capabilities': {
                   'image_input': {'supported': true},
                   'thinking': {'supported': true},
@@ -78,6 +82,8 @@ void main() {
             else
               {
                 'id': 'a',
+                'context_length': 16384,
+                'top_provider': {'max_completion_tokens': 1024},
                 'architecture': {
                   'input_modalities': ['image'],
                 },
@@ -106,6 +112,9 @@ void main() {
         expect(models['a']!.reasoning, isTrue);
         expect(models['a']!.thinkingEnabled, isFalse);
         expect(models['a']!.tools, !gemini && !anthropic);
+        expect(models['a']!.maxOutputTokens, 1024);
+        expect(models['a']!.maxInputTokens, gemini || anthropic ? 8192 : null);
+        expect(models['a']!.contextLength, gemini || anthropic ? null : 16384);
       }
       expect(requests, hasLength(6));
       for (final (i, request) in requests.indexed) {

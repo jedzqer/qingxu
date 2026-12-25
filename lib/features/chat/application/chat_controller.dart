@@ -10,9 +10,15 @@ import 'chat_engine.dart';
 import 'history_import.dart';
 
 class ChatController extends ChangeNotifier {
-  ChatController(this._store, this._engine, {this.listModels});
+  ChatController(
+    this._store,
+    this._engine, {
+    this.listModels,
+    this.loadCapabilities,
+  });
 
   final ModelListLoader? listModels;
+  final ModelCapabilityLoader? loadCapabilities;
   final ChatStore _store;
   final ChatEngine _engine;
   final _reply = StringBuffer();
@@ -31,20 +37,21 @@ class ChatController extends ChangeNotifier {
   bool _writing = false;
   bool _disposed = false;
   bool _loading = true;
-  bool _loadFailed = false;
+  String? _loadError;
 
   ApiSettings get settings => _settings;
   List<Conversation> get conversations => _conversations;
   String? get selectedId => _selectedId;
   bool get loading => _loading;
-  bool get loadFailed => _loadFailed;
+  bool get loadFailed => _loadError != null;
+  String? get loadError => _loadError;
   bool get needsOnboarding =>
       !loading &&
       !loadFailed &&
       !_settings.onboardingCompleted &&
       _conversations.isEmpty &&
       !_settings.isConfigured;
-  bool get busy => _writing || _request != null;
+  bool get busy => loading || loadFailed || _writing || _request != null;
   bool get generating => _request != null;
   bool get stopping => _request?.isStopped ?? false;
   bool get generatingHere =>
@@ -65,14 +72,18 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    if (_writing || generating) return;
     _loading = true;
     _notify();
     try {
-      _settings = await _store.readSettings();
+      final settings = await _store.readSettings();
       _conversations = List.unmodifiable(await _store.readConversations());
-      _loadFailed = false;
+      _settings = settings;
+      _loadError = null;
+    } on UnsupportedStorageVersion catch (error) {
+      _loadError = error.message;
     } catch (_) {
-      _loadFailed = true;
+      _loadError = '未能读取本地数据。';
     } finally {
       _loading = false;
       _notify();
@@ -91,17 +102,19 @@ class ChatController extends ChangeNotifier {
   Future<bool> saveSearchSettings({
     required String apiKey,
     required bool enabled,
+    bool? imageSearchEnabled,
     bool? autoLoadImages,
   }) => saveSettings(
     _settings.copyWith(
       tavilyApiKey: apiKey.trim(),
       searchEnabled: enabled,
+      imageSearchEnabled: imageSearchEnabled,
       autoLoadSearchImages: apiKey.trim().isEmpty ? false : autoLoadImages,
     ),
   );
 
   Future<bool> saveSettings(ApiSettings settings) async {
-    if (busy || loading || loadFailed) return false;
+    if (busy) return false;
     if (settings.validateTavilyKey(settings.tavilyApiKey) != null) return false;
     _writing = true;
     _notify();
@@ -111,7 +124,7 @@ class ChatController extends ChangeNotifier {
       }
       await _store.writeSettings(settings);
       _settings = settings;
-      if (!settings.canSearch || !settings.autoLoadSearchImages) {
+      if (!settings.canSearchImages || !settings.autoLoadSearchImages) {
         _freshImages = null;
       }
       return true;
@@ -127,7 +140,7 @@ class ChatController extends ChangeNotifier {
       (await importHistory(incoming)).added;
 
   Future<HistoryImport> importHistory(List<Conversation> incoming) async {
-    if (busy || loading || loadFailed) throw StateError('当前无法导入对话。');
+    if (busy) throw StateError('当前无法导入对话。');
     final result = mergeHistory(_conversations, incoming);
     if (result.added + result.updated == 0) return result;
     _writing = true;
@@ -148,7 +161,7 @@ class ChatController extends ChangeNotifier {
   Future<({int added, int updated})> importModels(
     List<ApiProfile> incoming,
   ) async {
-    if (busy || loading || loadFailed) throw StateError('当前无法导入配置。');
+    if (busy) throw StateError('当前无法导入配置。');
     (ApiFormat, Uri, String) identity(
       ApiFormat format,
       String url,
@@ -255,7 +268,11 @@ class ChatController extends ChangeNotifier {
       return false;
     }
     final changed = item.messages.toList();
-    changed[index] = ChatMessage.fromVersions(message.versions, version);
+    changed[index] = ChatMessage.fromVersions(
+      message.versions,
+      version,
+      versionExtras: message.versionExtras,
+    );
     final saved = await _edit(id, (item) => item.withMessages(changed));
     if (saved) _freshImages = null;
     if (saved && _errors.remove(id) != null) _notify();
@@ -428,11 +445,14 @@ class ChatController extends ChangeNotifier {
     Conversation? previous,
   }) async {
     final request = ChatCancellation();
+    var compactedTurns = 0;
     final id = conversation.id;
     _request = request;
     _generatingId = id;
     _freshImages = null;
-    _searching = shouldSearch(_settings, conversation.messages.lastOrNull);
+    _searching =
+        !_settings.canUseTools &&
+        shouldSearch(_settings, conversation.messages.lastOrNull);
     _errors.remove(id);
     _reply.clear();
     _putFirst(conversation);
@@ -446,10 +466,18 @@ class ChatController extends ChangeNotifier {
         history: conversation.messages,
         attachments: attachments,
         cancellation: request,
+        onContextCompacted: (count) => compactedTurns = count,
+        onSearchActivity: (active) {
+          if (_searching == active) return;
+          _searching = active;
+          _notify();
+        },
         onSearchResults: (results) {
           _searching = false;
           _searchResults = results;
-          if (_settings.autoLoadSearchImages && generatingHere) {
+          if (_settings.canSearchImages &&
+              _settings.autoLoadSearchImages &&
+              generatingHere) {
             _freshImages = results;
           }
           _notify();
@@ -484,6 +512,7 @@ class ChatController extends ChangeNotifier {
           text,
           createdAt: now.toIso8601String(),
           modelId: _settings.model,
+          compactedTurns: compactedTurns,
           search: _searchResults,
           interrupted: request.isStopped || _errors.containsKey(id),
         );
@@ -495,7 +524,11 @@ class ChatController extends ChangeNotifier {
               ...conversation.messages,
               prior == null
                   ? reply
-                  : ChatMessage.fromVersions([...prior, reply], prior.length),
+                  : ChatMessage.fromVersions(
+                      [...prior, reply],
+                      prior.length,
+                      versionExtras: previous!.messages.last.versionExtras,
+                    ),
             ],
           ),
         );

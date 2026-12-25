@@ -25,6 +25,7 @@ void main() {
     WidgetTester tester, {
     double width = 1000,
     ModelListLoader listModels = fetchProviderModels,
+    ModelCapabilityLoader? loadCapabilities,
     ApiSettings settings = const ApiSettings(),
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -35,6 +36,7 @@ void main() {
       store,
       ChatEngine(_UnusedClient(), const []),
       listModels: listModels,
+      loadCapabilities: loadCapabilities,
     );
     addTearDown(chat.dispose);
     await chat.load();
@@ -62,7 +64,7 @@ void main() {
     final save = find.text('保存');
     final field = find.byType(TextFormField);
     await tap(tester, card);
-    expect(find.textContaining('不含历史对话和附件'), findsOneWidget);
+    expect(find.textContaining('可能包含对话信息'), findsOneWidget);
     expect(
       tester.widget<TextField>(find.byType(TextField)).obscureText,
       isTrue,
@@ -75,6 +77,9 @@ void main() {
     expect(find.textContaining('不能使用模型服务的密钥'), findsOneWidget);
     expect(field, findsOneWidget);
     await tester.enterText(field, '  search-placeholder  ');
+    await tap(tester, find.text('图片搜索'));
+    expect(tester.widget<Switch>(find.byType(Switch).last).onChanged, isNull);
+    await tap(tester, find.text('图片搜索'));
     await tap(tester, find.text('自动加载新回复配图'));
     await tap(tester, find.text('启用联网搜索'));
     final images = tester.widget<Switch>(find.byType(Switch).last);
@@ -87,6 +92,7 @@ void main() {
     store.fail = false;
     await tap(tester, save);
     expect(store.settings.tavilyApiKey, 'search-placeholder');
+    expect(store.settings.imageSearchEnabled, isTrue);
     expect(store.settings.autoLoadSearchImages, isTrue);
     expect(store.settings.searchEnabled, isFalse);
     expect(find.text('Tavily · 已关闭'), findsOneWidget);
@@ -149,7 +155,11 @@ void main() {
     await tap(tester, find.text('对话设置'));
     await tap(tester, find.text('快捷建议'));
     await tap(tester, find.text('Enter 发送'));
+    expect(find.textContaining('用系统默认浏览器打开'), findsOneWidget);
+    await tap(tester, find.text('使用内置浏览器'));
+    expect(find.textContaining('在轻叙内打开'), findsOneWidget);
     final prefs = store.settings.preferences;
+    expect(prefs.useInAppBrowser, isTrue);
     expect(prefs.showBubbles, isFalse);
     expect(prefs.enterToSend, isTrue);
     expect(prefs.showSuggestions, isFalse);
@@ -259,6 +269,102 @@ void main() {
     expect(store.settings.profiles.map((p) => p.model), ['mock', 'text']);
     expect(store.settings.profiles.first.capabilities.vision, isTrue);
     expect(store.settings.profiles.last.capabilities.vision, isFalse);
+  });
+
+  testWidgets('预设不带凭据，公开目录按需预览，支持手动调整和清空限制', (tester) async {
+    var loads = 0;
+    final store = await mount(
+      tester,
+      width: 320,
+      listModels: (settings, _) async {
+        expect(settings.baseUrl, 'https://api.deepseek.com/v1');
+        expect(settings.apiKey, isEmpty);
+        expect(settings.format, ApiFormat.chatCompletions);
+        return const {'sample': ModelCapabilities(contextLength: 8000)};
+      },
+      loadCapabilities: (id, _) async {
+        expect(id, 'deepseek');
+        loads++;
+        return const {
+          'sample': ModelCapabilities(
+            contextLength: 12000,
+            maxOutputTokens: 4096,
+            reasoning: true,
+            tools: true,
+          ),
+          'other': ModelCapabilities(vision: true),
+        };
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('DeepSeek'));
+    await tap(tester, find.text('获取模型列表'));
+    await tap(tester, find.text('sample'));
+    await tap(tester, find.text('添加所选（1）'));
+    expect(loads, 0);
+    final supplement = find.text('从 models.dev 补全能力');
+    await tap(tester, supplement);
+    expect(loads, 1);
+    expect(find.textContaining('思考 · 工具调用 · 输出 4096'), findsOneWidget);
+    await tap(tester, find.byType(CloseButton));
+    expect(find.text('启用思考'), findsNothing);
+    await tap(tester, supplement);
+    await tap(tester, find.text('应用所选（1）'));
+    expect(store.settings.profiles, isEmpty);
+    await tap(tester, find.text('上下文与输出限制'));
+    final fields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(fields.at(1), '9999');
+    await tap(tester, find.text('应用'));
+    expect(find.text('不能超过上下文窗口。'), findsOneWidget);
+    await tester.enterText(fields.at(1), '6400');
+    await tester.enterText(fields.at(2), '');
+    await tap(tester, find.text('应用'));
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.profiles.single.name, 'DeepSeek');
+    expect(find.text('DeepSeek'), findsOneWidget);
+    final model = store.settings.capabilities;
+    expect(model.vision, isFalse);
+    expect(model.contextLength, 8000);
+    expect(model.maxOutputTokens, isNull);
+    expect(model.maxInputTokens, 6400);
+    expect(model.reasoning, isTrue);
+    expect(model.tools, isTrue);
+    expect(store.settings.useThinking, isFalse);
+    expect(store.settings.canUseTools, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('自定义服务显式选择能力目录，地址和密钥保持原样', (tester) async {
+    const address = 'https://proxy.invalid/v1';
+    String? selected;
+    final store = await mount(
+      tester,
+      width: 390,
+      listModels: (_, _) async => const {'sample': ModelCapabilities()},
+      loadCapabilities: (provider, _) async {
+        selected = provider;
+        return const {'sample': ModelCapabilities(vision: true)};
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    await tester.enterText(find.byType(TextFormField).at(1), address);
+    await tester.enterText(find.byType(TextFormField).at(2), 'fixture');
+    await tap(tester, find.text('获取模型列表'));
+    await tap(tester, find.text('sample'));
+    await tap(tester, find.text('添加所选（1）'));
+    await tap(tester, find.text('从 models.dev 补全能力'));
+    expect(selected, isNull);
+    await tap(tester, find.text('DeepSeek'));
+    expect(selected, 'deepseek');
+    await tap(tester, find.text('应用所选（1）'));
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.baseUrl, address);
+    expect(store.settings.apiKey, 'fixture');
+    expect(store.settings.capabilities.vision, isTrue);
   });
 
   testWidgets('离线获取模型列表支持搜索、多选、保留原能力和提交前取消', (tester) async {

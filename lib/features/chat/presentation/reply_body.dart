@@ -6,6 +6,7 @@ import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
 import 'motion_swap.dart';
 import 'reading_table.dart';
+import 'reply_code.dart';
 import 'reply_questions.dart';
 import 'search_results.dart';
 import 'streaming_text.dart';
@@ -18,6 +19,7 @@ class ReplyBody extends StatefulWidget {
     required this.nextMessage,
     required this.onSubmit,
     required this.onCopyLink,
+    required this.onOpenLink,
     this.autoLoadImages = false,
   });
 
@@ -26,6 +28,7 @@ class ReplyBody extends StatefulWidget {
   final ChatMessage? nextMessage;
   final void Function(int block, List<Set<int>> choices)? onSubmit;
   final ValueChanged<String> onCopyLink;
+  final ValueChanged<String> onOpenLink;
   final bool autoLoadImages;
 
   @override
@@ -87,7 +90,6 @@ class _ReplyBodyState extends State<ReplyBody> {
         color: scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
       ),
-      codeblockPadding: const EdgeInsets.all(14),
       blockquoteDecoration: BoxDecoration(
         border: Border(
           left: BorderSide(color: scheme.outlineVariant, width: 3),
@@ -106,17 +108,12 @@ class _ReplyBodyState extends State<ReplyBody> {
       styleSheet: sheet,
       extensionSet: readingTableExtensions,
       inlineSyntaxes: search == null ? null : [CitationSyntax(search.sources)],
-      builders: readingTableBuilders,
+      builders: {...readingTableBuilders, 'pre': ReplyCodeBuilder()},
       // Never resolve model-provided image URLs or paths during rendering.
       imageBuilder: (uri, title, alt) =>
           Text(alt?.isNotEmpty == true ? '[图片：$alt]' : '[图片]'),
       onTapLink: (_, href, _) {
-        final uri = Uri.tryParse(href ?? '');
-        if (uri != null &&
-            (uri.scheme == 'https' || uri.scheme == 'http') &&
-            uri.host.isNotEmpty) {
-          widget.onCopyLink(href!);
-        }
+        if (href != null) widget.onOpenLink(href);
       },
     );
 
@@ -177,6 +174,7 @@ class _ReplyBodyState extends State<ReplyBody> {
           const SizedBox(height: 14),
           SearchReferences(
             results: search,
+            onOpenLink: widget.onOpenLink,
             inlineImages: _blocks
                 .whereType<SearchImageBlock>()
                 .map((block) => block.id)

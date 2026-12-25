@@ -299,14 +299,50 @@ class QingxuMark extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: scheme.primaryContainer,
+        color: scheme.primary,
         borderRadius: BorderRadius.circular(size * .31),
       ),
-      child: Icon(
-        Icons.forum_outlined,
-        size: size * .51,
-        color: scheme.onPrimaryContainer,
-      ),
+      child: CustomPaint(painter: _LeafBubble(scheme.onPrimary)),
     );
   }
+}
+
+// Match the launcher silhouette without waiting for a raster image to decode.
+class _LeafBubble extends CustomPainter {
+  const _LeafBubble(this.color);
+  final Color color;
+
+  static final _shape = Path()
+    ..fillType = PathFillType.evenOdd
+    ..moveTo(50, 16)
+    ..cubicTo(70, 16, 86, 30, 86, 49)
+    ..cubicTo(86, 68, 71, 82, 50, 82)
+    ..cubicTo(44, 82, 39, 81, 34, 79)
+    ..cubicTo(31, 81, 26, 84, 20, 85)
+    ..cubicTo(18, 85, 17, 84, 18, 82)
+    ..cubicTo(20, 78, 22, 73, 22, 69)
+    ..cubicTo(17, 64, 14, 57, 14, 49)
+    ..cubicTo(14, 30, 30, 16, 50, 16)
+    ..close()
+    ..moveTo(33, 62)
+    ..cubicTo(29, 42, 44, 34, 68, 31)
+    ..cubicTo(69, 31, 70, 32, 70, 33)
+    ..cubicTo(69, 42, 67, 50, 63, 55)
+    ..cubicTo(60, 56, 57, 57, 53, 57)
+    ..cubicTo(55, 58, 58, 59, 59, 59)
+    ..cubicTo(54, 64, 47, 66, 39, 65)
+    ..cubicTo(44, 56, 53, 48, 60, 41)
+    ..cubicTo(48, 47, 40, 54, 33, 62)
+    ..close();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 100, size.height / 100);
+    canvas.drawPath(_shape, Paint()..color = color);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LeafBubble oldDelegate) => color != oldDelegate.color;
 }

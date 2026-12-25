@@ -231,6 +231,7 @@ void main() {
                 {
                   'type': 'CHAT',
                   'modelId': 'a',
+                  'contextLength': 128000,
                   'inputModalities': ['TEXT', 'IMAGE'],
                   'abilities': ['TOOL', 'REASONING'],
                   'thinkingEnabled': true,
@@ -238,12 +239,14 @@ void main() {
                 {
                   'type': 'CHAT',
                   'modelId': 'b',
+                  'contextLength': '64000',
                   'outputModalities': ['IMAGE'],
                   'abilities': ['TOOL'],
                 },
                 {
                   'type': 'CHAT',
                   'modelId': 'c',
+                  'contextLength': -1,
                   'inputModalities': 'IMAGE',
                   'abilities': 'REASONING',
                 },
@@ -255,6 +258,12 @@ void main() {
       ),
     });
     final profiles = (await readRikkaHubBackup(path)).profiles;
+    expect(profiles.map((p) => p.capabilities.contextLength), [
+      128000,
+      null,
+      null,
+      null,
+    ]);
     expect(profiles.map((p) => p.capabilities.vision), [
       true,
       false,

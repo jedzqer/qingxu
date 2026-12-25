@@ -1,5 +1,83 @@
 import 'chat_models.dart';
 
+/// The endpoint is a reviewed local default. Public catalog data can only
+/// supplement model metadata, never configure where credentials are sent.
+class ProviderPreset {
+  const ProviderPreset(
+    this.id,
+    this.name,
+    this.baseUrl, [
+    this.format = ApiFormat.chatCompletions,
+  ]);
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final ApiFormat format;
+
+  static const all = [
+    ProviderPreset('deepseek', 'DeepSeek', 'https://api.deepseek.com/v1'),
+    ProviderPreset(
+      'alibaba-cn',
+      '阿里云百炼',
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    ),
+    ProviderPreset('moonshotai-cn', 'Kimi', 'https://api.moonshot.cn/v1'),
+    ProviderPreset('zhipuai', '智谱 AI', 'https://open.bigmodel.cn/api/paas/v4'),
+    ProviderPreset('siliconflow-cn', '硅基流动', 'https://api.siliconflow.cn/v1'),
+    ProviderPreset(
+      'volcengine',
+      '火山方舟',
+      'https://ark.cn-beijing.volces.com/api/v3',
+    ),
+    ProviderPreset('openai', 'OpenAI', 'https://api.openai.com/v1'),
+    ProviderPreset(
+      'anthropic',
+      'Anthropic',
+      'https://api.anthropic.com/v1',
+      ApiFormat.anthropic,
+    ),
+    ProviderPreset(
+      'google',
+      'Google Gemini',
+      'https://generativelanguage.googleapis.com/v1beta',
+      ApiFormat.gemini,
+    ),
+    ProviderPreset('openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1'),
+    ProviderPreset('xai', 'xAI', 'https://api.x.ai/v1'),
+    ProviderPreset('mistral', 'Mistral', 'https://api.mistral.ai/v1'),
+  ];
+
+  static ProviderPreset? forEndpoint(String endpoint) {
+    if (!ApiSettings.isValidBaseUrl(endpoint)) return null;
+    final uri = Uri.parse(endpoint);
+    final path = uri.path
+        .replaceFirst(RegExp(r'/+$'), '')
+        .replaceFirst(
+          RegExp(r'/(chat/completions|responses|messages|models)$'),
+          '',
+        );
+    final base = uri.replace(path: path).toString();
+    if (base == 'https://api.deepseek.com') {
+      return all.singleWhere((p) => p.id == 'deepseek');
+    }
+    return all.where((p) => p.baseUrl == base).firstOrNull;
+  }
+}
+
+extension PublicModelMetadata on ModelCapabilities {
+  /// Only fill gaps. An endpoint can have lower limits than a public model,
+  /// and recognizing reasoning support is separate from enabling reasoning.
+  ModelCapabilities supplement(ModelCapabilities metadata) => copyWith(
+    vision: vision || metadata.vision,
+    reasoning: reasoning || metadata.reasoning,
+    tools: tools || metadata.tools,
+    contextLength: contextLength ?? metadata.contextLength,
+    maxInputTokens: maxInputTokens ?? metadata.maxInputTokens,
+    maxOutputTokens: maxOutputTokens ?? metadata.maxOutputTokens,
+  );
+}
+
 /// One card shares a credential and tool preference across its models. The
 /// secure store and importer keep their flat, one-profile-per-model format.
 class ModelProvider {
@@ -146,8 +224,19 @@ class ModelCatalog {
         : active.models.containsKey(model)
         ? model
         : active.models.keys.first;
+    // A provider card groups a flat list. Keep each model's opaque metadata
+    // when rebuilding that list, scoped to its original endpoint and account.
+    (String, ApiFormat, String, String, String) identity(ApiProfile p) =>
+        (p.name, p.format, p.baseUrl, p.apiKey, p.model);
+    final extras = {
+      for (final p in settings.profiles)
+        if (p.extras.isNotEmpty) identity(p): p.extras,
+    };
     return settings.copyWith(
-      profiles: List.unmodifiable(next.expand((provider) => provider.profiles)),
+      profiles: List.unmodifiable([
+        for (final p in next.expand((provider) => provider.profiles))
+          p.copyWith(extras: extras[identity(p)]),
+      ]),
       format: active?.format ?? ApiFormat.chatCompletions,
       baseUrl: active?.baseUrl ?? const ApiSettings().baseUrl,
       model: modelId,

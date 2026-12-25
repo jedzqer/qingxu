@@ -68,7 +68,11 @@ Conversation? _restoreVersions(Conversation original, Conversation incoming) {
         ? match
         : versions.length + old.selectedIndex - 1;
     restored.add(
-      ChatMessage.fromVersions([...versions, ...localReplies], active),
+      ChatMessage.fromVersions(
+        [...versions, ...localReplies],
+        active,
+        versionExtras: old.versionExtras,
+      ),
     );
     changed = true;
   }

@@ -13,6 +13,37 @@ Future<void> showSearchSettings(BuildContext context, ChatController chat) =>
       builder: (_) => _SearchDialog(chat: chat),
     );
 
+Future<bool> confirmDisableSearch(
+  BuildContext context,
+  ChatController chat,
+) async {
+  if (!chat.settings.canSearch || chat.selected?.messages.isNotEmpty != true) {
+    return true;
+  }
+  return await showDialog<bool>(
+        context: context,
+        useRootNavigator: false,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('关闭联网搜索？'),
+          content: const Text(
+            '模型可能无法复用当前对话的上下文缓存，下一次回复可能更慢、费用更高。已保存的消息和来源会保留。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('保持开启'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('确认关闭'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 class SearchSettingsCard extends StatelessWidget {
   const SearchSettingsCard({
     super.key,
@@ -43,9 +74,16 @@ class SearchSettingsCard extends StatelessWidget {
         builder: (context, _) {
           final settings = chat.settings;
           final configured = settings.hasSearchKey;
-          final status = configured
-              ? (settings.searchEnabled ? '已开启' : '已关闭')
-              : (onboarding ? '可选' : '未配置');
+          final status = switch ((
+            configured,
+            settings.searchEnabled,
+            settings.imageSearchEnabled,
+          )) {
+            (false, _, _) => onboarding ? '可选' : '未配置',
+            (true, false, _) => '已关闭',
+            (true, true, false) => '仅网页',
+            (true, true, true) => '网页和图片',
+          };
           return ListTile(
             contentPadding: onboarding
                 ? const EdgeInsets.symmetric(horizontal: 12)
@@ -75,6 +113,7 @@ class _SearchDialogState extends State<_SearchDialog> {
   late final _original = widget.chat.settings;
   late final _key = TextEditingController(text: _original.tavilyApiKey);
   late bool _enabled = !_original.hasSearchKey || _original.searchEnabled;
+  late bool _imageSearch = _original.imageSearchEnabled;
   late bool _autoLoadImages = _original.autoLoadSearchImages;
   bool _hidden = true;
   bool _saving = false;
@@ -107,9 +146,16 @@ class _SearchDialogState extends State<_SearchDialog> {
       return;
     }
     setState(() => _saving = true);
+    final enabled = !_removing && _enabled;
+    if (!enabled && !await confirmDisableSearch(context, widget.chat)) {
+      if (mounted) setState(() => _saving = false);
+      return;
+    }
+    if (!mounted) return;
     final saved = await widget.chat.saveSearchSettings(
       apiKey: key,
-      enabled: !_removing && _enabled,
+      enabled: enabled,
+      imageSearchEnabled: _imageSearch,
       autoLoadImages: !_removing && _autoLoadImages,
     );
     if (!mounted) return;
@@ -139,7 +185,10 @@ class _SearchDialogState extends State<_SearchDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('开启后，轻叙会将本轮提问的前 400 字发给 Tavily 搜索网页和图片，不含历史对话和附件。'),
+              const Text(
+                '启用工具调用的 Chat Completions 模型可向 Tavily 并发提交最多 4 条搜索词，'
+                '可能包含对话信息。其他模式只发送本轮提问的前 400 字，搜索一次。',
+              ),
               const SizedBox(height: 20),
               TextFormField(
                 controller: _key,
@@ -211,7 +260,9 @@ class _SearchDialogState extends State<_SearchDialog> {
                             contentPadding: EdgeInsets.zero,
                             title: const Text('启用联网搜索'),
                             subtitle: Text(
-                              _original.isOffline ? '离线模型不会联网搜索' : '可在聊天页随时切换',
+                              _original.isOffline
+                                  ? '离线模型不会联网搜索'
+                                  : '点按聊天页地球图标切换，长按打开设置',
                             ),
                             value: _enabled,
                             onChanged: _saving
@@ -220,10 +271,20 @@ class _SearchDialogState extends State<_SearchDialog> {
                           ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text('自动加载新回复配图'),
-                            subtitle: const Text('会直接访问图片网站。\n历史配图仍需点按加载'),
-                            value: _autoLoadImages,
+                            title: const Text('图片搜索'),
+                            subtitle: const Text('同时查找相关图片，供模型在正文中配图'),
+                            value: _imageSearch,
                             onChanged: _saving || !_enabled
+                                ? null
+                                : (value) =>
+                                      setState(() => _imageSearch = value),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('自动加载新回复配图'),
+                            subtitle: const Text('会直接访问图片网站。历史配图仍需点按加载'),
+                            value: _autoLoadImages,
+                            onChanged: _saving || !_enabled || !_imageSearch
                                 ? null
                                 : (value) =>
                                       setState(() => _autoLoadImages = value),

@@ -6,11 +6,59 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qingxu/features/chat/data/local_chat_store.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
+import 'package:qingxu/features/chat/domain/model_providers.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('旧设置补全模型后保留扩展字段，清除的搜索密钥不会被合并回来', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'qingxu.api.v1': '''{
+        "baseUrl":"https://example.org/v1", "model":"demo", "apiKey":"",
+        "tavilyApiKey":"fixture", "future":{"theme":4},
+        "preferences":{"later":[1,2]},
+        "capabilities":{"custom":42,"contextLength":8192,"maxInputTokens":-1,"maxOutputTokens":"bad"},
+        "profiles":[{"name":"demo","baseUrl":"https://example.org/v1","model":"demo","apiKey":"","region":"test"}]
+      }''',
+    });
+    final store = LocalChatStore();
+    final old = await store.readSettings();
+    expect(old.capabilities.maxInputTokens, isNull);
+    expect(old.capabilities.maxOutputTokens, isNull);
+    final catalog = ModelCatalog(old);
+    final chosen = catalog.choose(catalog.providers.single, 'demo');
+    await store.writeSettings(
+      chosen.copyWith(
+        tavilyApiKey: '',
+        preferences: chosen.preferences.copyWith(reduceMotion: true),
+        capabilities: chosen.capabilities.copyWith(
+          maxInputTokens: 6000,
+          maxOutputTokens: 768,
+        ),
+      ),
+    );
+    final value = await LocalChatStore().readSettings();
+    expect(value.hasSearchKey, isFalse);
+    expect(value.extras, {
+      'future': {'theme': 4},
+    });
+    expect(value.profiles.single.extras, {'region': 'test'});
+    expect(value.preferences.extras, {
+      'later': [1, 2],
+    });
+    expect(value.capabilities.extras, {'custom': 42});
+    expect(value.capabilities.contextLength, 8192);
+    expect(value.capabilities.maxOutputTokens, 768);
+    expect(value.capabilities.maxInputTokens, 6000);
+  });
+
+  test('未知主版本不会被当作空白配置', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'qingxu.api.v1': '{"version":2}',
+    });
+    await expectLater(LocalChatStore().readSettings(), throwsFormatException);
+  });
   test('安全存储兼容旧版配置，并随设置读写聊天偏好', () async {
     FlutterSecureStorage.setMockInitialValues({
       'qingxu.api.v1': '''{"baseUrl":"https://mock.invalid/v1","model":"mock","apiKey":"","toolsEnabled":true}''',
@@ -20,6 +68,7 @@ void main() {
     expect(old.canUseTools, isTrue);
     expect(old.hasSearchKey, isFalse);
     expect(old.searchEnabled, isTrue);
+    expect(old.imageSearchEnabled, isTrue);
     expect(old.autoLoadSearchImages, isFalse);
     expect(old.canSearch, isFalse);
     expect(old.capabilities.legacy, isTrue);
@@ -32,6 +81,7 @@ void main() {
         onboardingCompleted: true,
         tavilyApiKey: 'fixture',
         searchEnabled: false,
+        imageSearchEnabled: false,
         autoLoadSearchImages: true,
         format: ApiFormat.anthropic,
         capabilities: const ModelCapabilities(
@@ -59,6 +109,7 @@ void main() {
           enterToSend: true,
           showSuggestions: false,
           showBubbles: false,
+          useInAppBrowser: true,
           customPrompt: '第一行🌱\n下一行',
           contextTurns: 50,
           temperature: 1.2,
@@ -69,6 +120,7 @@ void main() {
     expect(saved.onboardingCompleted, isTrue);
     expect(saved.tavilyApiKey, 'fixture');
     expect(saved.searchEnabled, isFalse);
+    expect(saved.imageSearchEnabled, isFalse);
     expect(saved.autoLoadSearchImages, isTrue);
     expect(saved.profiles.single.name, '离线');
     expect(saved.profiles.single.baseUrl, ApiSettings.demoUrl);
@@ -94,6 +146,7 @@ void main() {
     expect(preferences.enterToSend, isTrue);
     expect(preferences.showSuggestions, isFalse);
     expect(preferences.showBubbles, isFalse);
+    expect(preferences.useInAppBrowser, isTrue);
     expect(preferences.customPrompt, '第一行🌱\n下一行');
     expect(preferences.contextTurns, 50);
     expect(preferences.temperature, 1.2);
@@ -115,6 +168,7 @@ void main() {
     expect(preferences.accent, AppAccent.blue);
     expect(preferences.textScale, 1);
     expect(preferences.showBubbles, isTrue);
+    expect(preferences.useInAppBrowser, isFalse);
     expect(preferences.contextTurns, 0);
     expect(preferences.temperature, isNull);
   });
@@ -130,6 +184,80 @@ void main() {
     expect((await getApplicationSupportDirectory()).path, directory.path);
     return directory;
   }
+
+  test('读取不支持的会话版本后，空快照无法覆盖原文件', () async {
+    final directory = await setupDirectory();
+    await LocalChatStore().writeConversations([
+      Conversation(id: 'later', messages: const []),
+    ]);
+    final db = sqlite3.open('${directory.path}/conversations.sqlite');
+    addTearDown(db.close);
+    const body = '{"version":3,"messages":[],"future":true}';
+    db.execute('UPDATE conversations SET body = ?', [body]);
+    final store = LocalChatStore();
+    await expectLater(
+      store.readConversations(),
+      throwsA(isA<UnsupportedStorageVersion>()),
+    );
+    await expectLater(store.writeConversations([]), throwsStateError);
+    expect(db.select('SELECT body FROM conversations').single['body'], body);
+  });
+
+  test('重写会话保留未来字段、独立关联表及各个版本的压缩标记', () async {
+    final directory = await setupDirectory();
+    final store = LocalChatStore();
+    await store.writeConversations([
+      Conversation(
+        id: 'test',
+        extras: const {
+          'future': [1, 2],
+        },
+        messages: [
+          ChatMessage.fromVersions(
+            const [
+              ChatMessage(
+                MessageRole.assistant,
+                '原文',
+                extras: {'futureFlag': true},
+                attachments: [
+                  ChatAttachment(
+                    name: 'demo.txt',
+                    mimeType: 'text/plain',
+                    extras: {'typeHint': 'code'},
+                  ),
+                ],
+              ),
+              ChatMessage(MessageRole.assistant, '新版本', compactedTurns: 3),
+            ],
+            1,
+            versionExtras: const {'related': 7},
+          ),
+        ],
+      ),
+    ]);
+    final path = '${directory.path}/conversations.sqlite';
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    db.execute(
+      'CREATE TABLE notes (parent TEXT REFERENCES conversations(id) ON DELETE CASCADE, note TEXT)',
+    );
+    db.execute('INSERT INTO notes VALUES (?, ?)', ['test', '保留']);
+    final old = (await store.readConversations()).single;
+    await store.writeConversations([old.copyWith(customTitle: '编辑后的标题')]);
+    final saved = (await LocalChatStore().readConversations()).single;
+    expect(db.select('SELECT note FROM notes').single['note'], '保留');
+    expect(saved.extras, {
+      'future': [1, 2],
+    });
+    final message = saved.messages.single;
+    expect(message.versionExtras, {'related': 7});
+    expect(message.compactedTurns, 3);
+    expect(message.versions.first.compactedTurns, 0);
+    expect(message.versions.first.extras, {'futureFlag': true});
+    expect(message.versions.first.attachments.single.extras, {
+      'typeHint': 'code',
+    });
+  });
 
   test('旧版会话可读，选择记录随用户消息保存并恢复', () async {
     final directory = await setupDirectory();
@@ -180,6 +308,8 @@ void main() {
         MessageRole.assistant,
         '新版本 [1]',
         search: SearchResults(
+          requestCount: 3,
+          failedCount: 1,
           sources: [
             SearchSource(
               title: '介绍',
@@ -200,6 +330,8 @@ void main() {
         (await LocalChatStore().readConversations()).single.messages.single;
     expect(restored.versions.first.search, isNull);
     final search = restored.search!;
+    expect(search.requestCount, 3);
+    expect(search.failedCount, 1);
     expect(search.sources.single.content, isEmpty);
     expect(search.sources.single.title, '介绍');
     expect(search.sources.single.url, 'https://example.org/info');

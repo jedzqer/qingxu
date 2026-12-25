@@ -108,6 +108,10 @@ class _ChatPageState extends State<ChatPage> {
       await showSearchSettings(context, _chat);
       return;
     }
+    if (settings.searchEnabled && !await confirmDisableSearch(context, _chat)) {
+      return;
+    }
+    if (!mounted) return;
     final saved = await _chat.saveSearchSettings(
       apiKey: settings.tavilyApiKey,
       enabled: !settings.searchEnabled,
@@ -317,7 +321,10 @@ class _ChatPageState extends State<ChatPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('未能读取本地数据。'),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(_chat.loadError!, textAlign: TextAlign.center),
+                  ),
                   const SizedBox(height: 12),
                   FilledButton(onPressed: _chat.load, child: const Text('重试')),
                 ],
@@ -533,6 +540,7 @@ class _ChatPageState extends State<ChatPage> {
                     child: _SearchButton(
                       settings: _chat.settings,
                       onPressed: _chat.busy || _picking ? null : _toggleSearch,
+                      onSettings: () => showSearchSettings(context, _chat),
                     ),
                   ),
                   Expanded(
@@ -608,10 +616,15 @@ class _ChatPageState extends State<ChatPage> {
 }
 
 class _SearchButton extends StatelessWidget {
-  const _SearchButton({required this.settings, required this.onPressed});
+  const _SearchButton({
+    required this.settings,
+    required this.onPressed,
+    required this.onSettings,
+  });
 
   final ApiSettings settings;
   final VoidCallback? onPressed;
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -627,6 +640,7 @@ class _SearchButton extends StatelessWidget {
           : action,
       isSelected: settings.hasSearchKey ? active : null,
       onPressed: onPressed,
+      onLongPress: onSettings,
       style: IconButton.styleFrom(
         foregroundColor: color,
         disabledForegroundColor: color.withValues(alpha: .6),
@@ -640,7 +654,32 @@ class _SearchButton extends StatelessWidget {
             ? Duration.zero
             : const Duration(milliseconds: 160),
       ),
-      icon: const Icon(Icons.language_rounded, size: 21),
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(
+            Icons.language_rounded,
+            size: 21,
+            semanticLabel: !settings.canSearch
+                ? null
+                : settings.canSearchImages
+                ? '已开启网页和图片搜索'
+                : '仅搜索网页',
+          ),
+          if (settings.canSearchImages)
+            Positioned(
+              right: -5,
+              bottom: -4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Icon(Icons.image_rounded, size: 14),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

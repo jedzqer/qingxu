@@ -5,10 +5,12 @@ class _ProviderEditor extends StatefulWidget {
     required this.chat,
     required this.catalog,
     this.provider,
+    this.preset,
   });
   final ChatController chat;
   final ModelCatalog catalog;
   final ModelProvider? provider;
+  final ProviderPreset? preset;
 
   @override
   State<_ProviderEditor> createState() => _ProviderEditorState();
@@ -17,9 +19,11 @@ class _ProviderEditor extends StatefulWidget {
 class _ProviderEditorState extends State<_ProviderEditor> {
   final _form = GlobalKey<FormState>();
   late final _original = widget.provider;
-  late final _name = TextEditingController(text: _original?.name);
+  late final _name = TextEditingController(
+    text: _original?.name ?? widget.preset?.name,
+  );
   late final _url = TextEditingController(
-    text: _original?.baseUrl ?? _format.defaultUrl,
+    text: _original?.baseUrl ?? widget.preset?.baseUrl ?? _format.defaultUrl,
   );
   final _model = TextEditingController();
   final _addressField = GlobalKey<FormFieldState<String>>();
@@ -28,7 +32,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   late final _capabilities = <String, ModelCapabilities>{...?_original?.models};
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
-  late ApiFormat _format = _original?.format ?? ApiFormat.chatCompletions;
+  late ApiFormat _format =
+      _original?.format ?? widget.preset?.format ?? ApiFormat.chatCompletions;
   late bool _tools = _original?.toolsEnabled ?? false;
   late bool _enabled = _original?.enabled ?? true;
   bool _hideKey = true;
@@ -136,6 +141,24 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       ),
     );
     if (mounted && added != null) _addModels(added);
+  }
+
+  Future<void> _supplement(ProviderPreset? preset) async {
+    FocusScope.of(context).unfocus();
+    final provider = preset ?? await _chooseCatalog(context);
+    if (!mounted || provider == null) return;
+    final updates = await showDialog<Map<String, ModelCapabilities>>(
+      context: context,
+      useRootNavigator: false,
+      builder: (_) => _CapabilityPreview(
+        provider: provider,
+        models: _capabilities,
+        load: widget.chat.loadCapabilities!,
+      ),
+    );
+    if (mounted && updates != null) {
+      setState(() => _capabilities.addAll(updates));
+    }
   }
 
   Future<void> _save() async {
@@ -261,7 +284,10 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                           overflow: expanded ? null : TextOverflow.ellipsis,
                         ),
                         if (!expanded)
-                          Text('配置模型能力', style: theme.textTheme.bodySmall),
+                          Text(
+                            _limitText(capabilities) ?? '配置模型能力',
+                            style: theme.textTheme.bodySmall,
+                          ),
                       ],
                     ),
                   ),
@@ -344,6 +370,18 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                   if (capabilities.tools &&
                       _format != ApiFormat.chatCompletions)
                     const Text('当前仅 Chat Completions 协议可调用工具。'),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('上下文与输出限制'),
+                    subtitle: Text(
+                      _limitText(capabilities) ?? '按模型文档填写，单位为 token',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () async {
+                      final edited = await _editLimits(context, capabilities);
+                      if (mounted && edited != null) setCapabilities(edited);
+                    },
+                  ),
                 ],
               ),
             ),
@@ -469,7 +507,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
           margin: EdgeInsets.zero,
           child: SwitchListTile(
             title: const Text('启用工具调用'),
-            subtitle: const Text('允许此供应商中标记为支持工具调用的模型查询本机日期和时间。'),
+            subtitle: const Text('允许支持工具调用的模型查询本机时间，并在联网搜索开启时按需搜索。'),
             secondary: const Icon(Icons.extension_outlined),
             value: _tools,
             onChanged: _saving
@@ -527,6 +565,35 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       const SizedBox(height: 14),
       if (_capabilities.isNotEmpty)
         Text('点开模型，按供应商说明分别设置能力。', style: theme.textTheme.bodySmall),
+      if (_capabilities.isNotEmpty && widget.chat.loadCapabilities != null)
+        ValueListenableBuilder(
+          valueListenable: _url,
+          builder: (context, value, _) {
+            final url = value.text.trim();
+            if (!ApiSettings.isValidBaseUrl(url) ||
+                Uri.parse(url).host == 'mock.invalid') {
+              return const SizedBox.shrink();
+            }
+            final provider = ProviderPreset.forEndpoint(url);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextButton.icon(
+                  onPressed: () => _supplement(provider),
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                  label: const Text('从 models.dev 补全能力'),
+                ),
+                Text(
+                  provider == null
+                      ? '自定义服务可手动选择参考目录。仅在本机按模型 ID 匹配，不更改连接设置。'
+                      : '下载公开目录，在本机匹配 ${provider.name} 的模型，不上传密钥和模型名称。',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+              ],
+            );
+          },
+        ),
     ],
   );
 

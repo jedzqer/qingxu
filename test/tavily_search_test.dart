@@ -11,6 +11,7 @@ void main() {
   Future<SearchResults> run(
     void Function(HttpRequest request) respond, {
     String query = '本轮提问',
+    bool includeImages = true,
     ChatCancellation? cancellation,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -21,6 +22,7 @@ void main() {
       () => const TavilySearchClient().search(
         apiKey: 'fixture',
         query: query,
+        includeImages: includeImages,
         cancellation: cancellation ?? ChatCancellation(),
       ),
       createHttpClient: (_) => local,
@@ -73,6 +75,27 @@ void main() {
     expect(results.images, hasLength(6));
     expect(results.images.first.description, '雪山');
     expect(results.images[1].url, 'https://example.org/1.jpg');
+  });
+
+  test('关闭图片搜索时明确禁用图片和描述，忽略服务端额外返回的图片', () async {
+    final results = await run((request) async {
+      final body = jsonDecode(await utf8.decoder.bind(request).join());
+      expect(body['include_images'], isFalse);
+      expect(body['include_image_descriptions'], isFalse);
+      request.response.write(
+        jsonEncode({
+          'results': [
+            {'url': 'https://example.org/'},
+          ],
+          'images': [
+            {'url': 'https://example.org/a.jpg'},
+          ],
+        }),
+      );
+      await request.response.close();
+    }, includeImages: false);
+    expect(results.sources.single.url, 'https://example.org/');
+    expect(results.images, isEmpty);
   });
 
   test('拒绝重定向、错误状态、过大及损坏的响应，不展示返回内容', () async {

@@ -7,6 +7,7 @@ import 'features/chat/application/chat_controller.dart';
 import 'features/chat/application/chat_engine.dart';
 import 'features/chat/data/backup_picker.dart';
 import 'features/chat/data/local_chat_store.dart';
+import 'features/chat/data/model_capabilities.dart';
 import 'features/chat/data/openai_chat_client.dart';
 import 'features/chat/data/tavily_search.dart';
 
@@ -18,6 +19,7 @@ void main() {
       CurrentTimeTool(),
     ], search: const TavilySearchClient()),
     listModels: fetchProviderModels,
+    loadCapabilities: fetchModelCapabilities,
   );
   runApp(
     QingxuApp(chat: chat, showOnboarding: true, pickBackup: pickRikkaHubBackup),

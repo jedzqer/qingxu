@@ -35,11 +35,13 @@ class SearchReferences extends StatelessWidget {
     required this.results,
     required this.inlineImages,
     required this.onCopyLink,
+    required this.onOpenLink,
   });
 
   final SearchResults results;
   final Set<int> inlineImages;
   final ValueChanged<String> onCopyLink;
+  final ValueChanged<String> onOpenLink;
 
   @override
   Widget build(BuildContext context) {
@@ -56,10 +58,14 @@ class SearchReferences extends StatelessWidget {
       if (sources.isNotEmpty) '${sources.length} 个来源',
       if (images.isNotEmpty) '${images.length} 张相关图片',
     ];
+    final activity = [
+      if (results.requestCount > 1) '检索 ${results.requestCount} 次',
+      if (results.failedCount > 0) '${results.failedCount} 次未成功',
+    ].join(' · ');
     if (title.isEmpty) {
       return results.images.isEmpty
           ? Text(
-              '未找到相关来源',
+              activity.isEmpty ? '未找到相关来源' : '未找到相关来源 · $activity',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -80,6 +86,9 @@ class SearchReferences extends StatelessWidget {
       ),
       tilePadding: const EdgeInsets.symmetric(horizontal: 14),
       title: Text(title.join(' · '), style: theme.textTheme.labelLarge),
+      subtitle: activity.isEmpty
+          ? null
+          : Text(activity, style: theme.textTheme.bodySmall),
       shape: shape,
       collapsedShape: shape,
       clipBehavior: Clip.antiAlias,
@@ -113,11 +122,12 @@ class SearchReferences extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall,
             ),
-            trailing: const Tooltip(
-              message: '复制来源链接',
-              child: Icon(Icons.content_copy_rounded, size: 17),
+            trailing: IconButton(
+              tooltip: '复制来源链接',
+              icon: const Icon(Icons.content_copy_rounded, size: 18),
+              onPressed: () => onCopyLink(source.url),
             ),
-            onTap: () => onCopyLink(source.url),
+            onTap: () => onOpenLink(source.url),
           ),
         for (final (index, image) in images)
           Padding(

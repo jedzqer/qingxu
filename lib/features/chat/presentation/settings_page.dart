@@ -281,7 +281,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _chat() {
     final prefs = _prefs;
-    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '快捷建议与发送方式', [
+    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '快捷建议、发送方式与链接', [
       SwitchListTile(
         title: const Text('快捷建议'),
         subtitle: const Text('在新对话显示常用提问'),
@@ -297,6 +297,14 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         value: prefs.enterToSend,
         onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
+      ),
+      SwitchListTile(
+        title: const Text('使用内置浏览器'),
+        subtitle: Text(
+          prefs.useInAppBrowser ? '在轻叙内打开回复链接和搜索来源' : '用系统默认浏览器打开回复链接和搜索来源',
+        ),
+        value: prefs.useInAppBrowser,
+        onChanged: (v) => _save(prefs.copyWith(useInAppBrowser: v)),
       ),
     ]);
   }
@@ -322,7 +330,7 @@ class _SettingsPageState extends State<SettingsPage> {
         format: (v) => v == 0 ? '全部' : '最近 ${v.round()} 轮',
         onCommit: (v) => _save(prefs.copyWith(contextTurns: v.round())),
         preview: (_) => Text(
-          '发送给模型的对话轮数，含本次提问。本地保留完整记录。',
+          '含本次提问。接近模型上限时会节选或省略早期内容，本机保留完整记录。',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

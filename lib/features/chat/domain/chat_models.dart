@@ -10,6 +10,7 @@ class ChatPreferences {
   static const maxPromptLength = 500;
 
   const ChatPreferences({
+    this.extras = const {},
     this.theme = AppTheme.system,
     this.accent = AppAccent.jade,
     this.textScale = 1,
@@ -17,6 +18,7 @@ class ChatPreferences {
     this.enterToSend = false,
     this.showSuggestions = true,
     this.showBubbles = true,
+    this.useInAppBrowser = false,
     this.customPrompt = '',
     this.contextTurns = 0,
     this.temperature,
@@ -25,18 +27,21 @@ class ChatPreferences {
        assert(temperature == null || temperature >= 0 && temperature <= 2);
 
   final AppTheme theme;
+  final Map<String, Object?> extras;
   final AppAccent accent;
   final double textScale;
   final bool reduceMotion;
   final bool enterToSend;
   final bool showSuggestions;
   final bool showBubbles;
+  final bool useInAppBrowser;
   final String customPrompt;
   // The current user message counts as one turn. Zero keeps all history.
   final int contextTurns;
   final double? temperature;
 
   ChatPreferences copyWith({
+    Map<String, Object?>? extras,
     AppTheme? theme,
     AppAccent? accent,
     double? textScale,
@@ -44,11 +49,13 @@ class ChatPreferences {
     bool? enterToSend,
     bool? showSuggestions,
     bool? showBubbles,
+    bool? useInAppBrowser,
     String? customPrompt,
     int? contextTurns,
     double? temperature,
     bool resetTemperature = false,
   }) => ChatPreferences(
+    extras: extras ?? this.extras,
     theme: theme ?? this.theme,
     accent: accent ?? this.accent,
     textScale: textScale ?? this.textScale,
@@ -56,6 +63,7 @@ class ChatPreferences {
     enterToSend: enterToSend ?? this.enterToSend,
     showSuggestions: showSuggestions ?? this.showSuggestions,
     showBubbles: showBubbles ?? this.showBubbles,
+    useInAppBrowser: useInAppBrowser ?? this.useInAppBrowser,
     customPrompt: customPrompt ?? this.customPrompt,
     contextTurns: contextTurns ?? this.contextTurns,
     temperature: resetTemperature ? null : temperature ?? this.temperature,
@@ -79,13 +87,21 @@ class ModelCapabilities {
     this.reasoning = false,
     this.tools = false,
     this.thinkingEnabled = false,
+    this.contextLength,
+    this.maxInputTokens,
+    this.maxOutputTokens,
+    this.extras = const {},
   }) : legacy = false;
 
   const ModelCapabilities.legacy({required this.tools})
     : legacy = true,
       vision = false,
       reasoning = false,
-      thinkingEnabled = false;
+      thinkingEnabled = false,
+      contextLength = null,
+      maxInputTokens = null,
+      maxOutputTokens = null,
+      extras = const {};
 
   final bool legacy;
   final bool vision;
@@ -93,11 +109,25 @@ class ModelCapabilities {
   final bool tools;
   final bool thinkingEnabled;
 
+  // Some providers cap input separately from the combined context window.
+  // Unknown limits must not become an implicit zero when restoring a profile.
+  final int? contextLength;
+  final int? maxInputTokens;
+  final int? maxOutputTokens;
+  final Map<String, Object?> extras;
+
+  static int? tokenLimit(Object? value) =>
+      value is int && value > 0 && value <= 100000000 ? value : null;
+
   ModelCapabilities copyWith({
     bool? vision,
     bool? reasoning,
     bool? tools,
     bool? thinkingEnabled,
+    int? contextLength,
+    int? maxInputTokens,
+    int? maxOutputTokens,
+    bool replaceLimits = false,
   }) => ModelCapabilities(
     vision: vision ?? this.vision,
     reasoning: reasoning ?? this.reasoning,
@@ -105,11 +135,22 @@ class ModelCapabilities {
     thinkingEnabled:
         (reasoning ?? this.reasoning) &&
         (thinkingEnabled ?? this.thinkingEnabled),
+    contextLength: replaceLimits
+        ? contextLength
+        : contextLength ?? this.contextLength,
+    maxInputTokens: replaceLimits
+        ? maxInputTokens
+        : maxInputTokens ?? this.maxInputTokens,
+    maxOutputTokens: replaceLimits
+        ? maxOutputTokens
+        : maxOutputTokens ?? this.maxOutputTokens,
+    extras: extras,
   );
 }
 
 class ApiProfile {
   const ApiProfile({
+    this.extras = const {},
     required this.name,
     required this.baseUrl,
     required this.model,
@@ -120,6 +161,7 @@ class ApiProfile {
     this.format = ApiFormat.chatCompletions,
   });
 
+  final Map<String, Object?> extras;
   final String name;
   final String baseUrl;
   final String model;
@@ -130,10 +172,12 @@ class ApiProfile {
   final ApiFormat format;
 
   ApiProfile copyWith({
+    Map<String, Object?>? extras,
     bool? enabled,
     bool? toolsEnabled,
     ModelCapabilities? capabilities,
   }) => ApiProfile(
+    extras: extras ?? this.extras,
     name: name,
     baseUrl: baseUrl,
     model: model,
@@ -149,6 +193,7 @@ class ApiSettings {
   static const demoUrl = 'https://mock.invalid/v1';
 
   const ApiSettings({
+    this.extras = const {},
     this.format = ApiFormat.chatCompletions,
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = '',
@@ -157,12 +202,14 @@ class ApiSettings {
     this.onboardingCompleted = false,
     this.tavilyApiKey = '',
     this.searchEnabled = true,
+    this.imageSearchEnabled = true,
     this.autoLoadSearchImages = false,
     this.profiles = const [],
     this.capabilities = const ModelCapabilities(),
     this.preferences = const ChatPreferences(),
   });
 
+  final Map<String, Object?> extras;
   final String baseUrl;
   final String model;
   final String apiKey;
@@ -171,6 +218,8 @@ class ApiSettings {
   final bool onboardingCompleted;
   final String tavilyApiKey;
   final bool searchEnabled;
+  // Requesting image metadata and contacting image hosts are separate choices.
+  final bool imageSearchEnabled;
   final bool autoLoadSearchImages;
   final List<ApiProfile> profiles;
   final ModelCapabilities capabilities;
@@ -179,6 +228,7 @@ class ApiSettings {
   bool get hasSearchKey => tavilyApiKey.trim().isNotEmpty;
   bool get isOffline => Uri.tryParse(baseUrl)?.host == 'mock.invalid';
   bool get canSearch => searchEnabled && hasSearchKey && !isOffline;
+  bool get canSearchImages => canSearch && imageSearchEnabled;
 
   String? validateTavilyKey(String key) {
     if (key.isEmpty) return null;
@@ -205,11 +255,13 @@ class ApiSettings {
     bool? onboardingCompleted,
     String? tavilyApiKey,
     bool? searchEnabled,
+    bool? imageSearchEnabled,
     bool? autoLoadSearchImages,
     List<ApiProfile>? profiles,
     ModelCapabilities? capabilities,
     ChatPreferences? preferences,
   }) => ApiSettings(
+    extras: extras,
     format: format ?? this.format,
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
@@ -218,6 +270,7 @@ class ApiSettings {
     onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
     tavilyApiKey: tavilyApiKey ?? this.tavilyApiKey,
     searchEnabled: searchEnabled ?? this.searchEnabled,
+    imageSearchEnabled: imageSearchEnabled ?? this.imageSearchEnabled,
     autoLoadSearchImages: autoLoadSearchImages ?? this.autoLoadSearchImages,
     profiles: profiles ?? this.profiles,
     capabilities: capabilities ?? this.capabilities,
@@ -244,9 +297,11 @@ class ChatAttachment {
   const ChatAttachment({
     required this.name,
     required this.mimeType,
+    this.extras = const {},
     this.bytes,
   });
 
+  final Map<String, Object?> extras;
   final String name;
   final String mimeType;
   // Missing files remain identifiable without keeping a source URI.
@@ -259,6 +314,8 @@ class ChatMessage {
   const ChatMessage(
     this.role,
     this.text, {
+    this.extras = const {},
+    this.compactedTurns = 0,
     this.interrupted = false,
     this.answer,
     this.search,
@@ -267,28 +324,33 @@ class ChatMessage {
     this.createdAt,
     this.attachments = const [],
   }) : _versions = null,
+       versionExtras = const {},
        selectedIndex = 0;
 
   // Keep a flat set of alternatives. Existing callers always see the
   // selected version, so other versions never enter model context.
   factory ChatMessage.fromVersions(
     List<ChatMessage> versions,
-    int selectedIndex,
-  ) {
+    int selectedIndex, {
+    Map<String, Object?> versionExtras = const {},
+  }) {
     final flat = List<ChatMessage>.unmodifiable(
       versions.map((v) => v._versions?[v.selectedIndex] ?? v),
     );
     final active = flat[selectedIndex];
-    return flat.length == 1
+    return flat.length == 1 && versionExtras.isEmpty
         ? active
-        : ChatMessage._selected(flat, selectedIndex, active);
+        : ChatMessage._selected(flat, selectedIndex, active, versionExtras);
   }
 
   ChatMessage._selected(
     List<ChatMessage> versions,
     this.selectedIndex,
     ChatMessage active,
+    this.versionExtras,
   ) : _versions = versions,
+      extras = active.extras,
+      compactedTurns = active.compactedTurns,
       role = active.role,
       text = active.text,
       interrupted = active.interrupted,
@@ -301,10 +363,13 @@ class ChatMessage {
 
   final List<ChatAttachment> attachments;
   final List<ChatMessage>? _versions;
+  final Map<String, Object?> versionExtras;
   List<ChatMessage> get versions => _versions ?? [this];
   final int selectedIndex;
 
   final MessageRole role;
+  final Map<String, Object?> extras;
+  final int compactedTurns;
   final String text;
   final bool interrupted;
   final String? id;
@@ -318,6 +383,7 @@ class ChatMessage {
 
 class Conversation {
   Conversation({
+    this.extras = const {},
     required this.id,
     required Iterable<ChatMessage> messages,
     this.customTitle,
@@ -328,6 +394,7 @@ class Conversation {
   }) : messages = List.unmodifiable(messages);
 
   final String id;
+  final Map<String, Object?> extras;
   final List<ChatMessage> messages;
   final String? customTitle;
   final bool pinned;
@@ -357,6 +424,7 @@ class Conversation {
     Iterable<ChatMessage>? messages,
     int? updatedAtMs,
   }) => Conversation(
+    extras: extras,
     id: id,
     messages: messages ?? this.messages,
     customTitle: customTitle ?? this.customTitle,
@@ -365,6 +433,11 @@ class Conversation {
     createdAtMs: createdAtMs,
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
   );
+}
+
+/// The installed reader cannot safely interpret a newer storage contract.
+class UnsupportedStorageVersion extends FormatException {
+  const UnsupportedStorageVersion() : super('当前版本无法读取这份数据。原文件已保留，请更新轻叙后重试。');
 }
 
 abstract interface class ChatStore {

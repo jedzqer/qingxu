@@ -128,12 +128,13 @@ void main() {
     expect(find.textContaining('前 400 字'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'search-placeholder');
     await tap(tester, '保存');
-    expect(find.text('Tavily · 已开启'), findsOneWidget);
+    expect(find.text('Tavily · 网页和图片'), findsOneWidget);
     expect(store.settings.onboardingCompleted, isFalse);
     await tap(tester, '稍后设置');
     expect(store.settings.onboardingCompleted, isTrue);
     expect(store.settings.hasSearchKey, isTrue);
     expect(store.settings.searchEnabled, isTrue);
+    expect(store.settings.imageSearchEnabled, isTrue);
     expect(store.settings.autoLoadSearchImages, isFalse);
     expect(store.settings.isConfigured, isFalse);
     expect(tester.takeException(), isNull);

@@ -8,10 +8,12 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../domain/chat_models.dart';
 import '../domain/web_search.dart';
+import 'extra_fields.dart';
 
 /// Synchronous operations run in a worker isolate owned by LocalChatStore.
 class ConversationDatabase {
   ConversationDatabase(this.directory);
+  static final _roles = MessageRole.values.asNameMap();
   final String directory;
 
   T _use<T>(T Function(Database db) action) {
@@ -21,7 +23,7 @@ class ConversationDatabase {
       db.execute('PRAGMA busy_timeout = 5000');
       db.execute('PRAGMA foreign_keys = ON');
       if (db.userVersion < 2) _migrate(db);
-      if (db.userVersion != 2) throw const FormatException('不支持的会话数据库版本');
+      if (db.userVersion != 2) throw const UnsupportedStorageVersion();
       return action(db);
     } finally {
       db.close();
@@ -64,7 +66,7 @@ class ConversationDatabase {
       );
       if (db.userVersion == 0 && legacy.existsSync()) {
         final json = jsonDecode(legacy.readAsStringSync());
-        if (json['version'] != 1) throw const FormatException();
+        if (json['version'] != 1) throw const UnsupportedStorageVersion();
         final history = <String, Conversation>{};
         for (final item in json['conversations'] as List) {
           final id = item['id'] as String;
@@ -121,10 +123,11 @@ class ConversationDatabase {
         final row = cursor.current;
         final body = jsonDecode(row['body'] as String);
         if (body['version'] != 1 && body['version'] != 2) {
-          throw const FormatException();
+          throw const UnsupportedStorageVersion();
         }
         result.add(
           Conversation(
+            extras: extraFields(body, const {'version', 'messages'}),
             id: row['id'] as String,
             customTitle: row['title'] as String?,
             pinned: row['pinned'] == 1,
@@ -150,6 +153,12 @@ class ConversationDatabase {
       // A second app window may have imported or deleted conversations.
       // Never let a stale snapshot silently undo those changes.
       final current = _revision(db);
+      // A fresh writer, e.g. after a failed read, must never replace an
+      // existing history with an empty or only partially restored snapshot.
+      if (expectedRevision == null &&
+          db.select('SELECT 1 FROM conversations LIMIT 1').isNotEmpty) {
+        throw StateError('请先读取已有会话。');
+      }
       if (expectedRevision != null && current != expectedRevision) {
         throw StateError('会话已在其他窗口更改');
       }
@@ -168,9 +177,13 @@ class ConversationDatabase {
       for (final row in db.select('SELECT id, position FROM conversations'))
         row['id'] as String: row['position'] as int,
     };
-    final save = db.prepare('''INSERT OR REPLACE INTO conversations
+    final save = db.prepare('''INSERT INTO conversations
       (id, position, title, pinned, source, created_at_ms, updated_at_ms, body)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)''');
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        position=excluded.position, title=excluded.title, pinned=excluded.pinned,
+        source=excluded.source, created_at_ms=excluded.created_at_ms,
+        updated_at_ms=excluded.updated_at_ms, body=excluded.body''');
     final hashes = Map<Uint8List, String>.identity();
     try {
       // Walk backwards, keeping gaps. A move to the top gets a smaller
@@ -200,7 +213,7 @@ class ConversationDatabase {
             return hash;
           }
 
-          // REPLACE deletes the old row and cascades to its reference list.
+          // An update must not delete other features' child rows by cascade.
           save.execute([
             id,
             position,
@@ -209,8 +222,12 @@ class ConversationDatabase {
             item.source,
             item.createdAtMs,
             item.updatedAtMs,
-            _encode(item.messages, persist),
+            _encode(item, persist),
           ]);
+          db.execute(
+            'DELETE FROM conversation_attachments WHERE conversation_id = ?',
+            [id],
+          );
           for (final hash in references) {
             db.execute('INSERT INTO conversation_attachments VALUES (?, ?)', [
               id,
@@ -243,23 +260,46 @@ class ConversationDatabase {
   ]) => [
     for (final message in entries)
       if (message['versions'] case final List versions)
-        ChatMessage.fromVersions([
-          for (final version in versions) _message(version, blobs),
-        ], message['selectedIndex'] as int)
+        ChatMessage.fromVersions(
+          [for (final version in versions) _message(version, blobs)],
+          message['selectedIndex'] as int,
+          versionExtras: extraFields(message, const {
+            'versions',
+            'selectedIndex',
+          }),
+        )
       else
         _message(message, blobs),
   ];
 
   ChatMessage _message(Map message, Map<String, Uint8List> blobs) =>
       ChatMessage(
-        MessageRole.values.byName(message['role'] as String),
+        _roles[message['role']] ?? (throw const UnsupportedStorageVersion()),
         message['text'] as String,
+        extras: extraFields(message, const {
+          'role',
+          'text',
+          'id',
+          'modelId',
+          'createdAt',
+          'interrupted',
+          'search',
+          'attachments',
+          'answer',
+          'compactedTurns',
+        }),
+        compactedTurns: switch (message['compactedTurns']) {
+          int value when value > 0 => value,
+          _ => 0,
+        },
         id: message['id'] as String?,
         modelId: message['modelId'] as String?,
         createdAt: message['createdAt'] as String?,
         interrupted: message['interrupted'] as bool? ?? false,
         search: switch (message['search']) {
           {'sources': List sources, 'images': List images} => SearchResults(
+            requestCount: _readCount(message['search']['requestCount'], 1),
+            failedCount: _readCount(message['search']['failedCount'], 0),
             sources: List.unmodifiable([
               for (final item in sources)
                 if (item case {'title': String title, 'url': String url})
@@ -279,6 +319,7 @@ class ConversationDatabase {
         attachments: List.unmodifiable([
           for (final file in message['attachments'] as List? ?? const [])
             ChatAttachment(
+              extras: extraFields(file, const {'name', 'mimeType', 'hash'}),
               name: file['name'] as String,
               mimeType: file['mimeType'] as String,
               bytes: blobs[file['hash']],
@@ -295,15 +336,20 @@ class ConversationDatabase {
         },
       );
 
+  int _readCount(Object? value, int fallback) =>
+      value is int && value >= fallback ? value : fallback;
+
   String _encode(
-    List<ChatMessage> messages,
+    Conversation conversation,
     String Function(Uint8List) persist,
   ) => jsonEncode({
+    ...conversation.extras,
     'version': 2,
     'messages': [
-      for (final message in messages)
-        if (message.versions.length > 1)
+      for (final message in conversation.messages)
+        if (message.versions.length > 1 || message.versionExtras.isNotEmpty)
           {
+            ...message.versionExtras,
             'versions': [
               for (final version in message.versions)
                 _encodeMessage(version, persist),
@@ -319,6 +365,8 @@ class ConversationDatabase {
     ChatMessage message,
     String Function(Uint8List) persist,
   ) => {
+    ...message.extras,
+    if (message.compactedTurns > 0) 'compactedTurns': message.compactedTurns,
     'id': ?message.id,
     'role': message.role.name,
     'text': message.text,
@@ -327,6 +375,8 @@ class ConversationDatabase {
     if (message.interrupted) 'interrupted': true,
     if (message.search case final search?)
       'search': {
+        if (search.requestCount > 1) 'requestCount': search.requestCount,
+        if (search.failedCount > 0) 'failedCount': search.failedCount,
         'sources': [
           for (final source in search.sources)
             {'title': source.title, 'url': source.url},
@@ -340,6 +390,7 @@ class ConversationDatabase {
       'attachments': [
         for (final file in message.attachments)
           {
+            ...file.extras,
             'name': file.name,
             'mimeType': file.mimeType,
             if (file.bytes case final bytes?) 'hash': persist(bytes),

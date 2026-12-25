@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../domain/chat_models.dart';
 import 'conversation_database.dart';
+import 'extra_fields.dart';
 
 class LocalChatStore implements ChatStore {
   static const _vault = FlutterSecureStorage();
@@ -16,7 +17,26 @@ class LocalChatStore implements ChatStore {
     final saved = await _vault.read(key: _profile);
     if (saved == null) return const ApiSettings();
     final json = jsonDecode(saved) as Map<String, dynamic>;
+    if ((json['version'] ?? 1) != 1) {
+      throw const UnsupportedStorageVersion();
+    }
     return ApiSettings(
+      extras: extraFields(json, const {
+        'version',
+        'format',
+        'baseUrl',
+        'model',
+        'apiKey',
+        'toolsEnabled',
+        'tavilyApiKey',
+        'searchEnabled',
+        'imageSearchEnabled',
+        'autoLoadSearchImages',
+        'capabilities',
+        'onboardingCompleted',
+        'profiles',
+        'preferences',
+      }),
       format: _format(json['format']),
       baseUrl: json['baseUrl'] as String,
       model: json['model'] as String,
@@ -24,12 +44,23 @@ class LocalChatStore implements ChatStore {
       toolsEnabled: json['toolsEnabled'] as bool? ?? false,
       tavilyApiKey: json['tavilyApiKey'] as String? ?? '',
       searchEnabled: json['searchEnabled'] != false,
+      imageSearchEnabled: json['imageSearchEnabled'] != false,
       autoLoadSearchImages: json['autoLoadSearchImages'] == true,
       capabilities: _readCapabilities(json),
       onboardingCompleted: json['onboardingCompleted'] == true,
       profiles: List.unmodifiable([
         for (final profile in json['profiles'] as List? ?? const [])
           ApiProfile(
+            extras: extraFields(profile, const {
+              'name',
+              'format',
+              'baseUrl',
+              'model',
+              'apiKey',
+              'enabled',
+              'toolsEnabled',
+              'capabilities',
+            }),
             name: profile['name'] as String,
             baseUrl: profile['baseUrl'] as String,
             model: profile['model'] as String,
@@ -48,6 +79,8 @@ class LocalChatStore implements ChatStore {
   Future<void> writeSettings(ApiSettings settings) => _vault.write(
     key: _profile,
     value: jsonEncode({
+      ...settings.extras,
+      'version': 1,
       'format': settings.format.name,
       'baseUrl': settings.baseUrl,
       'model': settings.model,
@@ -55,6 +88,7 @@ class LocalChatStore implements ChatStore {
       'toolsEnabled': settings.toolsEnabled,
       if (settings.hasSearchKey) 'tavilyApiKey': settings.tavilyApiKey,
       'searchEnabled': settings.searchEnabled,
+      'imageSearchEnabled': settings.imageSearchEnabled,
       'autoLoadSearchImages': settings.autoLoadSearchImages,
       if (!settings.capabilities.legacy)
         'capabilities': _encodeCapabilities(settings.capabilities),
@@ -62,6 +96,7 @@ class LocalChatStore implements ChatStore {
       'profiles': [
         for (final profile in settings.profiles)
           {
+            ...profile.extras,
             'name': profile.name,
             'baseUrl': profile.baseUrl,
             'model': profile.model,
@@ -84,6 +119,18 @@ class LocalChatStore implements ChatStore {
       return ModelCapabilities.legacy(tools: model['toolsEnabled'] == true);
     }
     return ModelCapabilities(
+      contextLength: ModelCapabilities.tokenLimit(flags['contextLength']),
+      maxInputTokens: ModelCapabilities.tokenLimit(flags['maxInputTokens']),
+      maxOutputTokens: ModelCapabilities.tokenLimit(flags['maxOutputTokens']),
+      extras: extraFields(flags, const {
+        'contextLength',
+        'maxInputTokens',
+        'maxOutputTokens',
+        'vision',
+        'tools',
+        'reasoning',
+        'thinkingEnabled',
+      }),
       vision: flags['vision'] == true,
       tools: flags['tools'] == true,
       reasoning: flags['reasoning'] == true,
@@ -92,7 +139,11 @@ class LocalChatStore implements ChatStore {
     );
   }
 
-  Map<String, bool> _encodeCapabilities(ModelCapabilities value) => {
+  Map<String, Object?> _encodeCapabilities(ModelCapabilities value) => {
+    ...value.extras,
+    'contextLength': ?value.contextLength,
+    'maxInputTokens': ?value.maxInputTokens,
+    'maxOutputTokens': ?value.maxOutputTokens,
     'vision': value.vision,
     'tools': value.tools,
     'reasoning': value.reasoning,
@@ -101,7 +152,8 @@ class LocalChatStore implements ChatStore {
 
   ApiFormat _format(Object? name) => name == null
       ? ApiFormat.chatCompletions
-      : ApiFormat.values.byName(name as String);
+      : ApiFormat.values.asNameMap()[name] ??
+            (throw const UnsupportedStorageVersion());
 
   ChatPreferences _readPreferences(Object? json) {
     const defaults = ChatPreferences();
@@ -115,6 +167,7 @@ class LocalChatStore implements ChatStore {
     final turns = read<int>('contextTurns');
     final temperature = read<num>('temperature');
     return defaults.copyWith(
+      extras: extraFields(json, _encodePreferences(defaults).keys.toSet()),
       theme: AppTheme.values.asNameMap()[json['theme']],
       accent: AppAccent.values.asNameMap()[json['accent']],
       textScale: scale != null && scale >= .85 && scale <= 1.3
@@ -124,6 +177,7 @@ class LocalChatStore implements ChatStore {
       enterToSend: read<bool>('enterToSend'),
       showSuggestions: read<bool>('showSuggestions'),
       showBubbles: read<bool>('showBubbles'),
+      useInAppBrowser: read<bool>('useInAppBrowser'),
       customPrompt: read<String>('customPrompt'),
       contextTurns: turns != null && turns >= 0 && turns <= 50 ? turns : null,
       temperature: temperature != null && temperature >= 0 && temperature <= 2
@@ -133,6 +187,7 @@ class LocalChatStore implements ChatStore {
   }
 
   Map<String, Object?> _encodePreferences(ChatPreferences preferences) => {
+    ...preferences.extras,
     'theme': preferences.theme.name,
     'accent': preferences.accent.name,
     'textScale': preferences.textScale,
@@ -140,6 +195,7 @@ class LocalChatStore implements ChatStore {
     'enterToSend': preferences.enterToSend,
     'showSuggestions': preferences.showSuggestions,
     'showBubbles': preferences.showBubbles,
+    'useInAppBrowser': preferences.useInAppBrowser,
     'customPrompt': preferences.customPrompt,
     'contextTurns': preferences.contextTurns,
     'temperature': preferences.temperature,

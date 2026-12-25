@@ -25,6 +25,7 @@ void main() {
   late _Network network;
   late SearchResults results;
   late List<String> copied;
+  late List<String> opened;
 
   setUp(() {
     final previous = HttpOverrides.current;
@@ -35,6 +36,7 @@ void main() {
       images: const [_lake, _bridge],
     );
     copied = [];
+    opened = [];
   });
 
   Widget sample({
@@ -65,6 +67,7 @@ void main() {
               nextMessage: null,
               onSubmit: null,
               onCopyLink: copied.add,
+              onOpenLink: opened.add,
               autoLoadImages: auto,
             ),
           ),
@@ -72,6 +75,17 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('同一轮有多次搜索时明确显示请求次数及部分失败', (tester) async {
+    results = const SearchResults(
+      sources: [_source],
+      requestCount: 4,
+      failedCount: 1,
+    );
+    await tester.pumpWidget(sample(text: '资料 [1]', scale: 1.3));
+    expect(find.text('检索 4 次 · 1 次未成功'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   test('有效引用连接至本轮来源，保留行内代码、普通链接和未知编号', () {
     final doc = md.Document(inlineSyntaxes: [CitationSyntax(results.sources)]);
@@ -85,6 +99,33 @@ void main() {
       _source.url,
       'https://example.org/other',
     ]);
+  });
+
+  test('点击网页和后台图片采用各自的协议限制，拒绝凭据与本地路径', () {
+    for (final link in [
+      'http://example.org/page',
+      'https://example.org:8443/page',
+    ]) {
+      expect(parseWebLink(link), Uri.parse(link));
+      expect(isSafeSearchUrl(link), isFalse);
+    }
+    for (final link in [
+      'javascript:alert(1)',
+      'file:///local',
+      'content://files',
+      'intent://app',
+      'https://user@example.org',
+      'https://localhost/',
+      'https://127.0.0.1/',
+      'https://[::1]/',
+      'https://box.local/',
+      'https://box.internal/',
+      'https://example.org:65536',
+      '//example.org/page',
+    ]) {
+      expect(parseWebLink(link), isNull, reason: link);
+      expect(isSafeSearchUrl(link), isFalse, reason: link);
+    }
   });
 
   testWidgets('深色窄屏中图文交错，来源和其余配图按需展开，复制链接不加载图片', (tester) async {
@@ -103,6 +144,9 @@ void main() {
     expect(find.text(_bridge.description), findsOneWidget);
     await tester.ensureVisible(find.text(_source.title));
     await tester.tap(find.text(_source.title));
+    expect(opened, [_source.url]);
+    expect(copied, [_lake.url]);
+    await tester.tap(find.byTooltip('复制来源链接'));
     expect(copied.last, _source.url);
     expect(network.requests, isEmpty);
     expect(tester.takeException(), isNull);

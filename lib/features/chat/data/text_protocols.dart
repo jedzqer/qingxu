@@ -52,6 +52,7 @@ Map<String, Object?> _textRequest(
     (m) => m.role == MessageRole.user || m.role == MessageRole.assistant,
   );
   final thinking = settings.useThinking;
+  final output = settings.capabilities.maxOutputTokens;
   final temperature = thinking ? null : settings.preferences.temperature;
   if (settings.format == ApiFormat.gemini) {
     return {
@@ -68,8 +69,9 @@ Map<String, Object?> _textRequest(
             'parts': _content(message, settings.format),
           },
       ],
-      if (thinking || temperature != null)
+      if (thinking || temperature != null || output != null)
         'generationConfig': {
+          'maxOutputTokens': ?output,
           'temperature': ?temperature,
           if (thinking)
             'thinkingConfig': settings.model.contains('gemini-3')
@@ -83,7 +85,7 @@ Map<String, Object?> _textRequest(
     'model': settings.model,
     'stream': true,
     if (anthropic) ...{
-      'max_tokens': 4096,
+      'max_tokens': (output ?? 4096).clamp(1, 4096),
       if (thinking)
         'thinking':
             RegExp(r'claude-(opus|sonnet)-4[.-][6-9]').hasMatch(settings.model)
@@ -91,6 +93,7 @@ Map<String, Object?> _textRequest(
             : {'type': 'enabled', 'budget_tokens': 1024},
     } else ...{
       'store': false,
+      'max_output_tokens': ?output,
       if (thinking) 'reasoning': {'effort': 'medium'},
     },
     if (system.isNotEmpty) (anthropic ? 'system' : 'instructions'): system,

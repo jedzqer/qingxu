@@ -231,6 +231,7 @@ List<ApiProfile> _readProfiles(Map settings) {
         format: format,
         enabled: enabled,
         capabilities: ModelCapabilities(
+          contextLength: ModelCapabilities.tokenLimit(model['contextLength']),
           vision: inputs is List && inputs.contains('IMAGE'),
           reasoning: abilities is List && abilities.contains('REASONING'),
           tools: abilities is List && abilities.contains('TOOL'),

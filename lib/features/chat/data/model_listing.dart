@@ -153,6 +153,7 @@ ModelCapabilities _listedCapabilities(Map row) {
   final capabilities = row['capabilities'];
   final parameters = row['supported_parameters'];
   final architecture = row['architecture'];
+  final route = row['top_provider'];
   final inputs =
       row['input_modalities'] ??
       row['inputModalities'] ??
@@ -167,6 +168,19 @@ ModelCapabilities _listedCapabilities(Map row) {
   }
 
   return ModelCapabilities(
+    contextLength:
+        ModelCapabilities.tokenLimit(row['context_length']) ??
+        ModelCapabilities.tokenLimit(row['context_window']),
+    maxInputTokens:
+        ModelCapabilities.tokenLimit(row['inputTokenLimit']) ??
+        ModelCapabilities.tokenLimit(row['max_input_tokens']),
+    maxOutputTokens:
+        ModelCapabilities.tokenLimit(row['outputTokenLimit']) ??
+        ModelCapabilities.tokenLimit(row['max_output_tokens']) ??
+        ModelCapabilities.tokenLimit(row['max_tokens']) ??
+        ModelCapabilities.tokenLimit(
+          route is Map ? route['max_completion_tokens'] : null,
+        ),
     vision:
         supports('vision') ||
         supports('image_input') ||

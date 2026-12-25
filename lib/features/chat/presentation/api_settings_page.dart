@@ -9,6 +9,7 @@ import '../domain/model_providers.dart';
 
 part 'provider_editor.dart';
 part 'provider_models.dart';
+part 'provider_capabilities.dart';
 
 extension ApiFormatDetails on ApiFormat {
   String get label => switch (this) {
@@ -45,13 +46,18 @@ class ApiSettingsPage extends StatefulWidget {
 class _ApiSettingsPageState extends State<ApiSettingsPage> {
   bool _saving = false;
 
-  Future<void> _edit(ModelCatalog catalog, [ModelProvider? provider]) async {
+  Future<void> _edit(
+    ModelCatalog catalog, {
+    ModelProvider? provider,
+    ProviderPreset? preset,
+  }) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => _ProviderEditor(
           chat: widget.chat,
           catalog: catalog,
           provider: provider,
+          preset: preset,
         ),
       ),
     );
@@ -121,6 +127,33 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                             onTap: _saving ? null : () => _edit(catalog),
                           ),
                         ),
+                        ExpansionTile(
+                          key: ValueKey(providers.isEmpty),
+                          initiallyExpanded: providers.isEmpty,
+                          shape: const Border(),
+                          collapsedShape: const Border(),
+                          tilePadding: EdgeInsets.zero,
+                          childrenPadding: const EdgeInsets.only(bottom: 16),
+                          title: const Text('常用供应商'),
+                          subtitle: const Text('选择后自动填写服务地址和协议'),
+                          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                for (final preset in ProviderPreset.all)
+                                  ActionChip(
+                                    label: Text(preset.name),
+                                    tooltip: preset.baseUrl,
+                                    onPressed: _saving
+                                        ? null
+                                        : () => _edit(catalog, preset: preset),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ],
                     );
                   }
@@ -136,7 +169,9 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                         ? theme.colorScheme.secondaryContainer
                         : theme.colorScheme.surfaceContainerLow,
                     child: InkWell(
-                      onTap: _saving ? null : () => _edit(catalog, provider),
+                      onTap: _saving
+                          ? null
+                          : () => _edit(catalog, provider: provider),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
                         child: Column(
@@ -355,6 +390,7 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
                               ),
                               selected: active,
                               title: Text(model),
+                              subtitle: _limitSubtitle(provider.models[model]!),
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [

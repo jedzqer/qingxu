@@ -12,6 +12,309 @@ import 'package:qingxu/features/chat/domain/reply_content.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 
 void main() {
+  const configured = ApiSettings(
+    model: 'demo',
+    tavilyApiKey: 'fixture',
+    toolsEnabled: true,
+    capabilities: ModelCapabilities(tools: true),
+  );
+  const conversation = [
+    ChatMessage(MessageRole.user, '之前的问题'),
+    ChatMessage(MessageRole.assistant, '之前的答复'),
+    ChatMessage(MessageRole.user, '本轮问题'),
+  ];
+  Future<void> generate(
+    _ScriptedModel model, {
+    ApiSettings settings = configured,
+    WebSearchClient? search,
+    List<ChatMessage> history = conversation,
+    ChatCancellation? cancellation,
+    void Function(SearchResults)? results,
+    void Function(bool)? activity,
+    void Function(int)? compacted,
+  }) => ChatEngine(model, const [CurrentTimeTool()], search: search).generate(
+    settings: settings,
+    history: history,
+    cancellation: cancellation ?? ChatCancellation(),
+    onText: (_) {},
+    onToolActivity: (_) {},
+    onSearchResults: results,
+    onSearchActivity: activity,
+    onContextCompacted: compacted,
+  );
+
+  test('联网或图片工具仅按本轮开关开放，开启只在末尾追加，旧工具名不能绕过开关', () async {
+    final search = _Search();
+    final prefixes = <List<String>>[];
+    for (final settings in [
+      configured.copyWith(searchEnabled: false),
+      configured.copyWith(imageSearchEnabled: false),
+      configured,
+    ]) {
+      final model = _ScriptedModel([
+        if (!settings.canSearchImages)
+          const ToolCall('phantom', 'image_search', '{"queries":["山"]}'),
+      ]);
+      await generate(model, search: search, settings: settings);
+      final messages = model.requests.first;
+      prefixes.add([for (final m in messages.take(3)) m.text]);
+      expect(messages.last.text.startsWith('本轮问题'), isTrue);
+      expect(messages.last.text.contains('web_search'), settings.canSearch);
+      for (final token in ['图文混排', 'image_search', '"type":"image"']) {
+        expect(messages.last.text.contains(token), settings.canSearchImages);
+      }
+      expect(model.names.first, [
+        'get_local_time',
+        if (settings.canSearch) 'web_search',
+        if (settings.canSearchImages) 'image_search',
+      ]);
+      if (!settings.canSearchImages) {
+        expect(model.requests.last.last.text, contains('Unknown tool'));
+      }
+    }
+    expect(search.queries, isEmpty);
+    expect(prefixes[0], prefixes[1]);
+    expect(prefixes[1], prefixes[2]);
+  });
+
+  test('无工具协议关闭图片后不传配图要求，不信任搜索服务多返回的图片', () async {
+    final search = _Search()
+      ..results = const SearchResults(
+        images: [
+          SearchImage(
+            url: 'https://example.org/demo.jpg',
+            description: '不应发给模型',
+          ),
+        ],
+      );
+    final model = _ScriptedModel([]);
+    await generate(
+      model,
+      settings: configured.copyWith(
+        toolsEnabled: false,
+        imageSearchEnabled: false,
+      ),
+      search: search,
+      results: (found) => expect(found.images, isEmpty),
+    );
+    expect(search.imageRequests, [false]);
+    expect(model.names.single, isEmpty);
+    for (final word in ['图片', '配图', 'images', '不应发给模型']) {
+      expect(model.requests.single.last.text, isNot(contains(word)));
+    }
+  });
+
+  test('单次工具请求可同时搜网页和配图，禁图后拒绝同一参数', () async {
+    for (final images in [true, false]) {
+      final search = _Search()
+        ..results = const SearchResults(
+          sources: [SearchSource(title: '湖畔', url: 'https://example.org/page')],
+          images: [
+            SearchImage(url: 'https://example.org/lake.jpg', description: '湖面'),
+          ],
+        );
+      final model = _ScriptedModel(const [
+        ToolCall(
+          'combined',
+          'web_search',
+          '{"queries":["湖"],"include_images":true}',
+        ),
+      ]);
+      await generate(
+        model,
+        search: search,
+        settings: configured.copyWith(imageSearchEnabled: images),
+      );
+      final result = model.requests.last.last.text;
+      if (images) {
+        expect(search.imageRequests, [true]);
+        expect(result, contains('湖面'));
+        expect(result, contains('湖畔'));
+        expect(result, isNot(contains('lake.jpg')));
+      } else {
+        expect(search.queries, isEmpty);
+        expect(result, contains('Invalid tool arguments'));
+      }
+    }
+  });
+
+  const calls = [
+    ToolCall('pages', 'web_search', '{"queries":["甲","乙","甲"]}'),
+    ToolCall('pictures', 'image_search', '{"queries":["乙","丙"]}'),
+  ];
+  test('并发检索共用查询，按发起顺序合并，来源与图片编号独立且稳定', () async {
+    final search = _ParallelSearch();
+    final model = _ScriptedModel(calls);
+    final activity = <bool>[];
+    final results = <SearchResults>[];
+    final run = generate(
+      model,
+      search: search,
+      activity: activity.add,
+      results: results.add,
+    );
+    await search.ready.future.timeout(const Duration(seconds: 2));
+    expect(search.images, {'甲': false, '乙': true, '丙': true});
+    expect(activity, [true]);
+    search.finish('丙');
+    search.finish('乙');
+    search.finish('甲');
+    await run;
+    expect(activity, [true, false]);
+    expect(results.single.sources.map((s) => s.title), ['甲', '共用', '乙']);
+    expect(results.single.images.map((s) => s.description), ['乙', '丙']);
+    expect(model.requests, hasLength(2));
+    final replies = model.requests.last.where(
+      (m) => m.role == MessageRole.tool,
+    );
+    expect(replies.map((m) => m.toolCallId), ['pages', 'pictures']);
+    final pages = jsonDecode(replies.first.text);
+    expect(pages, hasLength(2));
+    expect(pages[1]['sources'][0]['id'], 3);
+    expect(pages[1]['sources'][1]['id'], 2);
+    final pictures = jsonDecode(replies.last.text);
+    expect(pictures[1]['images'][0]['id'], 2);
+    expect(replies.last.text, isNot(contains('.jpg')));
+  });
+
+  test('并发中取消不会产生迟到的结果或后续模型请求', () async {
+    final search = _ParallelSearch();
+    final model = _ScriptedModel(calls);
+    final cancellation = ChatCancellation();
+    final run = generate(
+      model,
+      search: search,
+      cancellation: cancellation,
+      results: (_) => fail('不应再发布结果'),
+    );
+    await search.ready.future.timeout(const Duration(seconds: 2));
+    cancellation.stop();
+    await expectLater(run, throwsA(isA<RequestStopped>()));
+    for (final key in search.images.keys) {
+      search.finish(key);
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(model.requests, hasLength(1));
+  });
+
+  test('一条搜索失败仍返回成功来源并统计次数，全部失败时报告原因', () async {
+    final search = _ParallelSearch();
+    final model = _ScriptedModel(calls);
+    final results = <SearchResults>[];
+    final run = generate(model, search: search, results: results.add);
+    await search.ready.future.timeout(const Duration(seconds: 2));
+    search.finish('丙');
+    search._waiting['甲']!.completeError(const ChatException('暂时不可用'));
+    search.finish('乙');
+    await run;
+    expect(results.single.requestCount, 3);
+    expect(results.single.failedCount, 1);
+    expect(results.single.sources.first.title, '乙');
+    expect(model.requests.last.reversed.elementAt(1).text, contains('检索失败'));
+    final failed = _Search()..error = const ChatException('搜索失败');
+    final second = _ScriptedModel(calls);
+    await expectLater(
+      generate(second, search: failed),
+      throwsA(same(failed.error)),
+    );
+    expect(second.requests, hasLength(1));
+  });
+
+  test('并发限额跨工具共用，参数错误、超额调用不收费', () async {
+    final search = _Search();
+    final model = _ScriptedModel(const [
+      ToolCall('invalid', 'web_search', '{"queries":[" "]}'),
+      ToolCall('batch', 'web_search', '{"queries":["a","b","c","d"]}'),
+      ToolCall('more', 'image_search', '{"queries":["e"]}'),
+    ]);
+    await generate(model, search: search);
+    expect(search.queries, ['a', 'b', 'c', 'd']);
+    expect(search.imageRequests, everyElement(false));
+    final replies = model.requests.last.where(
+      (m) => m.role == MessageRole.tool,
+    );
+    expect(replies.first.text, contains('Invalid tool arguments'));
+    expect(replies.last.text, contains('最多 4'));
+  });
+
+  test('超出输入限制时本地节选旧轮，保持新问题、最近对话和本地历史', () async {
+    final model = _ScriptedModel([]);
+    final history = [
+      const ChatMessage(MessageRole.user, '最初约束'),
+      ChatMessage(MessageRole.assistant, '过往内容🌿' * 1200),
+      ...conversation,
+    ];
+    final counts = <int>[];
+    await generate(
+      model,
+      history: history,
+      compacted: counts.add,
+      settings: const ApiSettings(
+        model: 'demo',
+        capabilities: ModelCapabilities(
+          contextLength: 5000,
+          maxInputTokens: 1400,
+          maxOutputTokens: 512,
+        ),
+      ),
+    );
+    expect(counts, [1]);
+    final texts = model.requests.single.map((m) => m.text).toList();
+    expect(texts[1], contains('早期对话节选'));
+    expect(texts[1], contains('最初约束'));
+    expect(texts[1], isNot(contains('�')));
+    expect(texts.skip(2), conversation.map((m) => m.text));
+    expect(history[1].text, '过往内容🌿' * 1200);
+    expect(model.outputs.single, 512);
+  });
+
+  test('当前问题本身超限时不截断、不调用模型', () async {
+    final model = _ScriptedModel([]);
+    await expectLater(
+      generate(
+        model,
+        settings: const ApiSettings(
+          model: 'demo',
+          capabilities: ModelCapabilities(contextLength: 1024),
+        ),
+        history: [ChatMessage(MessageRole.user, '长问题' * 1000)],
+      ),
+      throwsA(isA<ContextOverflow>()),
+    );
+    expect(model.requests, isEmpty);
+  });
+
+  test('仅服务端明确拒绝上下文时重试一次，重试不再次搜索', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <List>[];
+    server.listen((request) async {
+      requests.add(
+        jsonDecode(await utf8.decoder.bind(request).join())['messages'],
+      );
+      request.response.statusCode = 400;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{"error":{"code":"context_length_exceeded"}}');
+      await request.response.close();
+    });
+    final search = _Search();
+    final run = ChatEngine(const OpenAiChatClient(), const [], search: search)
+        .generate(
+          settings: configured.copyWith(
+            baseUrl: 'http://127.0.0.1:${server.port}/v1',
+            toolsEnabled: false,
+          ),
+          history: conversation,
+          cancellation: ChatCancellation(),
+          onText: (_) => fail('不应输出'),
+          onToolActivity: (_) {},
+        );
+    await expectLater(run, throwsA(isA<ContextOverflow>()));
+    expect(requests.map((r) => r.length), [4, 2]);
+    expect(requests.last.last, requests.first.last);
+    expect(search.queries, ['本轮问题']);
+  });
+
   test('关闭、未配密钥、离线、仅发附件或不是本轮用户输入时跳过联网搜索', () {
     const settings = ApiSettings(model: 'demo', tavilyApiKey: 'fixture');
     const user = ChatMessage(MessageRole.user, '测试');
@@ -45,7 +348,7 @@ void main() {
       onToolActivity: (_) {},
     );
     await run();
-    final prompt = model.requests.single.first.text;
+    final prompt = model.requests.single.last.text;
     expect(prompt, contains('未找到可用网页'));
     expect(prompt, contains('没有可用图片'));
     expect(prompt, isNot(contains('"type":"image"')));
@@ -101,11 +404,12 @@ void main() {
       expect(search.queries, ['查询景区']);
       expect(events, [results, '完成']);
       final messages = model.requests.single;
-      final prompt = messages.first.text;
+      final prompt = messages.last.text;
       expect(prompt, contains('图文混排'));
       expect(prompt, contains('[1]'));
       expect(prompt, contains('"type":"image","id":1'));
-      expect(prompt, isNot(contains('开放时间')));
+      expect(messages.first.text, isNot(contains('开放时间')));
+      expect(messages.first.text, isNot(contains('图文混排')));
       expect(messages[2].text, contains('旧图'));
       expect(messages[2].text, isNot(contains('qingxu')));
       final turn = messages.last;
@@ -159,7 +463,10 @@ void main() {
           baseUrl: 'http://127.0.0.1:${server.port}/v1',
           model: 'mock',
           format: format,
-          capabilities: const ModelCapabilities(vision: true),
+          capabilities: const ModelCapabilities(
+            vision: true,
+            maxOutputTokens: 640,
+          ),
         ),
         history: [
           ChatMessage(MessageRole.user, '', attachments: [old]),
@@ -177,6 +484,12 @@ void main() {
         onToolActivity: (_) {},
       );
       final request = await body.future;
+      expect(switch (format) {
+        ApiFormat.chatCompletions ||
+        ApiFormat.anthropic => request['max_tokens'],
+        ApiFormat.responses => request['max_output_tokens'],
+        ApiFormat.gemini => request['generationConfig']['maxOutputTokens'],
+      }, 640);
       final dialogue =
           (request['messages'] ?? request['input'] ?? request['contents'])
               as List;
@@ -663,8 +976,66 @@ void main() {
   );
 }
 
+class _ParallelSearch implements WebSearchClient {
+  final ready = Completer<void>();
+  final images = <String, bool>{};
+  final _waiting = <String, Completer<SearchResults>>{};
+
+  @override
+  Future<SearchResults> search({
+    required String apiKey,
+    required String query,
+    required ChatCancellation cancellation,
+    bool includeImages = true,
+  }) {
+    images[query] = includeImages;
+    final completion = _waiting[query] = Completer<SearchResults>();
+    if (images.length == 3) ready.complete();
+    return completion.future;
+  }
+
+  void finish(String key) => _waiting[key]!.complete(
+    SearchResults(
+      sources: [
+        SearchSource(title: key, url: 'https://example.org/$key'),
+        const SearchSource(title: '共用', url: 'https://example.org/shared'),
+      ],
+      images: [
+        SearchImage(url: 'https://example.org/$key.jpg', description: key),
+      ],
+    ),
+  );
+}
+
+class _ScriptedModel implements ModelClient {
+  _ScriptedModel(this.calls);
+  final List<ToolCall> calls;
+  final requests = <List<ModelMessage>>[];
+  final names = <List<String>>[];
+  final outputs = <int?>[];
+
+  @override
+  Future<ModelReply> complete({
+    required ApiSettings settings,
+    required List<ModelMessage> messages,
+    required List<ToolDefinition> tools,
+    required ChatCancellation cancellation,
+    required void Function(String delta) onText,
+  }) async {
+    expect(settings.tavilyApiKey, isEmpty);
+    expect(settings.profiles, isEmpty);
+    requests.add(messages);
+    names.add(tools.map((tool) => tool.name).toList());
+    outputs.add(settings.capabilities.maxOutputTokens);
+    if (requests.length == 1 && calls.isNotEmpty) return ModelReply('', calls);
+    onText('完成');
+    return const ModelReply('完成', []);
+  }
+}
+
 class _Search implements WebSearchClient {
   final queries = <String>[];
+  final imageRequests = <bool>[];
   SearchResults results = const SearchResults();
   ChatException? error;
 
@@ -673,8 +1044,10 @@ class _Search implements WebSearchClient {
     required String apiKey,
     required String query,
     required ChatCancellation cancellation,
+    bool includeImages = true,
   }) async {
     expect(apiKey, 'fixture');
+    imageRequests.add(includeImages);
     queries.add(query);
     if (error != null) throw error!;
     return results;

@@ -171,7 +171,8 @@ class _ModelChooserState extends State<_ModelChooser> {
           key: ValueKey(id),
           controlAffinity: ListTileControlAffinity.leading,
           title: Text(id),
-          subtitle: exists ? const Text('已添加') : null,
+          subtitle: exists ? const Text('已添加') : _limitSubtitle(results[id]!),
+          secondary: _CapabilityIcons(results[id]!),
           value: exists || _selected.contains(id),
           onChanged: exists
               ? null

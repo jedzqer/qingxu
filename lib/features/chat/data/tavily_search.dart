@@ -17,6 +17,7 @@ class TavilySearchClient implements WebSearchClient {
     required String apiKey,
     required String query,
     required ChatCancellation cancellation,
+    bool includeImages = true,
   }) async {
     cancellation.check();
     if (apiKey.trim().isEmpty || apiKey.contains(RegExp(r'[\r\n]'))) {
@@ -25,7 +26,7 @@ class TavilySearchClient implements WebSearchClient {
     final client = HttpClient();
     try {
       return await Future.any([
-        _request(client, apiKey.trim(), _clip(query, 400)),
+        _request(client, apiKey.trim(), _clip(query, 400), includeImages),
         cancellation.whenStopped.then<Never>(
           (_) => throw const RequestStopped(),
         ),
@@ -47,6 +48,7 @@ class TavilySearchClient implements WebSearchClient {
     HttpClient client,
     String key,
     String query,
+    bool includeImages,
   ) async {
     final request = await client.postUrl(_endpoint);
     request.followRedirects = false;
@@ -58,8 +60,8 @@ class TavilySearchClient implements WebSearchClient {
           'query': query,
           'search_depth': 'basic',
           'max_results': _maxSources,
-          'include_images': true,
-          'include_image_descriptions': true,
+          'include_images': includeImages,
+          'include_image_descriptions': includeImages,
           'safe_search': true,
         }),
       ),
@@ -85,10 +87,10 @@ class TavilySearchClient implements WebSearchClient {
         })
         .transform(utf8.decoder)
         .join();
-    return _decode(jsonDecode(body));
+    return _decode(jsonDecode(body), includeImages);
   }
 
-  SearchResults _decode(Object? data) {
+  SearchResults _decode(Object? data, bool includeImages) {
     if (data is! Map || data['results'] is! List) throw const FormatException();
     final sources = <SearchSource>[];
     final images = <SearchImage>[];
@@ -110,7 +112,7 @@ class TavilySearchClient implements WebSearchClient {
     // Top-level images match the query. Per-page image lists may also
     // include unrelated artwork, logos and advertising.
     final candidates = data['images'];
-    if (candidates is List) {
+    if (includeImages && candidates is List) {
       for (final item in candidates) {
         final url = item is Map ? item['url'] : item;
         if (url is! String || !isSafeSearchUrl(url) || !seen.add(url)) continue;

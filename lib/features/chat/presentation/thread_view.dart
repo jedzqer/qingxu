@@ -1,14 +1,15 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
 import 'attachments.dart';
+import 'chat_clipboard.dart';
 import 'conversation_sidebar.dart';
 import 'motion_swap.dart';
 import 'reply_body.dart';
+import 'reply_browser.dart';
 
 class ThreadView extends StatelessWidget {
   const ThreadView({
@@ -110,6 +111,7 @@ class ThreadView extends StatelessWidget {
                     ? null
                     : (version) => onVersion(conversation.id, index, version),
                 showBubble: preferences.showBubbles,
+                useInAppBrowser: preferences.useInAppBrowser,
                 autoLoadImages: chat.autoLoadImagesFor(
                   streaming ? chat.searchResults : messages[index].search,
                 ),
@@ -280,6 +282,7 @@ class _Activity extends StatelessWidget {
 class _MessageCard extends StatelessWidget {
   const _MessageCard({
     required this.autoLoadImages,
+    required this.useInAppBrowser,
     super.key,
     required this.onBranch,
     required this.onVersion,
@@ -293,6 +296,7 @@ class _MessageCard extends StatelessWidget {
 
   final ChatMessage message;
   final bool autoLoadImages;
+  final bool useInAppBrowser;
   final VoidCallback? onBranch;
   final ValueChanged<int>? onVersion;
   final bool showBubble;
@@ -359,7 +363,9 @@ class _MessageCard extends StatelessWidget {
                 streaming: streaming,
                 nextMessage: nextMessage,
                 onSubmit: onSubmit,
-                onCopyLink: (href) => _copy(context, href, '已复制链接'),
+                onCopyLink: (href) => copyChatText(context, href, '已复制链接'),
+                onOpenLink: (href) =>
+                    openReplyLink(context, href, inApp: useInAppBrowser),
               ),
             if (!streaming)
               IconTheme(
@@ -397,10 +403,19 @@ class _MessageCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.labelSmall
                             ?.copyWith(color: scheme.onSurfaceVariant),
                       ),
+                    if (!user && message.compactedTurns > 0)
+                      Tooltip(
+                        message: '为适应模型的上下文长度，较早的内容可能被节选或省略。本机仍保留完整对话。',
+                        child: Text(
+                          '已压缩 ${message.compactedTurns} 轮上下文',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
                     if (message.text.isNotEmpty)
                       IconButton(
                         tooltip: '复制消息',
-                        onPressed: () => _copy(
+                        onPressed: () => copyChatText(
                           context,
                           user ? message.text : readableReply(message.text),
                           '已复制消息',
@@ -425,15 +440,5 @@ class _MessageCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  Future<void> _copy(BuildContext context, String text, String label) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(label), duration: const Duration(seconds: 2)),
-      );
   }
 }

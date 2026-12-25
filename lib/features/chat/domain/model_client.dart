@@ -2,6 +2,12 @@ import 'dart:async';
 
 import 'chat_models.dart';
 
+// Public catalogs must never receive credentials, conversation text or model IDs.
+typedef ModelCapabilityLoader = Future<Map<String, ModelCapabilities>> Function(
+  String providerId,
+  ChatCancellation cancellation,
+);
+
 typedef ModelListLoader = Future<Map<String, ModelCapabilities>> Function(
   ApiSettings settings,
   ChatCancellation cancellation,
@@ -14,6 +20,10 @@ class ChatException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class ContextOverflow extends ChatException {
+  const ContextOverflow() : super('超出模型上下文长度。请缩短本轮提问、减少附件或切换到上下文更长的模型。');
 }
 
 class RequestStopped implements Exception {
