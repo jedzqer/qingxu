@@ -1,4 +1,6 @@
 class ApiSettings {
+  static const demoUrl = 'https://mock.invalid/v1';
+
   const ApiSettings({
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = '',

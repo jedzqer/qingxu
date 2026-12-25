@@ -93,7 +93,21 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                     '使用 OpenAI 兼容的 Chat Completions 接口。聊天时，对话内容会发给你配置的服务。',
                     style: theme.textTheme.bodyMedium,
                   ),
-                  const SizedBox(height: 28),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.science_outlined),
+                      label: const Text('填入离线测试地址（无需密钥）'),
+                      onPressed: _saving
+                          ? null
+                          : () {
+                              _url.text = ApiSettings.demoUrl;
+                              _model.text = 'mock';
+                              _key.clear();
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextFormField(
                     controller: _url,
                     enabled: !_saving,

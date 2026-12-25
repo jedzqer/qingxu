@@ -20,11 +20,15 @@ class OpenAiChatClient implements ModelClient {
     required void Function(String delta) onText,
   }) async {
     cancellation.check();
+    final base = settings.baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    if (base == ApiSettings.demoUrl ||
+        base == '${ApiSettings.demoUrl}/chat/completions') {
+      return _demo(cancellation, onText);
+    }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     unawaited(cancellation.whenStopped.then((_) => client.close(force: true)));
     try {
-      final base = settings.baseUrl.replaceFirst(RegExp(r'/+$'), '');
       final endpoint = Uri.parse(
         base.endsWith('/chat/completions') ? base : '$base/chat/completions',
       );
@@ -250,4 +254,28 @@ class _ToolCallParts {
     }
     return ToolCall(callId, name.toString(), arguments.toString());
   }
+}
+
+Future<ModelReply> _demo(
+  ChatCancellation cancellation,
+  void Function(String) onText,
+) async {
+  const phrases = [
+    '薄荷色的钟摆把星期三折成纸船，窗台上的雨滴开始练习倒数。',
+    '第七颗纽扣打开一扇小门，里面住着三公里长的午后。',
+    '橘子推着月亮经过车站，广播里传来一阵透明的脚步声。',
+    '半杯星光换了两张车票，目的地是一朵还没睡醒的云。',
+  ];
+  final reply = StringBuffer();
+  for (var i = 0; i < 24; i++) {
+    final text =
+        (i > 0 && i % 3 == 0 ? '\n\n' : '') + phrases[i % phrases.length];
+    for (final char in text.split('')) {
+      await Future<void>.delayed(const Duration(milliseconds: 32));
+      cancellation.check();
+      reply.write(char);
+      onText(char);
+    }
+  }
+  return ModelReply(reply.toString(), const []);
 }

@@ -6,6 +6,7 @@ import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import 'api_settings_page.dart';
 import 'conversation_sidebar.dart';
+import 'motion_swap.dart';
 import 'thread_view.dart';
 
 class ChatPage extends StatefulWidget {
@@ -20,7 +21,6 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   final _input = TextEditingController();
   final _focus = FocusNode();
-  final _scroll = ScrollController(keepScrollOffset: false);
   final _drafts = <String?, String>{};
 
   ChatController get _chat => widget.chat;
@@ -30,13 +30,6 @@ class _ChatPageState extends State<ChatPage> {
     _drafts[_chat.selectedId] = _input.text;
     _input.text = _drafts[id] ?? '';
     _chat.select(id);
-    _scrollToLatest();
-  }
-
-  void _scrollToLatest() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
-    });
   }
 
   void _send({bool viaShortcut = false}) {
@@ -54,7 +47,6 @@ class _ChatPageState extends State<ChatPage> {
     if (_chat.send(_input.text)) {
       _drafts.remove(previousId);
       _input.clear();
-      _scrollToLatest();
     }
   }
 
@@ -103,7 +95,6 @@ class _ChatPageState extends State<ChatPage> {
   void dispose() {
     _input.dispose();
     _focus.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
@@ -211,7 +202,6 @@ class _ChatPageState extends State<ChatPage> {
                 Expanded(
                   child: ThreadView(
                     chat: _chat,
-                    scroll: _scroll,
                     onSettings: _openSettings,
                     onPrompt: (prompt) {
                       _input.value = TextEditingValue(
@@ -222,10 +212,7 @@ class _ChatPageState extends State<ChatPage> {
                       );
                       _focus.requestFocus();
                     },
-                    onRetry: () {
-                      _chat.retry();
-                      _scrollToLatest();
-                    },
+                    onRetry: _chat.retry,
                   ),
                 ),
                 _composer(wide),
@@ -287,19 +274,23 @@ class _ChatPageState extends State<ChatPage> {
                     padding: const EdgeInsets.only(bottom: 3),
                     child: ValueListenableBuilder(
                       valueListenable: _input,
-                      builder: (context, value, _) => _chat.generating
-                          ? IconButton.filledTonal(
-                              onPressed: _chat.stopping ? null : _chat.stop,
-                              tooltip: '停止生成',
-                              icon: const Icon(Icons.stop_rounded),
-                            )
-                          : IconButton.filled(
-                              onPressed: _chat.busy || value.text.trim().isEmpty
-                                  ? null
-                                  : _send,
-                              tooltip: wide ? '发送（Ctrl + Enter）' : '发送',
-                              icon: const Icon(Icons.arrow_upward_rounded),
-                            ),
+                      builder: (context, value, _) => MotionSwap(
+                        child: _chat.generating
+                            ? IconButton.filledTonal(
+                                key: const ValueKey('stop'),
+                                onPressed: _chat.stopping ? null : _chat.stop,
+                                tooltip: '停止生成',
+                                icon: const Icon(Icons.stop_rounded),
+                              )
+                            : IconButton.filled(
+                                onPressed:
+                                    _chat.busy || value.text.trim().isEmpty
+                                    ? null
+                                    : _send,
+                                tooltip: wide ? '发送（Ctrl + Enter）' : '发送',
+                                icon: const Icon(Icons.arrow_upward_rounded),
+                              ),
+                      ),
                     ),
                   ),
                 ],

@@ -6,19 +6,19 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import 'conversation_sidebar.dart';
+import 'motion_swap.dart';
+import 'streaming_text.dart';
 
 class ThreadView extends StatelessWidget {
   const ThreadView({
     super.key,
     required this.chat,
-    required this.scroll,
     required this.onSettings,
     required this.onPrompt,
     required this.onRetry,
   });
 
   final ChatController chat;
-  final ScrollController scroll;
   final VoidCallback onSettings;
   final ValueChanged<String> onPrompt;
   final VoidCallback onRetry;
@@ -27,10 +27,12 @@ class ThreadView extends StatelessWidget {
   Widget build(BuildContext context) {
     final conversation = chat.selected;
     if (conversation == null) {
-      return _Welcome(
-        configured: chat.settings.isConfigured,
-        onSettings: onSettings,
-        onPrompt: onPrompt,
+      return MotionSwap(
+        child: _Welcome(
+          configured: chat.settings.isConfigured,
+          onSettings: onSettings,
+          onPrompt: onPrompt,
+        ),
       );
     }
 
@@ -66,27 +68,32 @@ class ThreadView extends StatelessWidget {
               ? '正在调用工具…'
               : '正在生成…',
         ),
-      if (partial.isNotEmpty)
-        _MessageCard(
-          message: ChatMessage(MessageRole.assistant, partial),
-          streaming: true,
-        ),
     ];
-
-    // A reversed viewport follows the newest text at offset zero without
-    // taking scroll control away when the reader moves back in the thread.
-    return ListView.builder(
-      controller: scroll,
-      reverse: true,
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-      itemCount: tail.length + messages.length,
-      itemBuilder: (context, index) {
-        if (index < tail.length) return tail[index];
-        return _MessageCard(
-          message: messages[messages.length - 1 - (index - tail.length)],
-        );
-      },
+    final count = messages.length + (partial.isEmpty ? 0 : 1);
+    return MotionSwap(
+      child: ListView.builder(
+        key: ValueKey(conversation.id),
+        primary: false,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+        itemCount: count + 1,
+        itemBuilder: (context, index) {
+          if (index == count) {
+            return MotionSwap(
+              child: Column(key: ValueKey(chat.generatingHere), children: tail),
+            );
+          }
+          final streaming = index == messages.length;
+          return MotionSwap(
+            child: _MessageCard(
+              message: streaming
+                  ? ChatMessage(MessageRole.assistant, partial)
+                  : messages[index],
+              streaming: streaming,
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -241,34 +248,41 @@ class _MessageCard extends StatelessWidget {
                         horizontal: 15,
                         vertical: 12,
                       ),
-                      child: user || streaming
+                      child: user
                           ? SelectableText(
                               message.text,
                               style: style?.copyWith(
-                                color: user
-                                    ? scheme.onSecondaryContainer
-                                    : null,
+                                color: scheme.onSecondaryContainer,
                               ),
                             )
-                          : MarkdownBody(
-                              data: message.text,
-                              selectable: true,
-                              forceStrutHeight: false,
-                              styleSheet: MarkdownStyleSheet.fromTheme(theme)
-                                  .copyWith(p: style),
-                              // Rendering a reply must not trigger outbound requests or read local files.
-                              imageBuilder: (uri, title, alt) => Text(
-                                alt?.isNotEmpty == true ? '[图片：$alt]' : '[图片]',
-                              ),
-                              onTapLink: (_, href, _) {
-                                final uri = Uri.tryParse(href ?? '');
-                                if (uri != null &&
-                                    (uri.scheme == 'https' ||
-                                        uri.scheme == 'http') &&
-                                    uri.host.isNotEmpty) {
-                                  _copy(context, href!, '已复制链接');
-                                }
-                              },
+                          : StreamingText(
+                              message.text,
+                              style: style,
+                              finished: streaming
+                                  ? null
+                                  : MarkdownBody(
+                                      data: message.text,
+                                      selectable: true,
+                                      forceStrutHeight: false,
+                                      styleSheet: MarkdownStyleSheet.fromTheme(
+                                        theme,
+                                      ).copyWith(p: style),
+                                      // Rendering a reply must not trigger outbound requests or read local files.
+                                      imageBuilder: (uri, title, alt) => Text(
+                                        alt?.isNotEmpty == true
+                                            ? '[图片：$alt]'
+                                            : '[图片]',
+                                      ),
+                                      onTapLink: (_, href, _) {
+                                        final uri = Uri.tryParse(href ?? '');
+                                        if (uri != null &&
+                                            (uri.scheme == 'https' ||
+                                                uri.scheme == 'http') &&
+                                            uri.host.isNotEmpty) {
+                                          _copy(context, href!, '已复制链接');
+                                        }
+                                      },
+                                    ),
                             ),
                     ),
                   ),
