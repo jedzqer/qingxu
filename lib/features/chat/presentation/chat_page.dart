@@ -642,15 +642,6 @@ class _ChatPageState extends State<ChatPage> {
                         onBranch: (id, index) => _duplicate(id, through: index),
                         onVersion: (id, index, version) =>
                             _saveEdit(_chat.selectVersion(id, index, version)),
-                        onPrompt: (prompt) {
-                          _input.value = TextEditingValue(
-                            text: prompt,
-                            selection: TextSelection.collapsed(
-                              offset: prompt.length,
-                            ),
-                          );
-                          _focus.requestFocus();
-                        },
                         onRetry: _retry,
                       ),
                     ),

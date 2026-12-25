@@ -8,6 +8,7 @@ import '../domain/chat_models.dart';
 import 'accent_palette.dart';
 import 'api_settings_page.dart';
 import 'import_history_dialog.dart';
+import 'reply_browser.dart';
 import 'search_settings.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -22,6 +23,36 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   bool _saving = false;
   ChatPreferences get _prefs => widget.chat.settings.preferences;
+  void _showAbout() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('轻叙 · Qingxu'),
+        content: const Text(
+          '轻叙是一款面向 Android 和 Windows 的开源 AI 对话客户端。你可以在同一段对话中切换模型、查阅资料来源，也可以从任意一条消息分出新的对话。\n\n对话默认保存在本机。开启 WebDAV 云同步后，你可以在手机和电脑之间接着聊。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('关闭'),
+          ),
+          FilledButton.icon(
+            icon: const Icon(Icons.open_in_new_rounded),
+            label: const Text('在 GitHub 查看'),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              openReplyLink(
+                context,
+                'https://github.com/jedzqer/qingxu',
+                inApp: false,
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _save(ChatPreferences next) async {
     if (_saving) return;
@@ -162,6 +193,18 @@ class _SettingsPageState extends State<SettingsPage> {
                           trailing: const Icon(Icons.file_download_outlined),
                           enabled: widget.pickBackup != null,
                           onTap: widget.pickBackup == null ? null : _openImport,
+                        ),
+                      ),
+                      _card(
+                        ListTile(
+                          leading: Icon(
+                            Icons.info_outline_rounded,
+                            color: scheme.primary,
+                          ),
+                          title: const Text('关于'),
+                          subtitle: const Text('项目介绍与 GitHub 仓库'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: _showAbout,
                         ),
                       ),
                       TextButton.icon(
@@ -386,50 +429,39 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _chat() {
     final prefs = _prefs;
-    return _section(
-      Icons.chat_bubble_outline_rounded,
-      '对话设置',
-      '快捷建议、发送方式、链接与时间感知',
-      [
-        SwitchListTile(
-          title: const Text('快捷建议'),
-          subtitle: const Text('在新对话显示常用提问'),
-          value: prefs.showSuggestions,
-          onChanged: (v) => _save(prefs.copyWith(showSuggestions: v)),
+    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '发送方式、链接与时间感知', [
+      SwitchListTile(
+        title: const Text('Enter 发送'),
+        subtitle: Text(
+          prefs.enterToSend
+              ? '实体键盘用 Shift + Enter 换行'
+              : '实体键盘用 Ctrl + Enter 发送',
         ),
-        SwitchListTile(
-          title: const Text('Enter 发送'),
-          subtitle: Text(
-            prefs.enterToSend
-                ? '实体键盘用 Shift + Enter 换行'
-                : '实体键盘用 Ctrl + Enter 发送',
-          ),
-          value: prefs.enterToSend,
-          onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
+        value: prefs.enterToSend,
+        onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
+      ),
+      SwitchListTile(
+        title: const Text('使用内置浏览器'),
+        subtitle: Text(
+          prefs.useInAppBrowser ? '在轻叙内打开回复链接和搜索来源' : '用系统默认浏览器打开回复链接和搜索来源',
         ),
-        SwitchListTile(
-          title: const Text('使用内置浏览器'),
-          subtitle: Text(
-            prefs.useInAppBrowser ? '在轻叙内打开回复链接和搜索来源' : '用系统默认浏览器打开回复链接和搜索来源',
-          ),
-          value: prefs.useInAppBrowser,
-          onChanged: (v) => _save(prefs.copyWith(useInAppBrowser: v)),
+        value: prefs.useInAppBrowser,
+        onChanged: (v) => _save(prefs.copyWith(useInAppBrowser: v)),
+      ),
+      SwitchListTile(
+        title: const Text('时间感知'),
+        subtitle: const Text('向模型附加本地日期、时间和时区。关闭后不再标记新消息，历史标记保留。'),
+        value: prefs.timeAwareness,
+        onChanged: (v) => _save(prefs.copyWith(timeAwareness: v)),
+      ),
+      if (prefs.timeAwareness)
+        ListTile(
+          title: const Text('发送间隔'),
+          subtitle: Text(_intervalLabel(prefs.timeIntervalMinutes)),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: _editInterval,
         ),
-        SwitchListTile(
-          title: const Text('时间感知'),
-          subtitle: const Text('向模型附加本地日期、时间和时区。关闭后不再标记新消息，历史标记保留。'),
-          value: prefs.timeAwareness,
-          onChanged: (v) => _save(prefs.copyWith(timeAwareness: v)),
-        ),
-        if (prefs.timeAwareness)
-          ListTile(
-            title: const Text('发送间隔'),
-            subtitle: Text(_intervalLabel(prefs.timeIntervalMinutes)),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: _editInterval,
-          ),
-      ],
-    );
+    ]);
   }
 
   Widget _reply() {

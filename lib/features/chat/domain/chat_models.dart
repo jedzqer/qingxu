@@ -21,7 +21,6 @@ class ChatPreferences {
     this.enterToSend = false,
     this.timeAwareness = true,
     this.timeIntervalMinutes = 30,
-    this.showSuggestions = true,
     this.showBubbles = true,
     this.useInAppBrowser = false,
     this.renderHtml = false,
@@ -40,7 +39,6 @@ class ChatPreferences {
   final bool enterToSend;
   final bool timeAwareness;
   final int timeIntervalMinutes;
-  final bool showSuggestions;
   final bool showBubbles;
   final bool useInAppBrowser;
   final bool renderHtml;
@@ -60,7 +58,6 @@ class ChatPreferences {
     bool? enterToSend,
     bool? timeAwareness,
     int? timeIntervalMinutes,
-    bool? showSuggestions,
     bool? showBubbles,
     bool? useInAppBrowser,
     bool? renderHtml,
@@ -77,7 +74,6 @@ class ChatPreferences {
     enterToSend: enterToSend ?? this.enterToSend,
     timeAwareness: timeAwareness ?? this.timeAwareness,
     timeIntervalMinutes: timeIntervalMinutes ?? this.timeIntervalMinutes,
-    showSuggestions: showSuggestions ?? this.showSuggestions,
     showBubbles: showBubbles ?? this.showBubbles,
     useInAppBrowser: useInAppBrowser ?? this.useInAppBrowser,
     renderHtml: renderHtml ?? this.renderHtml,

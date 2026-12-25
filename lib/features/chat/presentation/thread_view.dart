@@ -16,7 +16,6 @@ class ThreadView extends StatelessWidget {
     super.key,
     required this.chat,
     required this.onSettings,
-    required this.onPrompt,
     required this.onRetry,
     required this.onBranch,
     required this.onVersion,
@@ -24,7 +23,6 @@ class ThreadView extends StatelessWidget {
 
   final ChatController chat;
   final VoidCallback onSettings;
-  final ValueChanged<String> onPrompt;
   final VoidCallback onRetry;
   final void Function(String id, int index) onBranch;
   final void Function(String id, int index, int version) onVersion;
@@ -38,9 +36,7 @@ class ThreadView extends StatelessWidget {
         child: _Welcome(
           configured: chat.settings.isConfigured,
           hasModels: chat.settings.profiles.any((p) => p.enabled),
-          showSuggestions: preferences.showSuggestions,
           onSettings: onSettings,
-          onPrompt: onPrompt,
         ),
       );
     }
@@ -170,20 +166,24 @@ class _MessageScaler extends TextScaler {
   int get hashCode => Object.hash(system, factor);
 }
 
+String greetingForHour(int hour) => switch (hour) {
+  < 5 => '夜深了',
+  < 11 => '早上好',
+  < 14 => '中午好',
+  < 18 => '下午好',
+  _ => '晚上好',
+};
+
 class _Welcome extends StatelessWidget {
   const _Welcome({
     required this.configured,
     required this.hasModels,
-    required this.showSuggestions,
     required this.onSettings,
-    required this.onPrompt,
   });
 
   final bool configured;
   final bool hasModels;
-  final bool showSuggestions;
   final VoidCallback onSettings;
-  final ValueChanged<String> onPrompt;
 
   @override
   Widget build(BuildContext context) {
@@ -193,7 +193,10 @@ class _Welcome extends StatelessWidget {
       builder: (context, constraints) {
         return SingleChildScrollView(
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            constraints: BoxConstraints(
+              minWidth: constraints.maxWidth,
+              minHeight: constraints.maxHeight,
+            ),
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -202,39 +205,22 @@ class _Welcome extends StatelessWidget {
                   const QingxuMark(size: 64),
                   const SizedBox(height: 22),
                   Text(
-                    '打开就聊。',
+                    greetingForHour(DateTime.now().hour),
                     textAlign: TextAlign.center,
                     style: theme.textTheme.headlineMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    configured ? '写下一点想法，或从一个问题开始。' : '连接你喜欢的模型，开始第一段对话。',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                  if (!configured) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      '连接你喜欢的模型，开始第一段对话。',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                  if (!configured || showSuggestions)
                     const SizedBox(height: 24),
-                  if (configured && showSuggestions)
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        ActionChip(
-                          label: const Text('帮我梳理思路'),
-                          onPressed: () => onPrompt('帮我梳理一下这个想法：'),
-                        ),
-                        ActionChip(
-                          label: const Text('帮我润色文字'),
-                          onPressed: () => onPrompt('帮我润色这段文字：'),
-                        ),
-                      ],
-                    )
-                  else if (!configured)
                     FilledButton.icon(
                       onPressed: onSettings,
                       icon: Icon(
@@ -244,6 +230,7 @@ class _Welcome extends StatelessWidget {
                       ),
                       label: Text(hasModels ? '选择对话模型' : '前往设置'),
                     ),
+                  ],
                 ],
               ),
             ),

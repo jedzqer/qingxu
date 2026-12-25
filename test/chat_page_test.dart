@@ -17,6 +17,7 @@ import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/reply_code.dart';
 import 'package:qingxu/features/chat/presentation/streaming_markdown.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
+import 'package:qingxu/features/chat/presentation/thread_view.dart';
 import 'package:qingxu/features/sync/sync_config.dart';
 import 'package:qingxu/features/sync/sync_controller.dart';
 import 'package:qingxu/previews/chat_preview.dart';
@@ -46,6 +47,23 @@ void main() {
     await tester.pumpWidget(QingxuApp(chat: chat));
     return (chat, store);
   }
+
+  test('按本地时间切换问候语', () {
+    expect([0, 5, 11, 14, 18, 23].map(greetingForHour), [
+      '夜深了',
+      '早上好',
+      '中午好',
+      '下午好',
+      '晚上好',
+      '晚上好',
+    ]);
+  });
+  testWidgets('新对话显示问候语且没有模板按钮', (tester) async {
+    await mount(tester);
+    expect(find.text(greetingForHour(DateTime.now().hour)), findsOneWidget);
+    expect(find.text('帮我梳理思路'), findsNothing);
+    expect(find.text('帮我润色文字'), findsNothing);
+  });
 
   Future<void> mouseButton(WidgetTester tester, int button) async {
     final gesture = await tester.startGesture(
@@ -1289,17 +1307,13 @@ void main() {
     expect(store.history.single.messages[2].text, '第三行');
   });
 
-  testWidgets('消息字号叠加系统缩放，气泡和快捷建议单独生效', (tester) async {
+  testWidgets('消息字号叠加系统缩放，气泡可单独关闭', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 1.2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final (chat, _) = await mount(
       tester,
       history: examples(),
-      preferences: const ChatPreferences(
-        showSuggestions: false,
-        showBubbles: false,
-        textScale: 1.25,
-      ),
+      preferences: const ChatPreferences(showBubbles: false, textScale: 1.25),
     );
     expect(find.byType(ActionChip), findsNothing);
     chat.select('b');
@@ -1326,7 +1340,7 @@ void main() {
     expect(tester.widget<Container>(bubble).decoration, isA<BoxDecoration>());
     chat.select(null);
     await tester.pumpAndSettle();
-    expect(find.byType(ActionChip), findsNWidgets(2));
+    expect(find.byType(ActionChip), findsNothing);
   });
 
   List<String> browserRequests(WidgetTester tester, {bool success = true}) {

@@ -51,6 +51,26 @@ void main() {
     return store;
   }
 
+  testWidgets('关于展示项目介绍和 GitHub 入口', (tester) async {
+    await mount(tester, width: 360);
+    await tap(tester, find.text('关于'));
+    expect(find.text('轻叙 · Qingxu'), findsOneWidget);
+    expect(find.textContaining('WebDAV 云同步'), findsOneWidget);
+    expect(find.text('在 GitHub 查看'), findsOneWidget);
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    MethodCall? request;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      request = call;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tap(tester, find.text('在 GitHub 查看'));
+    expect(request?.arguments['url'], 'https://github.com/jedzqer/qingxu');
+    expect(request?.arguments['useWebView'], isFalse);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
   Future<void> back(WidgetTester tester) async {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -254,7 +274,6 @@ void main() {
     await tap(tester, find.text('减少动画'));
     expect(MediaQuery.disableAnimationsOf(context()), isTrue);
     await tap(tester, find.text('对话设置'));
-    await tap(tester, find.text('快捷建议'));
     await tap(tester, find.text('Enter 发送'));
     expect(find.textContaining('用系统默认浏览器打开'), findsOneWidget);
     await tap(tester, find.text('使用内置浏览器'));
@@ -263,7 +282,6 @@ void main() {
     expect(prefs.useInAppBrowser, isTrue);
     expect(prefs.showBubbles, isFalse);
     expect(prefs.enterToSend, isTrue);
-    expect(prefs.showSuggestions, isFalse);
     expect(store.settings.isConfigured, isFalse);
     tester.view.physicalSize = const Size(800, 640);
     await tester.pumpAndSettle();

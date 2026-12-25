@@ -109,7 +109,6 @@ void main() {
           enterToSend: true,
           timeAwareness: false,
           timeIntervalMinutes: 17,
-          showSuggestions: false,
           showBubbles: false,
           useInAppBrowser: true,
           renderHtml: true,
@@ -149,7 +148,6 @@ void main() {
     expect(preferences.enterToSend, isTrue);
     expect(preferences.timeAwareness, isFalse);
     expect(preferences.timeIntervalMinutes, 17);
-    expect(preferences.showSuggestions, isFalse);
     expect(preferences.showBubbles, isFalse);
     expect(preferences.useInAppBrowser, isTrue);
     expect(preferences.renderHtml, isTrue);
