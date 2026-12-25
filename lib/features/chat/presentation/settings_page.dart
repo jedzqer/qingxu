@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../../sync/sync_settings_page.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import 'accent_palette.dart';
@@ -117,6 +118,32 @@ class _SettingsPageState extends State<SettingsPage> {
                         color: scheme.secondaryContainer,
                       ),
                       SearchSettingsCard(chat: widget.chat),
+                      if (widget.chat.sync case final sync?)
+                        _card(
+                          ListenableBuilder(
+                            listenable: sync,
+                            builder: (context, _) => ListTile(
+                              leading: Icon(
+                                Icons.cloud_outlined,
+                                color: scheme.primary,
+                              ),
+                              title: const Text('WebDAV 同步'),
+                              subtitle: Text(
+                                sync.config.enabled
+                                    ? sync.status
+                                    : '在多台设备间同步对话',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SyncSettingsPage(sync: sync),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       _appearance(),
                       _chat(),
                       _reply(),

@@ -17,6 +17,8 @@ import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/reply_code.dart';
 import 'package:qingxu/features/chat/presentation/streaming_markdown.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
+import 'package:qingxu/features/sync/sync_config.dart';
+import 'package:qingxu/features/sync/sync_controller.dart';
 import 'package:qingxu/previews/chat_preview.dart';
 
 void main() {
@@ -26,6 +28,7 @@ void main() {
     List<Conversation> history = const [],
     ChatPreferences preferences = const ChatPreferences(),
     ModelClient model = const OpenAiChatClient(),
+    SyncController? sync,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 844);
@@ -37,12 +40,132 @@ void main() {
         model: 'mock',
         preferences: preferences,
       );
-    final chat = ChatController(store, ChatEngine(model, const []));
+    final chat = ChatController(store, ChatEngine(model, const []), sync: sync);
     addTearDown(chat.dispose);
     await chat.load();
     await tester.pumpWidget(QingxuApp(chat: chat));
     return (chat, store);
   }
+
+  for (final width in [320.0, 800.0]) {
+    testWidgets('侧栏只拉取云端对话并保留输入草稿 $width', (tester) async {
+      final sync = _Sync();
+      await mount(tester, width: width, sync: sync);
+      await tester.enterText(find.byType(TextField), '尚未发送');
+      if (width < 800) {
+        await tester.tap(find.byTooltip('打开侧边栏'));
+        await tester.pumpAndSettle();
+      }
+      final pull = find.byTooltip('拉取云端对话');
+      expect(pull, findsOneWidget);
+      await tester.tap(pull);
+      await tester.pumpAndSettle();
+      expect(sync.pulls, 1);
+      expect(sync.pushes, 0);
+      final status = find.textContaining('已拉取');
+      expect(status, findsOneWidget);
+      await tester.tap(status);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('立即上传'));
+      await tester.pumpAndSettle();
+      expect(sync.pulls, 1);
+      expect(sync.pushes, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('尚未发送'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('WebDAV 首次接入先确认，图片和其他附件可独立关闭，更换地址清除授权码', (tester) async {
+    final sync = _Sync()..config = const SyncConfig();
+    await mount(tester, width: 800, sync: sync);
+    expect(find.byTooltip('拉取云端对话'), findsNothing);
+    Future<void> tap(String title) async {
+      final item = find.text(title);
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('设置');
+    await tap('WebDAV 同步');
+    tester.view.physicalSize = const Size(320, 620);
+    await tester.pumpAndSettle();
+    await tap('启用 WebDAV 同步');
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'https://dav.example.invalid');
+    await tester.enterText(fields.at(1), 'demo');
+    await tester.enterText(fields.at(2), 'example');
+    expect(tester.widget<TextField>(fields.at(2)).obscureText, isTrue);
+    await tap('测试连接');
+    expect(sync.tests, 1);
+    expect(sync.config.enabled, isFalse);
+    await tap('同步图片');
+    await tap('保存');
+    expect(sync.config.enabled, isFalse);
+    await tap('启用并拉取');
+    expect(sync.config.enabled, isTrue);
+    expect(sync.config.images, isFalse);
+    expect(sync.config.files, isTrue);
+    await tap('同步图片');
+    await tap('同步其他附件');
+    await tap('保存');
+    expect(sync.config.images, isTrue);
+    expect(sync.config.files, isFalse);
+    await tester.enterText(fields.at(0), 'https://another.example.invalid');
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(fields.at(2)).controller!.text, isEmpty);
+    await tap('测试连接');
+    expect(sync.tests, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('端到端加密需确认备份，替换需确认，关闭同步保留原密钥', (tester) async {
+    final sync = _Sync();
+    await mount(tester, width: 800, sync: sync);
+    await tester.tap(find.textContaining('准备就绪'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(320, 620);
+    await tester.pumpAndSettle();
+    Future<void> tap(String title) async {
+      final item = find.text(title);
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('回到前台时拉取');
+    await tap('仅在 WLAN 下传输图片和附件');
+    await tap('端到端加密');
+    await tap('生成密钥');
+    final field = find.byType(TextField).last;
+    final key = tester.widget<TextField>(field).controller!.text;
+    expect(key.length, 44);
+    expect(tester.widget<TextField>(field).obscureText, isTrue);
+    await tap('生成密钥');
+    await tap('取消');
+    expect(tester.widget<TextField>(field).controller!.text, key);
+    await tap('保存');
+    final button = find.widgetWithText(FilledButton, '启用并拉取');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    await tap('我已备份同步密钥');
+    await tap('启用并拉取');
+    expect(sync.config.encryptionKey, key);
+    expect(sync.config.wifiOnly, isTrue);
+    expect(sync.config.pullOnResume, isTrue);
+    await tap('端到端加密');
+    await tap('保存');
+    expect(find.textContaining('服务器可以读取'), findsOneWidget);
+    await tap('取消');
+    await tap('启用 WebDAV 同步');
+    await tap('保存');
+    expect(sync.config.enabled, isFalse);
+    expect(sync.config.encryptionKey, key);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('时间标记每个会话独立，重试复用且界面只显示原文', (tester) async {
     final model = _Model();
@@ -2045,6 +2168,66 @@ https://example.org/news
     expect(find.text('本地对话'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _Sync extends ChangeNotifier implements SyncController {
+  @override
+  SyncConfig config = const SyncConfig(
+    enabled: true,
+    url: 'https://dav.example.invalid',
+    username: 'demo',
+    secret: 'example',
+  );
+  int pulls = 0, pushes = 0, tests = 0;
+  @override
+  bool get busy => false;
+  @override
+  String status = '准备就绪';
+  @override
+  int get pending => 1;
+  @override
+  DateTime? get lastPush => null;
+  @override
+  DateTime? get lastPull => null;
+  @override
+  List<String> get records => const [];
+  @override
+  Map<String, int> get devices => const {};
+  @override
+  String get deviceId => 'local';
+  @override
+  Future<bool> pull() async {
+    pulls++;
+    status = '已拉取';
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<bool> push() async {
+    pushes++;
+    return true;
+  }
+
+  @override
+  Future<bool> testConnection(SyncConfig value) async {
+    tests++;
+    return true;
+  }
+
+  @override
+  Future<bool> save(SyncConfig value) async {
+    config = value;
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<void> start(ChatController chat) async {}
+  @override
+  void changed({bool upload = true}) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _MemoryStore implements ChatStore {

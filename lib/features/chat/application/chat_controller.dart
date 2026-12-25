@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../sync/sync_controller.dart';
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import '../domain/reply_content.dart';
@@ -10,17 +12,31 @@ import 'chat_engine.dart';
 import 'history_import.dart';
 import 'message_time.dart';
 
+String _conversationId() {
+  final random = Random.secure();
+  return List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
 class ChatController extends ChangeNotifier {
   ChatController(
     this._store,
     this._engine, {
     this.listModels,
     this.loadCapabilities,
+    this.sync,
   });
 
   final ModelListLoader? listModels;
   final ModelCapabilityLoader? loadCapabilities;
   final ChatStore _store;
+  final SyncController? sync;
+  final _branchChanges = StreamController<Map<String, String>>.broadcast(
+    sync: true,
+  );
+  Stream<Map<String, String>> get branchChanges => _branchChanges.stream;
   final ChatEngine _engine;
   final _reply = StringBuffer();
   final _errors = <String, String>{};
@@ -89,6 +105,38 @@ class ChatController extends ChangeNotifier {
       _loading = false;
       _notify();
     }
+    if (!loadFailed && !_disposed && sync != null) unawaited(sync!.start(this));
+  }
+
+  // The network transfer can run alongside generation. Only committing the
+  // merged rows shares the same short write lock as local history edits.
+  Future<void> commitSync(
+    Future<({List<Conversation>? history, Map<String, String> redirects})>
+    Function()
+    commit,
+  ) async {
+    if (busy || _disposed) throw StateError('会话正在使用中。');
+    _writing = true;
+    _notify();
+    try {
+      final result = await commit();
+      final history = result.history;
+      if (history == null) return;
+      _conversations = history;
+      _selectedId = result.redirects[_selectedId] ?? _selectedId;
+      if (selected == null) _selectedId = null;
+      if (result.redirects.isNotEmpty && !_disposed) {
+        final oldErrors = {..._errors};
+        _errors.clear();
+        for (final entry in oldErrors.entries) {
+          _errors[result.redirects[entry.key] ?? entry.key] = entry.value;
+        }
+        _branchChanges.add(result.redirects);
+      }
+    } finally {
+      _writing = false;
+      _notify();
+    }
   }
 
   void select(String? conversationId) {
@@ -149,6 +197,7 @@ class ChatController extends ChangeNotifier {
     try {
       await _store.writeConversations(result.history);
       _conversations = result.history;
+      sync?.changed();
       return result;
     } finally {
       _writing = false;
@@ -292,7 +341,7 @@ class ChatController extends ChangeNotifier {
     }
     final now = DateTime.now();
     final copy = Conversation(
-      id: now.microsecondsSinceEpoch.toString(),
+      id: _conversationId(),
       messages: through == null
           ? item.messages
           : item.messages.take(through + 1),
@@ -306,6 +355,7 @@ class ChatController extends ChangeNotifier {
       final next = List<Conversation>.unmodifiable([copy, ..._conversations]);
       await _store.writeConversations(next);
       _conversations = next;
+      sync?.changed();
       return copy.id;
     } catch (_) {
       return null;
@@ -334,6 +384,7 @@ class ChatController extends ChangeNotifier {
     try {
       await _store.writeConversations(next);
       _conversations = List.unmodifiable(next);
+      sync?.changed();
       if (item == null) {
         _errors.remove(id);
         if (_selectedId == id) _selectedId = null;
@@ -405,7 +456,7 @@ class ChatController extends ChangeNotifier {
     );
     final conversation = current == null
         ? Conversation(
-            id: now.microsecondsSinceEpoch.toString(),
+            id: _conversationId(),
             createdAtMs: now.millisecondsSinceEpoch,
             updatedAtMs: now.millisecondsSinceEpoch,
             messages: [message],
@@ -551,11 +602,14 @@ class ChatController extends ChangeNotifier {
         _notify();
         try {
           await _store.writeConversations(_conversations);
+          sync?.changed(upload: !reply.interrupted);
         } catch (_) {
           _errors[id] = '无法保存回复。回复仍可在当前窗口复制。';
         }
       } else if (previous != null) {
         _putFirst(previous);
+      } else {
+        sync?.changed(upload: false);
       }
       _usingTool = false;
       _searching = false;
@@ -580,6 +634,8 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_branchChanges.close());
+    sync?.dispose();
     _request?.stop();
     super.dispose();
   }

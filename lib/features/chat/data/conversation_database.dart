@@ -6,9 +6,13 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../sync/sync_merge.dart';
+import '../../sync/sync_pack.dart';
 import '../domain/chat_models.dart';
 import '../domain/web_search.dart';
 import 'extra_fields.dart';
+
+part 'sync_database.dart';
 
 /// Synchronous operations run in a worker isolate owned by LocalChatStore.
 class ConversationDatabase {
@@ -147,8 +151,9 @@ class ConversationDatabase {
   int write(
     List<String> order,
     Map<String, Conversation> changes,
-    int? expectedRevision,
-  ) => _use(
+    int? expectedRevision, [
+    String? target,
+  ]) => _use(
     (db) => _transaction(db, () {
       // A second app window may have imported or deleted conversations.
       // Never let a stale snapshot silently undo those changes.
@@ -162,13 +167,16 @@ class ConversationDatabase {
       if (expectedRevision != null && current != expectedRevision) {
         throw StateError('会话已在其他窗口更改');
       }
-      _update(db, order, changes);
+      final removed = _update(db, order, changes);
+      if (target != null) {
+        _markDirty(db, target, {...changes.keys, ...removed}, current + 1);
+      }
       db.execute('UPDATE history_state SET revision = revision + 1');
       return current + 1;
     }),
   );
 
-  void _update(
+  Iterable<String> _update(
     Database db,
     List<String> order,
     Map<String, Conversation> changes,
@@ -249,6 +257,7 @@ class ConversationDatabase {
       db.execute('''DELETE FROM attachments WHERE NOT EXISTS (
         SELECT 1 FROM conversation_attachments WHERE hash = attachments.hash
       )''');
+      return old.keys;
     } finally {
       save.close();
     }
@@ -327,6 +336,7 @@ class ConversationDatabase {
               name: file['name'] as String,
               mimeType: file['mimeType'] as String,
               bytes: blobs[file['hash']],
+              remoteHash: file['hash'] as String?,
             ),
         ]),
         answer: switch (message['answer']) {
@@ -419,7 +429,10 @@ class ConversationDatabase {
             ...file.extras,
             'name': file.name,
             'mimeType': file.mimeType,
-            if (file.bytes case final bytes?) 'hash': persist(bytes),
+            if (file.bytes case final bytes?)
+              'hash': persist(bytes)
+            else
+              'hash': ?file.remoteHash,
           },
       ],
     if (message.answer case final answer?)

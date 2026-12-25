@@ -386,6 +386,7 @@ class ChatAttachment {
     required this.mimeType,
     this.extras = const {},
     this.bytes,
+    this.remoteHash,
   });
 
   final Map<String, Object?> extras;
@@ -393,6 +394,8 @@ class ChatAttachment {
   final String mimeType;
   // Missing files remain identifiable without keeping a source URI.
   final Uint8List? bytes;
+  // Preserve the reference while this device has file transfers disabled.
+  final String? remoteHash;
 
   bool get isImage => mimeType.startsWith('image/');
 }

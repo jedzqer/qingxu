@@ -4,11 +4,24 @@ import 'dart:isolate';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../sync/sync_pack.dart';
 import '../domain/chat_models.dart';
 import 'conversation_database.dart';
 import 'extra_fields.dart';
 
+typedef SyncResult = ({
+  List<Conversation>? history,
+  Map<String, String> redirects,
+  int forks,
+  int count,
+});
+
 class LocalChatStore implements ChatStore {
+  LocalChatStore({this.directory});
+  final String? directory;
+  String? syncTarget;
+  Future<String> get path async =>
+      directory ?? (await getApplicationSupportDirectory()).path;
   static const _vault = FlutterSecureStorage();
   static const _profile = 'qingxu.api.v1';
 
@@ -226,7 +239,7 @@ class LocalChatStore implements ChatStore {
 
   @override
   Future<List<Conversation>> readConversations() async {
-    final path = (await getApplicationSupportDirectory()).path;
+    final path = await this.path;
     final (history, revision) = await Isolate.run(
       () => ConversationDatabase(path).read(),
     );
@@ -245,10 +258,34 @@ class LocalChatStore implements ChatStore {
         if (!identical(_saved[item.id], item)) item.id: item,
     };
     final revision = _revision;
-    final path = (await getApplicationSupportDirectory()).path;
+    final path = await this.path;
+    final target = syncTarget;
     _revision = await Isolate.run(
-      () => ConversationDatabase(path).write(order, changes, revision),
+      () => ConversationDatabase(path).write(order, changes, revision, target),
     );
     _saved = snapshot;
+  }
+
+  Future<SyncResult> receive(String target, SyncDownload input) async {
+    final location = await path;
+    final revision = _revision!;
+    final result = await Isolate.run(
+      () => ConversationDatabase(location).receive(target, input, revision),
+    );
+    _revision = result.revision;
+    final order = result.order;
+    // Keep transient model context and object identity for untouched rows.
+    final merged = order == null
+        ? null
+        : List<Conversation>.unmodifiable([
+            for (final id in order) result.updates[id] ?? _saved[id]!,
+          ]);
+    if (merged != null) _saved = {for (final item in merged) item.id: item};
+    return (
+      history: merged,
+      count: result.touched.length,
+      redirects: result.redirects,
+      forks: result.forks,
+    );
   }
 }

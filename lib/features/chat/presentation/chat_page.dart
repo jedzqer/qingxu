@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -37,6 +39,35 @@ class _ChatPageState extends State<ChatPage> {
   List<ChatAttachment> get _attachments => _files[_chat.selectedId] ?? const [];
 
   ChatController get _chat => widget.chat;
+
+  late StreamSubscription<Map<String, String>> _branches;
+  @override
+  void initState() {
+    super.initState();
+    _branches = _chat.branchChanges.listen(_followBranches);
+  }
+
+  @override
+  void didUpdateWidget(ChatPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chat != _chat) {
+      unawaited(_branches.cancel());
+      _branches = _chat.branchChanges.listen(_followBranches);
+    }
+  }
+
+  void _followBranches(Map<String, String> redirects) {
+    void moveDrafts<T>(Map<String?, T> values) {
+      final old = {...values};
+      values.clear();
+      for (final entry in old.entries) {
+        values[redirects[entry.key] ?? entry.key] = entry.value;
+      }
+    }
+
+    moveDrafts(_drafts);
+    moveDrafts(_files);
+  }
 
   void _select(String? id) {
     if (id == _chat.selectedId) return;
@@ -341,6 +372,7 @@ class _ChatPageState extends State<ChatPage> {
       ),
     );
     if (!mounted || name == null || name == conversation.title) return;
+    if (!_chat.conversations.contains(conversation)) return _changedElsewhere();
     await _saveEdit(_chat.rename(conversation.id, name));
   }
 
@@ -350,13 +382,22 @@ class _ChatPageState extends State<ChatPage> {
         .showSnackBar(const SnackBar(content: Text('未能保存对话更改。')));
   }
 
+  void _changedElsewhere() {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('对话已更新，请重新确认操作。')));
+  }
+
   Future<void> _delete(Conversation conversation) async {
     final approved = await showDialog<bool>(
       useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('删除对话？'),
-        content: Text('「${conversation.title}」会从这台设备删除。'),
+        content: Text(
+          _chat.sync?.config.enabled == true
+              ? '「${conversation.title}」会从这台设备删除。上传后，其他设备拉取时也会同步删除。旧内容仍可能保留在同步日志和快照中。'
+              : '「${conversation.title}」会从这台设备删除。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -370,6 +411,7 @@ class _ChatPageState extends State<ChatPage> {
       ),
     );
     if (!mounted || approved != true) return;
+    if (!_chat.conversations.contains(conversation)) return _changedElsewhere();
     final wasSelected = _chat.selectedId == conversation.id;
     final deleted = await _chat.delete(conversation.id);
     if (!mounted) return;
@@ -387,6 +429,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    unawaited(_branches.cancel());
     _input.dispose();
     _focus.dispose();
     super.dispose();

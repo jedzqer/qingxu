@@ -10,15 +10,18 @@ import 'features/chat/data/local_chat_store.dart';
 import 'features/chat/data/model_capabilities.dart';
 import 'features/chat/data/openai_chat_client.dart';
 import 'features/chat/data/tavily_search.dart';
+import 'features/sync/sync_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  final store = LocalChatStore();
   final chat = ChatController(
-    LocalChatStore(),
+    store,
     ChatEngine(const OpenAiChatClient(), const [
       CurrentTimeTool(),
     ], search: const TavilySearchClient()),
     listModels: fetchProviderModels,
+    sync: SyncController(store),
     loadCapabilities: fetchModelCapabilities,
   );
   runApp(

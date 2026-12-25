@@ -1,8 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../../sync/sync_settings_page.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
+import 'motion_swap.dart';
 
 class ConversationSidebar extends StatefulWidget {
   const ConversationSidebar({
@@ -135,12 +137,44 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                                     Expanded(
                                       child: Text(
                                         '本地对话',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: theme.textTheme.labelLarge
                                             ?.copyWith(
                                               color: scheme.onSurfaceVariant,
                                             ),
                                       ),
                                     ),
+                                    if (widget.chat.sync case final sync?)
+                                      ListenableBuilder(
+                                        listenable: sync,
+                                        builder: (context, _) =>
+                                            !sync.config.enabled
+                                            ? const SizedBox.shrink()
+                                            : IconButton(
+                                                tooltip: '拉取云端对话',
+                                                onPressed:
+                                                    widget.chat.busy ||
+                                                        sync.busy
+                                                    ? null
+                                                    : sync.pull,
+                                                icon: MotionSwap(
+                                                  child: sync.busy
+                                                      ? const SizedBox.square(
+                                                          dimension: 18,
+                                                          child:
+                                                              CircularProgressIndicator(
+                                                                strokeWidth: 2,
+                                                              ),
+                                                        )
+                                                      : const Icon(
+                                                          Icons
+                                                              .cloud_download_outlined,
+                                                          size: 21,
+                                                        ),
+                                                ),
+                                              ),
+                                      ),
                                     IconButton(
                                       tooltip: '搜索对话',
                                       onPressed: () =>
@@ -236,6 +270,34 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                 ),
               ),
               const Divider(),
+              if (!_searching && bottom == 0)
+                if (widget.chat.sync case final sync?)
+                  ListenableBuilder(
+                    listenable: sync,
+                    builder: (context, _) => !sync.config.enabled
+                        ? const SizedBox.shrink()
+                        : ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.cloud_outlined, size: 21),
+                            title: Text(
+                              sync.pending > 0 && !sync.busy
+                                  ? '${sync.pending} 项待上传 · ${sync.status}'
+                                  : sync.status,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            enabled: !widget.chat.busy,
+                            onTap: () {
+                              final navigator = Navigator.of(context);
+                              if (widget.dismissOnSelect) navigator.pop();
+                              navigator.push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SyncSettingsPage(sync: sync),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined),
                 title: const Text('设置'),

@@ -24,6 +24,8 @@ dependencies:
   url_launcher: ^6.3.3
   flutter_widget_from_html_core: ^0.18.0
   html: ^0.15.8
+  xml: ^7.2.0
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:
