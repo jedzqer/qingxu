@@ -14,6 +14,8 @@ import 'package:qingxu/features/chat/presentation/conversation_sidebar.dart';
 import 'package:qingxu/features/chat/presentation/reading_components.dart';
 import 'package:qingxu/features/chat/presentation/reply_body.dart';
 import 'package:qingxu/features/chat/presentation/reading_table.dart';
+import 'package:qingxu/features/chat/presentation/reply_code.dart';
+import 'package:qingxu/features/chat/presentation/streaming_markdown.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
 import 'package:qingxu/previews/chat_preview.dart';
 
@@ -1624,6 +1626,90 @@ https://example.org/news
     expect(find.text('回复未完成'), findsOneWidget);
   });
 
+  Widget streamed(String text, {bool live = true, bool reduced = false}) =>
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: ReplyBody(
+                message: ChatMessage(MessageRole.assistant, text),
+                streaming: live,
+                nextMessage: null,
+                onSubmit: null,
+                onCopyLink: (_) {},
+                onOpenLink: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+  testWidgets('流式标题和加粗先排版再淡入，完成时立即显示全文', (tester) async {
+    const prefix = '## 提醒\n\n请**保';
+    await tester.pumpWidget(streamed(prefix));
+    expect(find.text('提醒', findRichText: true), findsOneWidget);
+    expect(find.byType(StreamingText), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 80));
+    final live = find.descendant(
+      of: find.byType(StreamingText),
+      matching: find.byType(SelectableText),
+    );
+    final span = tester.widget<SelectableText>(live).textSpan!;
+    expect(span.toPlainText(), '请保');
+    expect(span.children!.last.style!.fontWeight, FontWeight.w700);
+    expect(span.children!.last.style!.shadows, isNotEmpty);
+    await tester.pumpWidget(streamed('$prefix存*'));
+    await tester.pumpAndSettle();
+    expect(find.text('请保存', findRichText: true), findsOneWidget);
+    final burst = '结尾' * 100;
+    final full = '$prefix存**。`文件`$burst';
+    await tester.pumpWidget(streamed(full));
+    await tester.pumpWidget(streamed(full, live: false));
+    expect(find.text('请保存。文件$burst', findRichText: true), findsOneWidget);
+    expect(find.byType(StreamingText), findsNothing);
+  });
+
+  testWidgets('减少动画时仍实时渲染链接、表格和代码，未完成的地址不可点击', (tester) async {
+    const url = '[文档](https://example.org/a_(b)';
+    await tester.pumpWidget(streamed(url, reduced: true));
+    expect(find.text('文档', findRichText: true), findsOneWidget);
+    expect(find.byType(StreamingText), findsNothing);
+    TextSpan label() =>
+        tester.widget<SelectableText>(find.byType(SelectableText)).textSpan!;
+    expect(label().recognizer, isNull);
+    await tester.pumpWidget(streamed('$url)', reduced: true));
+    expect(label().recognizer, isNotNull);
+    const header = '[文档](https://example.org)\n\n|项|值|\n|---|';
+    await tester.pumpWidget(streamed(header, reduced: true));
+    expect(find.textContaining('|项|', findRichText: true), findsNothing);
+    const table = '$header---|\n|甲|乙|';
+    await tester.pumpWidget(streamed(table, reduced: true));
+    expect(find.byType(ReadingTable), findsOneWidget);
+    await tester.pumpWidget(
+      streamed('$table\n\n```dart\n**原样\n\n## 代码', reduced: true),
+    );
+    expect(
+      tester.widget<ReplyCodeBlock>(find.byType(ReplyCodeBlock)).text,
+      '**原样\n\n## 代码',
+    );
+    expect(find.byType(ReadingTable), findsOneWidget);
+  });
+
+  test('流式预览保留转义、代码内容和跨段引用', () {
+    expect(streamingMarkdown(r'\*原样\* 和 `**'), [r'\*原样\* 和 `**`']);
+    expect(streamingMarkdown('段落\n\n**重点'), ['段落', '**重点**']);
+    const reference = '[文档][id]\n\n[id]: https://example.org';
+    expect(streamingMarkdown(reference), [reference]);
+    expect(streamingMarkdown('正文\n\n|项|值|\n|---|'), ['正文']);
+    const link = '[链接](https://example.org/__a_(b))';
+    expect(streamingMarkdown(link), [link]);
+    expect(streamingMarkdown('**保留**\n\n```dart\n\n**'), [
+      '**保留**',
+      '```dart\n\n**',
+    ]);
+  });
+
   testWidgets('大段文字在两次接收之间继续逐字显示，减少动画时直接显示全文', (tester) async {
     final text = '湖边散步' * 50;
     Widget sample(bool reduced) => MaterialApp(
@@ -1647,15 +1733,8 @@ https://example.org/news
   });
 
   testWidgets('断流时停住，恢复时先显示首字，大批文字快速追上', (tester) async {
-    Widget sample(String text, {bool done = false}) => MaterialApp(
-      home: Scaffold(
-        body: StreamingText(
-          text,
-          style: null,
-          finished: done ? const Text('已完成') : null,
-        ),
-      ),
-    );
+    Widget sample(String text) =>
+        MaterialApp(home: Scaffold(body: StreamingText(text, style: null)));
     String visible() {
       final text = tester.widget<SelectableText>(find.byType(SelectableText));
       return text.data ?? text.textSpan!.toPlainText();
@@ -1678,13 +1757,7 @@ https://example.org/news
     }
     expect(visible(), burst);
 
-    final more = burst + '结尾' * 100;
-    await tester.pumpWidget(sample(more));
-    await tester.pumpWidget(sample(more, done: true));
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(visible(), more);
     await tester.pumpAndSettle();
-    expect(find.text('已完成'), findsOneWidget);
   });
 
   testWidgets('new glyphs fade and rise without restarting earlier glyphs', (

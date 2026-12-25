@@ -10,11 +10,11 @@ class StreamingText extends StatefulWidget {
     this.text, {
     super.key,
     required this.style,
-    this.finished,
+    this.formatted,
   });
   final String text;
   final TextStyle? style;
-  final Widget? finished;
+  final SelectableText? formatted;
 
   @override
   State<StreamingText> createState() => _StreamingTextState();
@@ -22,9 +22,9 @@ class StreamingText extends StatefulWidget {
 
 class _StreamingTextState extends State<StreamingText>
     with SingleTickerProviderStateMixin {
-  static const _fadeMs = 190;
-  static const _normalRate = 36.0;
-  static const _catchUpSeconds = 0.35;
+  static const _fadeMs = 145;
+  static const _normalRate = 48.0;
+  static const _catchUpSeconds = 0.18;
   final _tail = <({int offset, int start})>[];
   late final Ticker _ticker = createTicker(_tick);
   int get _now =>
@@ -43,7 +43,7 @@ class _StreamingTextState extends State<StreamingText>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
-    if (_reduced || widget.finished != null && !_ticker.isActive) {
+    if (_reduced) {
       _settle();
     } else if (_visible == 0) {
       _append(0);
@@ -57,9 +57,6 @@ class _StreamingTextState extends State<StreamingText>
       _settle();
     } else if (widget.text.length > oldWidget.text.length) {
       _append(oldWidget.text.length);
-    }
-    if (widget.finished != null && _pending.isNotEmpty) {
-      _rate = math.max(_rate, _pending.length / 0.12);
     }
   }
 
@@ -99,7 +96,7 @@ class _StreamingTextState extends State<StreamingText>
     final dt = (now - _lastMs) / 1000;
     _lastMs = now;
     // Ease back in after a pause, without holding back a large burst.
-    final ramp = widget.finished == null && _rate == _normalRate
+    final ramp = _rate == _normalRate
         ? 0.5 + (now - _startedMs).clamp(0, 100) / 200
         : 1.0;
     _credit += dt * _rate * ramp;
@@ -124,40 +121,64 @@ class _StreamingTextState extends State<StreamingText>
   @override
   Widget build(BuildContext context) {
     if (_tail.isEmpty && _pending.isEmpty) {
-      return widget.finished ??
+      return widget.formatted ??
           SelectableText(widget.text, style: widget.style);
     }
+    final formatted = widget.formatted;
     final color =
         widget.style?.color ?? Theme.of(context).colorScheme.onSurface;
     final spans = <TextSpan>[];
-    for (var i = 0; i < _tail.length; i++) {
-      final entry = _tail[i];
-      final end = i + 1 < _tail.length ? _tail[i + 1].offset : _visible;
-      final t = Curves.easeOutCubic.transform(
-        ((_now - entry.start) / _fadeMs).clamp(0.0, 1.0),
-      );
-      // Offset the painted glyph without changing line breaks or baselines.
-      spans.add(
-        TextSpan(
-          text: widget.text.substring(entry.offset, end),
-          style: TextStyle(
+    // Intersect the renderer's style runs with the reveal times. The Markdown
+    // parser never runs on animation ticks, only when the source changes.
+    var offset = 0;
+    var frame = -1;
+    void visit(TextSpan span, TextStyle? parent) {
+      final style = parent?.merge(span.style) ?? span.style;
+      final end = math.min(_visible, offset + (span.text?.length ?? 0));
+      while (offset < end) {
+        while (frame + 1 < _tail.length && _tail[frame + 1].offset <= offset) {
+          frame++;
+        }
+        final stop = frame + 1 < _tail.length
+            ? math.min(end, _tail[frame + 1].offset)
+            : end;
+        var ink = style;
+        if (frame >= 0) {
+          final t = Curves.easeOutCubic.transform(
+            ((_now - _tail[frame].start) / _fadeMs).clamp(0.0, 1.0),
+          );
+          ink = (style ?? const TextStyle()).copyWith(
             color: Colors.transparent,
             shadows: [
               Shadow(
-                color: color.withValues(alpha: t),
-                offset: Offset(0, 5 * (1 - t)),
+                color: (style?.color ?? color).withValues(alpha: t),
+                offset: Offset(0, 3 * (1 - t)),
               ),
             ],
+          );
+        }
+        spans.add(
+          TextSpan(
+            text: widget.text.substring(offset, stop),
+            style: ink,
+            recognizer: span.recognizer,
           ),
-        ),
-      );
+        );
+        offset = stop;
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        if (offset >= _visible) break;
+        visit(child as TextSpan, style);
+      }
     }
+
+    visit(formatted?.textSpan ?? TextSpan(text: widget.text), widget.style);
     return SelectableText.rich(
-      TextSpan(
-        text: widget.text.substring(0, _tail.first.offset),
-        children: spans,
-      ),
+      TextSpan(children: spans),
       style: widget.style,
+      strutStyle: formatted?.strutStyle,
+      textAlign: formatted?.textAlign,
+      textScaler: formatted?.textScaler,
     );
   }
 }

@@ -12,6 +12,7 @@ import 'reply_code.dart';
 import 'reply_questions.dart';
 import 'reply_html.dart';
 import 'search_results.dart';
+import 'streaming_markdown.dart';
 import 'streaming_text.dart';
 
 class ReplyBody extends StatefulWidget {
@@ -139,13 +140,11 @@ class _ReplyBodyState extends State<ReplyBody> {
       ),
     );
     final search = widget.message.search;
-    Widget markdown(String text) => MarkdownBody(
+    Widget markdown(String text, {bool live = false}) => _ReplyMarkdown(
       key: ValueKey((search, _loadIcons)),
       data: text,
-      selectable: true,
-      forceStrutHeight: false,
+      live: live,
       styleSheet: sheet,
-      extensionSet: readingTableExtensions,
       inlineSyntaxes: search == null ? null : [CitationSyntax(search.sources)],
       builders: {
         ...readingTableBuilders,
@@ -161,6 +160,21 @@ class _ReplyBodyState extends State<ReplyBody> {
       },
     );
 
+    Widget liveMarkdown(String text) {
+      final parts = streamingMarkdown(text);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: sheet.blockSpacing!,
+        children: [
+          for (final (i, part) in parts.indexed)
+            KeyedSubtree(
+              key: ValueKey(i),
+              child: markdown(part, live: i == parts.length - 1),
+            ),
+        ],
+      );
+    }
+
     final submit = widget.onSubmit;
     final answer = widget.nextMessage?.answer;
     return Column(
@@ -172,13 +186,9 @@ class _ReplyBodyState extends State<ReplyBody> {
             child: switch (block) {
               MarkdownBlock() => Align(
                 alignment: Alignment.centerLeft,
-                child: StreamingText(
-                  block.text,
-                  style: body,
-                  finished: widget.streaming && index == _blocks.length - 1
-                      ? null
-                      : markdown(block.text),
-                ),
+                child: widget.streaming && index == _blocks.length - 1
+                    ? liveMarkdown(block.text)
+                    : markdown(block.text),
               ),
               HtmlBlock() =>
                 widget.renderHtml
@@ -228,5 +238,49 @@ class _ReplyBodyState extends State<ReplyBody> {
         ],
       ],
     );
+  }
+}
+
+// Animate the already formatted spans of the active paragraph or heading.
+// Keep the renderer's own widgets for tables, code, images and mixed content.
+class _ReplyMarkdown extends MarkdownBody {
+  _ReplyMarkdown({
+    super.key,
+    required super.data,
+    required this.live,
+    required super.styleSheet,
+    required super.inlineSyntaxes,
+    required super.builders,
+    required super.imageBuilder,
+    required super.onTapLink,
+  }) : super(
+         selectable: true,
+         forceStrutHeight: false,
+         extensionSet: readingTableExtensions,
+       );
+
+  final bool live;
+
+  @override
+  Widget build(BuildContext context, List<Widget>? children) {
+    if (!live || MediaQuery.disableAnimationsOf(context)) {
+      return super.build(context, children);
+    }
+    if (children?.lastOrNull case Column(
+      children: [Wrap(children: [final SelectableText text])],
+    )) {
+      final span = text.textSpan;
+      if (span != null) {
+        return super.build(context, [
+          ...children!.take(children.length - 1),
+          StreamingText(
+            span.toPlainText(includeSemanticsLabels: false),
+            style: styleSheet?.p,
+            formatted: text,
+          ),
+        ]);
+      }
+    }
+    return super.build(context, children);
   }
 }
