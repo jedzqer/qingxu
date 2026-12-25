@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import '../domain/reply_content.dart';
@@ -71,6 +73,8 @@ class ChatEngine {
     void Function(SearchResults)? onSearchResults,
     void Function(bool)? onSearchActivity,
     void Function(int)? onContextCompacted,
+    String? conversationId,
+    void Function(TokenUsage?, ModelTurn)? onCompleted,
   }) async {
     cancellation.check();
     validateAttachments(attachments, settings: settings);
@@ -122,8 +126,13 @@ class ChatEngine {
           final results = images
               ? found
               : SearchResults(sources: found.sources);
-          searchInstructions = _searchPrompt(images: images, results: results);
-          context = _searchContext(results, excerpt);
+          // Result-dependent facts belong at the tail, outside the shared prefix.
+          searchInstructions = _searchPrompt(images: images, useTools: false);
+          context = [
+            if (results.sources.isEmpty) '本轮未找到可用网页。',
+            if (images && results.images.isEmpty) '本轮没有可用图片。',
+            _searchContext(results, excerpt),
+          ].join('\n');
           onSearchResults?.call(results);
         } finally {
           onSearchActivity?.call(false);
@@ -131,10 +140,30 @@ class ChatEngine {
       }
     }
     final preferences = settings.preferences;
+    // Bind opaque provider state to the account and the enabled tools. The
+    // local fingerprint is never stored or used as a provider cache key.
+    final scope = sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              settings.format.name,
+              settings.baseUrl,
+              settings.model,
+              settings.apiKey,
+              settings.useThinking,
+              settings.requestEffort,
+              active.keys.toList(),
+            ]),
+          ),
+        )
+        .toString();
     final messages = [
       ModelMessage(
         MessageRole.system,
         _systemPrompt(preferences, searchInstructions),
+        promptCacheKey: conversationId == null
+            ? null
+            : sha256.convert(utf8.encode(conversationId)).toString(),
       ),
     ];
     // Files in a restored history belong to the device. Only explicitly
@@ -143,6 +172,13 @@ class ChatEngine {
     for (var i = start; i < history.length; i++) {
       final message = history[i];
       if (message.interrupted || message.role == MessageRole.system) continue;
+      final turn = message.modelTurn;
+      if (message.role == MessageRole.assistant &&
+          turn != null &&
+          turn.scope == scope) {
+        messages.addAll(turn.messages);
+        continue;
+      }
       if (i == history.length - 1 &&
           (attachments.isNotEmpty || context != null)) {
         final text = [
@@ -180,6 +216,9 @@ class ChatEngine {
     final tools = List<ToolDefinition>.unmodifiable(
       active.values.map((tool) => tool.definition),
     );
+    final turnStart = messages.length;
+    final requestTime = Stopwatch();
+    final usage = <TokenUsage?>[];
     var totalCalls = 0;
     var hasText = false;
     var retry = false;
@@ -201,6 +240,7 @@ class ChatEngine {
           throw const ChatException('当前输出上限不足以启用思考，请关闭思考或调整模型限制。');
         }
         try {
+          requestTime.start();
           reply = await _client.complete(
             settings: output == null
                 ? modelSettings
@@ -225,25 +265,36 @@ class ChatEngine {
           cancellation.check();
           if (retry || !firstDelta) rethrow;
           retry = true;
+        } finally {
+          requestTime.stop();
         }
       }
       cancellation.check();
-
-      if (reply.toolCalls.isEmpty) return;
+      usage.add(reply.usage);
+      messages.add(
+        ModelMessage(
+          MessageRole.assistant,
+          reply.text,
+          toolCalls: reply.toolCalls,
+          reasoning: settings.isDeepSeek && tools.isEmpty
+              ? null
+              : reply.reasoning,
+          native: reply.native,
+        ),
+      );
+      if (reply.toolCalls.isEmpty) {
+        onCompleted?.call(
+          _totalUsage(usage, requestTime.elapsedMicroseconds),
+          ModelTurn(scope, List.unmodifiable(messages.skip(turnStart))),
+        );
+        return;
+      }
       if (tools.isEmpty) throw const ChatException('当前设置未启用工具调用。');
       totalCalls += reply.toolCalls.length;
       if (round == _toolRoundLimit || totalCalls > _toolCallLimit) {
         throw const ChatException('工具调用次数已达上限。');
       }
 
-      messages.add(
-        ModelMessage(
-          MessageRole.assistant,
-          reply.text,
-          toolCalls: reply.toolCalls,
-          reasoning: reply.reasoning,
-        ),
-      );
       onToolActivity(true);
       try {
         // Preserve tool-call order even when a later query finishes first.
@@ -254,7 +305,12 @@ class ChatEngine {
         cancellation.check();
         for (final (i, call) in reply.toolCalls.indexed) {
           messages.add(
-            ModelMessage(MessageRole.tool, results[i], toolCallId: call.id),
+            ModelMessage(
+              MessageRole.tool,
+              results[i],
+              toolCallId: call.id,
+              toolName: call.name,
+            ),
           );
         }
       } finally {
@@ -309,4 +365,31 @@ class ChatEngine {
       return '{"error":"Tool failed"}';
     }
   }
+}
+
+// Missing counters in any round make that total unknown, not zero.
+TokenUsage? _totalUsage(List<TokenUsage?> rounds, int micros) {
+  int? sum(int? Function(TokenUsage) select) {
+    var total = 0;
+    for (final round in rounds) {
+      if (round == null) return null;
+      final count = select(round);
+      if (count == null) return null;
+      total += count;
+    }
+    return total;
+  }
+
+  final input = sum((u) => u.inputTokens);
+  final output = sum((u) => u.outputTokens);
+  final cached = sum((u) => u.cachedTokens);
+  if (input == null && output == null && cached == null) return null;
+  return TokenUsage(
+    inputTokens: input,
+    outputTokens: output,
+    cachedTokens: cached,
+    tokensPerSecond: output == null || micros <= 0
+        ? null
+        : output * Duration.microsecondsPerSecond / micros,
+  );
 }

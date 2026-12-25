@@ -239,6 +239,106 @@ void main() {
       findsOneWidget,
     );
   });
+  for (final width in [320.0, 960.0]) {
+    testWidgets('回复用量自动缩写，缓存率按原始数量计算 $width', (tester) async {
+      final (chat, _) = await mount(
+        tester,
+        width: width,
+        history: [
+          Conversation(
+            id: 'compact-usage',
+            messages: const [
+              ChatMessage(
+                MessageRole.assistant,
+                '统计一',
+                usage: TokenUsage(
+                  inputTokens: 16000,
+                  cachedTokens: 12345,
+                  outputTokens: 1000,
+                  tokensPerSecond: 1250,
+                ),
+              ),
+              ChatMessage(
+                MessageRole.assistant,
+                '统计二',
+                usage: TokenUsage(
+                  inputTokens: 1250000,
+                  cachedTokens: 999950,
+                  outputTokens: 999,
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+      chat.select('compact-usage');
+      await tester.pumpAndSettle();
+      expect(find.text('输出 1k Token'), findsOneWidget);
+      expect(find.text('1.3k Token/s'), findsOneWidget);
+      final input = tester.getRect(find.text('输入 16k'));
+      final cache = tester.getRect(find.text('缓存 12.3k（77.2%）'));
+      expect(cache.top, input.top);
+      expect(find.text('输出 999 Token'), findsOneWidget);
+      expect(find.text('输入 1.3M'), findsOneWidget);
+      expect(find.text('缓存 1M（80.0%）'), findsOneWidget);
+      expect(
+        find.byTooltip(RegExp('输入 16,000 Token，缓存 12,345 Token')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('回复末尾的 Token 用量跟随版本切换，区分未知和零命中 $width', (tester) async {
+      final (chat, _) = await mount(
+        tester,
+        width: width,
+        history: [
+          Conversation(
+            id: 'usage',
+            messages: [
+              const ChatMessage(MessageRole.user, '提问'),
+              const ChatMessage(MessageRole.assistant, '没有统计的历史回复'),
+              const ChatMessage(MessageRole.user, '追问'),
+              ChatMessage.fromVersions(const [
+                ChatMessage(
+                  MessageRole.assistant,
+                  '未完成的回复',
+                  interrupted: true,
+                  usage: TokenUsage(inputTokens: 42, cachedTokens: 0),
+                ),
+                ChatMessage(
+                  MessageRole.assistant,
+                  '完整回复',
+                  usage: TokenUsage(
+                    inputTokens: 960,
+                    cachedTokens: 320,
+                    outputTokens: 125,
+                    tokensPerSecond: 21.38,
+                  ),
+                ),
+              ], 1),
+            ],
+          ),
+        ],
+      );
+      chat.select('usage');
+      await tester.pumpAndSettle();
+      expect(find.text('缓存 —（—）'), findsOneWidget);
+      expect(find.text('输出 125 Token'), findsOneWidget);
+      expect(find.text('21.4 Token/s'), findsOneWidget);
+      final input = tester.getRect(find.text('输入 960'));
+      final cache = tester.getRect(find.text('缓存 320（33.3%）'));
+      expect(cache.top, input.top);
+      expect(cache.left, greaterThan(input.right));
+      await tester.tap(find.byTooltip('上一个版本'));
+      await tester.pumpAndSettle();
+      expect(find.text('回复未完成'), findsOneWidget);
+      expect(find.text('缓存 0（0.0%）'), findsOneWidget);
+      expect(find.text('输出 — Token'), findsNWidgets(2));
+      expect(find.text('— Token/s'), findsNWidgets(2));
+      expect(find.text('输出 125 Token'), findsNothing);
+    });
+  }
+
   testWidgets('历史压缩提示跟随回复版本，在两侧布局切换时保留', (tester) async {
     final (chat, store) = await mount(
       tester,

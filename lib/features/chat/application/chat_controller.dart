@@ -446,6 +446,8 @@ class ChatController extends ChangeNotifier {
   }) async {
     final request = ChatCancellation();
     var compactedTurns = 0;
+    TokenUsage? usage;
+    ModelTurn? modelTurn;
     final id = conversation.id;
     _request = request;
     _generatingId = id;
@@ -464,6 +466,11 @@ class ChatController extends ChangeNotifier {
       await _engine.generate(
         settings: _settings,
         history: conversation.messages,
+        conversationId: id,
+        onCompleted: (counts, turn) {
+          usage = counts;
+          modelTurn = turn;
+        },
         attachments: attachments,
         cancellation: request,
         onContextCompacted: (count) => compactedTurns = count,
@@ -513,6 +520,8 @@ class ChatController extends ChangeNotifier {
           createdAt: now.toIso8601String(),
           modelId: _settings.model,
           compactedTurns: compactedTurns,
+          usage: usage,
+          modelTurn: modelTurn,
           search: _searchResults,
           interrupted: request.isStopped || _errors.containsKey(id),
         );

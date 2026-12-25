@@ -188,6 +188,50 @@ void main() {
     return directory;
   }
 
+  test('不同版本的用量独立保存，原始推理和工具上下文不落盘', () async {
+    final directory = await setupDirectory();
+    await LocalChatStore().writeConversations([
+      Conversation(
+        id: 'stats',
+        messages: [
+          ChatMessage.fromVersions(const [
+            ChatMessage(MessageRole.assistant, '旧记录'),
+            ChatMessage(
+              MessageRole.assistant,
+              '新记录',
+              usage: TokenUsage(
+                inputTokens: 30,
+                outputTokens: 7,
+                cachedTokens: 0,
+                tokensPerSecond: 3.5,
+              ),
+              modelTurn: ModelTurn('local-only', [
+                ModelMessage(
+                  MessageRole.assistant,
+                  '新记录',
+                  reasoning: 'hidden-only',
+                ),
+              ]),
+            ),
+          ], 1),
+        ],
+      ),
+    ]);
+    final message =
+        (await LocalChatStore().readConversations()).single.messages.single;
+    expect(message.versions.first.usage, isNull);
+    expect(message.usage?.inputTokens, 30);
+    expect(message.usage?.outputTokens, 7);
+    expect(message.usage?.cachedTokens, 0);
+    expect(message.usage?.tokensPerSecond, 3.5);
+    expect(message.modelTurn, isNull);
+    final db = sqlite3.open('${directory.path}/conversations.sqlite');
+    addTearDown(db.close);
+    final body = db.select('SELECT body FROM conversations').single['body'];
+    expect(body, isNot(contains('hidden-only')));
+    expect(body, isNot(contains('local-only')));
+  });
+
   test('读取不支持的会话版本后，空快照无法覆盖原文件', () async {
     final directory = await setupDirectory();
     await LocalChatStore().writeConversations([

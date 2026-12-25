@@ -374,6 +374,8 @@ class _MessageCard extends StatelessWidget {
                 onOpenLink: (href) =>
                     openReplyLink(context, href, inApp: useInAppBrowser),
               ),
+            if (!streaming && message.role == MessageRole.assistant)
+              _UsageFooter(message.usage),
             if (!streaming)
               IconTheme(
                 data: IconThemeData(size: 18, color: scheme.onSurfaceVariant),
@@ -448,6 +450,74 @@ class _MessageCard extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UsageFooter extends StatelessWidget {
+  const _UsageFooter(this.usage);
+
+  final TokenUsage? usage;
+
+  static String _compact(num? value) {
+    if (value == null) return '—';
+    if (value < 1000) return value.toString();
+    const units = ['k', 'M', 'B'];
+    var index = 0;
+    var scaled = value / 1000;
+    // Promote rounded values like 999,950 directly to 1M.
+    while (index < units.length - 1 && (scaled * 10).round() >= 10000) {
+      scaled /= 1000;
+      index++;
+    }
+    final rounded = (scaled * 10).round() / 10;
+    final digits = rounded == rounded.truncate() ? 0 : 1;
+    return '${rounded.toStringAsFixed(digits)}${units[index]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final locale = MaterialLocalizations.of(context);
+    String exact(int? value) =>
+        value == null ? '—' : locale.formatDecimal(value);
+    final input = usage?.inputTokens;
+    final cached = usage?.cachedTokens;
+    final rate = input != null && input > 0 && cached != null
+        ? '${(100 * cached / input).toStringAsFixed(1)}%'
+        : '—';
+    final output = usage?.outputTokens;
+    final speed = usage?.tokensPerSecond;
+    final speedLabel = speed != null && speed >= 1000
+        ? _compact(speed)
+        : speed?.toStringAsFixed(1) ?? '—';
+
+    // Keep each pair together when wrapping, even at phone widths.
+    Widget pair(String first, String second) =>
+        Wrap(spacing: 8, runSpacing: 2, children: [Text(first), Text(second)]);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Tooltip(
+        message:
+            '输出 ${exact(output)} Token，输入 ${exact(input)} Token，缓存 ${exact(cached)} Token。\n'
+            '汇总本条回复的所有模型请求。缓存率为缓存命中量占输入量的比例。'
+            '平均输出速度包含网络和首字等待时间，不含工具执行时间。“—” 表示数据不可用。',
+        child: DefaultTextStyle(
+          style: theme.textTheme.bodySmall!.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            letterSpacing: 0,
+          ),
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 2,
+            children: [
+              pair('输出 ${_compact(output)} Token', '$speedLabel Token/s'),
+              pair('输入 ${_compact(input)}', '缓存 ${_compact(cached)}（$rate）'),
+            ],
+          ),
         ),
       ),
     );

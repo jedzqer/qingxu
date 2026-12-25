@@ -419,12 +419,18 @@ void main() {
     );
     await run();
     final prompt = model.requests.single.first.text;
-    expect(prompt, contains('未找到可用网页'));
-    expect(prompt, contains('没有可用图片'));
-    expect(prompt, isNot(contains('"type":"image"')));
+    final context = model.requests.single.last.text;
+    expect(context, contains('未找到可用网页'));
+    expect(context, contains('没有可用图片'));
+    search.results = const SearchResults(
+      sources: [SearchSource(title: '网页', url: 'https://example.org/')],
+    );
+    await run();
+    expect(model.requests.last.first.text, prompt);
+    expect(model.requests.last.last.text, isNot(contains('未找到可用网页')));
     search.error = const ChatException('联网搜索超时');
     await expectLater(run(), throwsA(same(search.error)));
-    expect(model.requests, hasLength(1));
+    expect(model.requests, hasLength(2));
   });
 
   for (final format in ApiFormat.values) {
@@ -649,10 +655,7 @@ void main() {
         final body = bodies.last;
         expect(received.toString(), '你好');
         final active = enabled && supports;
-        expect(
-          body.containsKey('tools'),
-          active && format == ApiFormat.chatCompletions,
-        );
+        expect(body.containsKey('tools'), active);
         final config = (body['generationConfig'] ?? body) as Map;
         expect(config['temperature'], active ? null : 0.5);
         if (custom) {
@@ -976,6 +979,151 @@ void main() {
       );
     },
   );
+
+  test('DeepSeek 逐轮回传推理与工具结果，跨账户和关闭工具后隔离，仅累计最终用量', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map>[];
+    server.listen((request) async {
+      requests.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+      final response = request.response;
+      response.headers.contentType = ContentType('text', 'event-stream');
+      if (requests.length == 1) {
+        _event(response, {'reasoning_content': 'A'});
+        _event(response, {
+          'reasoning_content': 'B',
+          'tool_calls': [
+            {
+              'id': 'time',
+              'type': 'function',
+              'function': {'name': 'get_local_time', 'arguments': '{}'},
+            },
+          ],
+        }, finishReason: 'tool_calls');
+      } else {
+        _event(response, {
+          'reasoning_content': 'C',
+          'content': '结果',
+        }, finishReason: 'stop');
+      }
+      final usage = {
+        'prompt_cache_hit_tokens': requests.length == 1 ? 0 : 80,
+        'prompt_cache_miss_tokens': requests.length == 1 ? 100 : 50,
+        'completion_tokens': 15,
+      };
+      for (var i = 0; i < 2; i++) {
+        response.write(
+          'data: ${jsonEncode({'choices': [], 'usage': usage})}\n\n',
+        );
+      }
+      response.write('data: [DONE]\n\n');
+      await response.close();
+    });
+    final settings = ApiSettings(
+      baseUrl: 'http://127.0.0.1:${server.port}/v1',
+      model: 'deepseek-reasoner',
+      toolsEnabled: true,
+      capabilities: const ModelCapabilities(tools: true, reasoning: true),
+    );
+    final engine = ChatEngine(const OpenAiChatClient(), const [
+      CurrentTimeTool(),
+    ]);
+    final history = [const ChatMessage(MessageRole.user, '时间')];
+    TokenUsage? usage;
+    ModelTurn? turn;
+    Future<void> run(ApiSettings api) => engine.generate(
+      settings: api,
+      conversationId: 'same',
+      history: history,
+      cancellation: ChatCancellation(),
+      onText: (_) {},
+      onToolActivity: (_) {},
+      onCompleted: (counts, raw) {
+        usage = counts;
+        turn = raw;
+      },
+    );
+    await run(settings);
+    expect(usage?.inputTokens, 230);
+    expect(usage?.outputTokens, 30);
+    expect(usage?.cachedTokens, 80);
+    expect(usage?.tokensPerSecond, greaterThan(0));
+    expect(requests.first['stream_options'], {'include_usage': true});
+    expect(requests.first, isNot(contains('prompt_cache_key')));
+    expect(requests[1]['messages'][2]['reasoning_content'], 'AB');
+    history.add(ChatMessage(MessageRole.assistant, '结果', modelTurn: turn));
+    history.add(const ChatMessage(MessageRole.user, '继续'));
+    await run(settings);
+    final replay = requests[2]['messages'] as List;
+    expect(replay.take(4), requests[1]['messages']);
+    expect(replay[4]['reasoning_content'], 'C');
+    expect(replay.last['content'], '继续');
+    for (final other in [
+      settings.copyWith(apiKey: 'fixture'),
+      settings.copyWith(model: 'other'),
+      settings.copyWith(toolsEnabled: false),
+    ]) {
+      await run(other);
+      final plain = requests.last['messages'] as List;
+      expect(plain, hasLength(4));
+      expect(plain[2], {'role': 'assistant', 'content': '结果'});
+    }
+  });
+
+  test('网关明确拒绝 stream_options 时仅降级一次，保留 Chat Completions 缓存读数', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final bodies = <Map>[];
+    server.listen((request) async {
+      bodies.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+      final response = request.response;
+      response.headers.contentType = ContentType.json;
+      if (bodies.length == 1) {
+        response.statusCode = 400;
+        response.write(
+          jsonEncode({
+            'error': {
+              'code': 'unsupported_parameter',
+              'param': 'stream_options',
+            },
+          }),
+        );
+      } else {
+        response.write(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': '完成'},
+              },
+            ],
+            'usage': {
+              'prompt_tokens': 3000,
+              'completion_tokens': 30,
+              'prompt_tokens_details': {'cached_tokens': 2048},
+              'completion_tokens_details': {'reasoning_tokens': 10},
+            },
+          }),
+        );
+      }
+      await response.close();
+    });
+    final reply = await const OpenAiChatClient().complete(
+      settings: ApiSettings(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+        model: 'demo',
+      ),
+      messages: const [ModelMessage(MessageRole.user, '测试')],
+      tools: const [],
+      cancellation: ChatCancellation(),
+      onText: (_) {},
+    );
+    expect(bodies, hasLength(2));
+    expect(bodies.first.remove('stream_options'), {'include_usage': true});
+    expect(bodies.last, bodies.first);
+    expect(reply.usage?.inputTokens, 3000);
+    expect(reply.usage?.outputTokens, 30);
+    expect(reply.usage?.cachedTokens, 2048);
+  });
 
   test('上下文按用户发言计轮，默认保留全部，排除中断的回复', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

@@ -290,10 +290,7 @@ class ModelCatalog {
       model: modelId,
       capabilities: active?.models[modelId] ?? const ModelCapabilities(),
       apiKey: active?.apiKey ?? '',
-      toolsEnabled:
-          active != null &&
-          active.format == ApiFormat.chatCompletions &&
-          active.toolsEnabled,
+      toolsEnabled: active?.toolsEnabled ?? false,
     );
   }
 }

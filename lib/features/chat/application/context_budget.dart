@@ -19,6 +19,10 @@ int _tokens(String value) {
 }
 
 int _messageTokens(ModelMessage message) {
+  if (message.native.isNotEmpty) {
+    // These items already contain the assistant text and function arguments.
+    return 8 + _tokens(jsonEncode(message.native));
+  }
   var size = 8 + _tokens(message.text) + _tokens(message.reasoning ?? '');
   for (final file in message.attachments) {
     size += file.isImage ? 1024 : 2048;

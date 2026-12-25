@@ -83,7 +83,14 @@ void main() {
         tester.widget<TextField>(fields.at(2)).controller!.text.isEmpty,
         isTrue,
       );
-      expect(find.text('启用工具调用'), findsNothing);
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, '启用工具调用'),
+            )
+            .value,
+        isFalse,
+      );
       previous = next;
     }
     await tester.enterText(
@@ -163,7 +170,12 @@ void main() {
     await tap(tester, '模型设置');
     expect(find.textContaining('OpenAI Responses'), findsOneWidget);
     await tap(tester, 'beta');
-    expect(find.text('启用工具调用'), findsNothing);
+    expect(
+      tester
+          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '启用工具调用'))
+          .value,
+      isFalse,
+    );
     expect(
       tester.widget<TextField>(find.byType(TextField).at(2)).obscureText,
       isTrue,

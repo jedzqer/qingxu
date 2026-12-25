@@ -181,7 +181,7 @@ class _SearchDialogState extends State<_SearchDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                '启用工具调用的 Chat Completions 模型可向 Tavily 并发提交最多 4 条搜索词，'
+                '启用工具调用的模型可向 Tavily 并发提交最多 4 条搜索词，'
                 '可能包含对话信息。其他模式只发送本轮提问的前 400 字，搜索一次。',
               ),
               const SizedBox(height: 20),

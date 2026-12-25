@@ -197,7 +197,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       },
       apiKey: _key.text.trim(),
       enabled: _enabled,
-      toolsEnabled: _format == ApiFormat.chatCompletions && _tools,
+      toolsEnabled: _tools,
     );
     // The active model in legacy settings has no provider ID. Keep its
     // combination of endpoint, protocol, credential and model unambiguous.
@@ -424,9 +424,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                         child: const Text('允许下次从目录更新级别'),
                       ),
                   ],
-                  if (capabilities.tools &&
-                      _format != ApiFormat.chatCompletions)
-                    const Text('当前仅 Chat Completions 协议可调用工具。'),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('上下文与输出限制'),
@@ -558,21 +555,17 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         value: _enabled,
         onChanged: _saving ? null : (value) => setState(() => _enabled = value),
       ),
-      if (_format == ApiFormat.chatCompletions) ...[
-        Card(
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          child: SwitchListTile(
-            title: const Text('启用工具调用'),
-            subtitle: const Text('允许支持工具调用的模型查询本机时间，并在联网搜索开启时按需搜索。'),
-            secondary: const Icon(Icons.extension_outlined),
-            value: _tools,
-            onChanged: _saving
-                ? null
-                : (value) => setState(() => _tools = value),
-          ),
+      Card(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        child: SwitchListTile(
+          title: const Text('启用工具调用'),
+          subtitle: const Text('允许支持工具调用的模型查询本机时间，并在联网搜索开启时按需搜索。'),
+          secondary: const Icon(Icons.extension_outlined),
+          value: _tools,
+          onChanged: _saving ? null : (value) => setState(() => _tools = value),
         ),
-      ],
+      ),
     ],
   );
 

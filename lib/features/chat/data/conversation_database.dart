@@ -287,7 +287,9 @@ class ConversationDatabase {
           'attachments',
           'answer',
           'compactedTurns',
+          'tokenUsage',
         }),
+        usage: _readUsage(message['tokenUsage']),
         compactedTurns: switch (message['compactedTurns']) {
           int value when value > 0 => value,
           _ => 0,
@@ -336,6 +338,20 @@ class ConversationDatabase {
         },
       );
 
+  TokenUsage? _readUsage(Object? value) {
+    if (value is! Map) return null;
+    int? count(Object? n) => n is int && n >= 0 ? n : null;
+    final speed = value['speed'];
+    return TokenUsage(
+      inputTokens: count(value['input']),
+      outputTokens: count(value['output']),
+      cachedTokens: count(value['cached']),
+      tokensPerSecond: speed is num && speed.isFinite && speed >= 0
+          ? speed.toDouble()
+          : null,
+    );
+  }
+
   int _readCount(Object? value, int fallback) =>
       value is int && value >= fallback ? value : fallback;
 
@@ -366,6 +382,13 @@ class ConversationDatabase {
     String Function(Uint8List) persist,
   ) => {
     ...message.extras,
+    if (message.usage case final usage?)
+      'tokenUsage': {
+        'input': ?usage.inputTokens,
+        'output': ?usage.outputTokens,
+        'cached': ?usage.cachedTokens,
+        'speed': ?usage.tokensPerSecond,
+      },
     if (message.compactedTurns > 0) 'compactedTurns': message.compactedTurns,
     'id': ?message.id,
     'role': message.role.name,

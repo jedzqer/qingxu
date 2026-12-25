@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'web_search.dart';
 
+part 'model_context.dart';
+
 enum AppTheme { system, light, dark }
 
 enum AppAccent { jade, blue, violet, rose, amber }
@@ -283,8 +285,7 @@ class ApiSettings {
     return null;
   }
 
-  bool get canUseTools =>
-      format == ApiFormat.chatCompletions && toolsEnabled && capabilities.tools;
+  bool get canUseTools => toolsEnabled && capabilities.tools;
   bool get useThinking =>
       capabilities.reasoning && capabilities.thinkingEnabled;
 
@@ -394,6 +395,8 @@ class ChatMessage {
     this.text, {
     this.extras = const {},
     this.compactedTurns = 0,
+    this.usage,
+    this.modelTurn,
     this.interrupted = false,
     this.answer,
     this.search,
@@ -429,6 +432,8 @@ class ChatMessage {
   ) : _versions = versions,
       extras = active.extras,
       compactedTurns = active.compactedTurns,
+      usage = active.usage,
+      modelTurn = active.modelTurn,
       role = active.role,
       text = active.text,
       interrupted = active.interrupted,
@@ -448,6 +453,8 @@ class ChatMessage {
   final MessageRole role;
   final Map<String, Object?> extras;
   final int compactedTurns;
+  final TokenUsage? usage;
+  final ModelTurn? modelTurn;
   final String text;
   final bool interrupted;
   final String? id;

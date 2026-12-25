@@ -9,6 +9,9 @@ import 'reading_sample.dart';
 
 part 'model_listing.dart';
 part 'text_protocols.dart';
+part 'native_blocks.dart';
+part 'response_items.dart';
+part 'token_usage.dart';
 
 class OpenAiChatClient implements ModelClient {
   const OpenAiChatClient();
@@ -39,18 +42,11 @@ class OpenAiChatClient implements ModelClient {
     unawaited(cancellation.whenStopped.then((_) => client.close(force: true)));
     try {
       final endpoint = _endpoint(base, settings);
-      final request = await client.postUrl(endpoint).timeout(_idleTimeout);
-      request.followRedirects = false;
-      request.headers.contentType = ContentType.json;
-      request.headers.set(
-        HttpHeaders.acceptHeader,
-        'text/event-stream, application/json',
-      );
-      _setHeaders(request.headers, settings);
       final payload = settings.format == ApiFormat.chatCompletions
           ? {
               'model': settings.model,
               'stream': true,
+              'stream_options': {'include_usage': true},
               (endpoint.host == 'api.openai.com'
                       ? 'max_completion_tokens'
                       : 'max_tokens'):
@@ -76,13 +72,36 @@ class OpenAiChatClient implements ModelClient {
                     },
                 ],
             }
-          : _textRequest(settings, messages);
-      request.add(utf8.encode(jsonEncode(payload)));
-      final response = await request.close().timeout(_idleTimeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        if (const {400, 413, 422}.contains(response.statusCode) &&
-            await _contextRejected(response)) {
-          throw const ContextOverflow();
+          : _textRequest(
+              settings,
+              messages,
+              settings.canUseTools ? tools : const [],
+            );
+      if (endpoint.host == 'api.openai.com' &&
+          (settings.format == ApiFormat.chatCompletions ||
+              settings.format == ApiFormat.responses)) {
+        final key = messages.firstOrNull?.promptCacheKey;
+        if (key != null) payload['prompt_cache_key'] = key;
+      }
+      late HttpClientResponse response;
+      while (true) {
+        cancellation.check();
+        final request = await client.postUrl(endpoint).timeout(_idleTimeout);
+        request.followRedirects = false;
+        request.headers.contentType = ContentType.json;
+        request.headers.set(
+          HttpHeaders.acceptHeader,
+          'text/event-stream, application/json',
+        );
+        _setHeaders(request.headers, settings);
+        request.add(utf8.encode(jsonEncode(payload)));
+        response = await request.close().timeout(_idleTimeout);
+        if (response.statusCode >= 200 && response.statusCode < 300) break;
+        if (const {400, 413, 422}.contains(response.statusCode)) {
+          final rejected = await _rejectedOption(response);
+          // Retry only explicit unsupported optional fields, at most once
+          // per field, before any response text or tool execution.
+          if (rejected != null && payload.remove(rejected) != null) continue;
         }
         if (const {400, 413, 415, 422}.contains(response.statusCode) &&
             messages.any((message) => message.attachments.isNotEmpty)) {
@@ -117,6 +136,7 @@ class OpenAiChatClient implements ModelClient {
           }
           reply.add(event, streamed: true);
           if (settings.format != ApiFormat.chatCompletions &&
+              settings.format != ApiFormat.gemini &&
               reply.finishReason != null) {
             break;
           }
@@ -145,27 +165,52 @@ class OpenAiChatClient implements ModelClient {
 
   // Inspect only bounded structured errors. Never expose an error body,
   // which can echo private messages. Do not retry arbitrary 4xx responses.
-  Future<bool> _contextRejected(HttpClientResponse response) async {
+  Future<String?> _rejectedOption(HttpClientResponse response) async {
     try {
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.timeout(const Duration(seconds: 5))) {
-        if (bytes.length + chunk.length > 16384) return false;
+        if (bytes.length + chunk.length > 16384) return null;
         bytes.add(chunk);
       }
       final body = jsonDecode(utf8.decode(bytes.takeBytes()));
-      if (body is! Map || body['error'] is! Map) return false;
+      if (body is! Map || body['error'] is! Map) return null;
       final error = body['error'] as Map;
-      if (error['code'] == 'context_length_exceeded') return true;
       final message = error['message'];
-      return message is String &&
-          RegExp(
-            r'maximum context length|context window exceeded|prompt is too long|input token count .* exceeds',
-            caseSensitive: false,
-          ).hasMatch(message);
+      if (error['code'] == 'context_length_exceeded' ||
+          message is String &&
+              RegExp(
+                r'maximum context length|context window exceeded|prompt is too long|input token count .* exceeds',
+                caseSensitive: false,
+              ).hasMatch(message)) {
+        throw const ContextOverflow();
+      }
+      if (response.statusCode == 413) return null;
+      final unsupported =
+          const {
+            'unsupported_parameter',
+            'unknown_parameter',
+          }.contains(error['code']) ||
+          message is String &&
+              RegExp(
+                r'not supported|unsupported|unknown parameter|unrecognized|not permitted|unexpected keyword|does not support',
+                caseSensitive: false,
+              ).hasMatch(message);
+      if (!unsupported) return null;
+      for (final key in [
+        'stream_options',
+        'prompt_cache_key',
+        'cache_control',
+      ]) {
+        if (error['param'] == key ||
+            message is String && message.contains(key)) {
+          return key;
+        }
+      }
+      return null;
     } on FormatException {
-      return false;
+      return null;
     } on TimeoutException {
-      return false;
+      return null;
     }
   }
 
@@ -218,7 +263,13 @@ class _ReplyBuilder {
   final void Function(String) _onText;
   final _text = StringBuffer();
   final _reasoning = StringBuffer();
+  bool _hasReasoning = false;
   final _calls = <int, _ToolCallParts>{};
+  final _native = <Map<String, dynamic>>[];
+  final _nativeCalls = <ToolCall>[];
+  final _claudeBlocks = _ClaudeBlocks();
+  final _responseItems = <int, Map<String, dynamic>>{};
+  final _usage = _UsageReader();
   String? finishReason;
 
   void _emit(Object? text) {
@@ -232,6 +283,7 @@ class _ReplyBuilder {
     final data = jsonDecode(json);
     if (data is! Map<String, dynamic>) throw const FormatException();
     if (data['error'] != null) throw const ChatException('API 在生成过程中报告错误。');
+    _usage.add(format, data);
     switch (format) {
       case ApiFormat.responses:
         return _responses(data, streamed);
@@ -243,6 +295,7 @@ class _ReplyBuilder {
         break;
     }
     final choices = data['choices'];
+    if (choices == null && data['usage'] is Map) return;
     if (choices is! List) throw const FormatException();
     if (choices.isEmpty) return; // Some endpoints include a usage-only chunk.
     final choice = choices.first;
@@ -255,7 +308,10 @@ class _ReplyBuilder {
 
     _emit(message['content'] ?? message['refusal']);
     final reasoning = message['reasoning_content'];
-    if (reasoning is String) _reasoning.write(reasoning);
+    if (reasoning is String) {
+      _hasReasoning = true;
+      _reasoning.write(reasoning);
+    }
 
     final calls = message['tool_calls'];
     if (calls == null) return;
@@ -285,7 +341,10 @@ class _ReplyBuilder {
 
   ModelReply build() {
     final ordered = _calls.keys.toList()..sort();
-    final calls = [for (final index in ordered) _calls[index]!.build()];
+    final calls = [
+      ..._nativeCalls,
+      for (final index in ordered) _calls[index]!.build(),
+    ];
     if (calls.map((call) => call.id).toSet().length != calls.length) {
       throw const ChatException('API 返回了重复的工具调用编号。');
     }
@@ -304,7 +363,9 @@ class _ReplyBuilder {
     return ModelReply(
       _text.toString(),
       calls,
-      reasoning: _reasoning.isEmpty ? null : _reasoning.toString(),
+      usage: _usage.result,
+      native: List.unmodifiable(_native),
+      reasoning: _hasReasoning ? _reasoning.toString() : null,
     );
   }
 }

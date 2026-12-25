@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'chat_models.dart';
 
+export 'chat_models.dart' show ModelMessage, ToolCall;
+
 // Public catalogs must never receive credentials, conversation text or model IDs.
 typedef CapabilityCatalog = Map<String, Map<String, ModelCapabilities>>;
 typedef ModelCapabilityLoader = Future<CapabilityCatalog> Function(
@@ -53,38 +55,20 @@ class ToolDefinition {
   final Map<String, Object?> parameters;
 }
 
-class ToolCall {
-  const ToolCall(this.id, this.name, this.arguments);
-
-  final String id;
-  final String name;
-  final String arguments;
-}
-
-class ModelMessage {
-  const ModelMessage(
-    this.role,
-    this.text, {
-    this.attachments = const [],
-    this.toolCalls = const [],
-    this.toolCallId,
+class ModelReply {
+  const ModelReply(
+    this.text,
+    this.toolCalls, {
     this.reasoning,
+    this.native = const [],
+    this.usage,
   });
 
-  final MessageRole role;
-  final String text;
-  final List<ChatAttachment> attachments;
-  final List<ToolCall> toolCalls;
-  final String? toolCallId;
-  final String? reasoning;
-}
-
-class ModelReply {
-  const ModelReply(this.text, this.toolCalls, {this.reasoning});
-
   final String text;
   final List<ToolCall> toolCalls;
   final String? reasoning;
+  final List<Map<String, dynamic>> native;
+  final TokenUsage? usage;
 }
 
 abstract interface class ModelClient {
