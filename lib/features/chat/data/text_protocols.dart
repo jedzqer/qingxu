@@ -1,5 +1,10 @@
 part of 'openai_chat_client.dart';
 
+final _geminiModelId = RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$');
+final _geminiSuffix = RegExp(
+  r'/models(?:/[^/]+:(?:streamGenerateContent|generateContent))?$',
+);
+
 Uri _endpoint(String base, ApiSettings settings) {
   Uri append(String suffix) =>
       Uri.parse(base.endsWith(suffix) ? base : '$base$suffix');
@@ -12,15 +17,10 @@ Uri _endpoint(String base, ApiSettings settings) {
       return append('/messages');
     case ApiFormat.gemini:
       final model = settings.model.replaceFirst(RegExp(r'^models/'), '');
-      if (!RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$').hasMatch(model)) {
+      if (!_geminiModelId.hasMatch(model)) {
         throw const ChatException('请填写有效的 Gemini 模型 ID。');
       }
-      final root = base.replaceFirst(
-        RegExp(
-          r'/models(?:/[^/]+:(?:streamGenerateContent|generateContent))?$',
-        ),
-        '',
-      );
+      final root = base.replaceFirst(_geminiSuffix, '');
       return Uri.parse('$root/models/$model:streamGenerateContent?alt=sse');
   }
 }

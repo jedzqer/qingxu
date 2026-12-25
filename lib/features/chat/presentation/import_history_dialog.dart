@@ -13,6 +13,7 @@ Future<void> showImportHistoryDialog(
   ChatController chat,
   BackupPicker pickBackup,
 ) => showDialog<void>(
+  useRootNavigator: false,
   context: context,
   barrierDismissible: false,
   builder: (_) => ImportHistoryDialog(chat: chat, pickBackup: pickBackup),

@@ -14,6 +14,7 @@ void main() {
   final chat = ChatController(
     LocalChatStore(),
     ChatEngine(const OpenAiChatClient(), const [CurrentTimeTool()]),
+    listModels: fetchProviderModels,
   );
   runApp(
     QingxuApp(chat: chat, showOnboarding: true, pickBackup: pickRikkaHubBackup),

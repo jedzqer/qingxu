@@ -6,6 +6,7 @@ import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import 'reading_sample.dart';
 
+part 'model_listing.dart';
 part 'text_protocols.dart';
 
 class OpenAiChatClient implements ModelClient {

@@ -80,7 +80,7 @@ void main() {
       final fields = find.byType(TextField);
       expect(tester.widget<TextField>(fields.at(1)).controller!.text, address);
       expect(
-        tester.widget<TextField>(fields.last).controller!.text.isEmpty,
+        tester.widget<TextField>(fields.at(2)).controller!.text.isEmpty,
         isTrue,
       );
       expect(find.text('启用工具调用'), findsNothing);
@@ -90,7 +90,7 @@ void main() {
       find.byType(TextFormField).at(1),
       'https://custom.invalid/v1',
     );
-    await tester.enterText(find.byType(TextFormField).at(2), 'beta');
+    await tester.enterText(find.byType(TextFormField).last, 'beta');
     await tester.pumpAndSettle();
     await tap(tester, '保存设置');
     expect(store.settings.format, ApiFormat.responses);
@@ -136,7 +136,7 @@ void main() {
     await tap(tester, 'beta');
     expect(find.text('启用工具调用'), findsNothing);
     expect(
-      tester.widget<TextField>(find.byType(TextField).last).obscureText,
+      tester.widget<TextField>(find.byType(TextField).at(2)).obscureText,
       isTrue,
     );
     final url = find.byType(TextFormField).at(1);
@@ -160,6 +160,11 @@ void main() {
     await tap(tester, '设置');
     await tap(tester, '模型设置');
     await tap(tester, 'alpha');
+    await tester.drag(
+      find.byType(CustomScrollView).last,
+      const Offset(0, -500),
+    );
+    await tester.pumpAndSettle();
     await tap(tester, '移除供应商');
     expect(store.settings.profiles, hasLength(2));
     await tap(tester, '移除');

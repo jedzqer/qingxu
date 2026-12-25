@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
+import '../domain/model_client.dart';
 import '../domain/model_providers.dart';
 
 part 'provider_editor.dart';
+part 'provider_models.dart';
 
 extension ApiFormatDetails on ApiFormat {
   String get label => switch (this) {
@@ -251,6 +253,7 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
   final enabled = catalog.providers.where((p) => p.enabled).toList();
   if (enabled.isEmpty) {
     final open = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('暂无可用模型'),
@@ -277,6 +280,7 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
   var query = '';
   final search = enabled.expand((p) => p.models.keys).length > 8;
   final selection = await showDialog<ApiSettings>(
+    useRootNavigator: false,
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, update) {

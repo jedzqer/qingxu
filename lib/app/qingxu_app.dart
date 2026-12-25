@@ -73,6 +73,7 @@ class _QingxuAppState extends State<QingxuApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.chat.needsOnboarding) return;
       showDialog<void>(
+        useRootNavigator: false,
         context: _navigator.currentState!.overlay!.context,
         barrierDismissible: false,
         builder: (_) =>

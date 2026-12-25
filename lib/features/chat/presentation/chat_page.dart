@@ -134,6 +134,7 @@ class _ChatPageState extends State<ChatPage> {
       error = e.message;
     }
     final include = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('重新发送附件？'),
@@ -198,6 +199,7 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _rename(Conversation conversation) async {
     var title = conversation.title;
     final name = await showDialog<String>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
@@ -240,6 +242,7 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _delete(Conversation conversation) async {
     final approved = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('删除对话？'),

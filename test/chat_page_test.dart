@@ -1002,7 +1002,7 @@ void main() {
     await addProvider(tester);
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(1), 'http://127.0.0.1:8000/v1');
-    await tester.enterText(fields.at(2), 'mock');
+    await tester.enterText(fields.last, 'mock');
     await saveProvider(tester);
     expect(store.settings.model, 'mock');
 

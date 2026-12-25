@@ -36,6 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _reset() async {
     final confirmed = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('恢复默认偏好？'),
@@ -66,6 +67,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _editPrompt() async {
     await showDialog<void>(
+      useRootNavigator: false,
       context: context,
       barrierDismissible: false,
       builder: (_) => _PromptDialog(chat: widget.chat),

@@ -5,6 +5,7 @@ import '../app/qingxu_app.dart';
 import '../features/chat/application/chat_controller.dart';
 import '../features/chat/application/chat_engine.dart';
 import '../features/chat/data/reading_sample.dart';
+import '../features/chat/data/openai_chat_client.dart' show fetchProviderModels;
 import '../features/chat/domain/chat_models.dart';
 import '../features/chat/domain/model_client.dart';
 
@@ -25,6 +26,12 @@ class _ChatPreviewState extends State<_ChatPreview> {
   final chat = ChatController(
     _PreviewStore(),
     ChatEngine(_PreviewModel(), const []),
+    listModels: (settings, cancellation) {
+      if (settings.baseUrl != ApiSettings.demoUrl) {
+        throw const ChatException('预览中仅支持离线测试地址。');
+      }
+      return fetchProviderModels(settings, cancellation);
+    },
   );
 
   @override

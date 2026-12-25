@@ -2,6 +2,11 @@ import 'dart:async';
 
 import 'chat_models.dart';
 
+typedef ModelListLoader = Future<Map<String, ModelCapabilities>> Function(
+  ApiSettings settings,
+  ChatCancellation cancellation,
+);
+
 class ChatException implements Exception {
   const ChatException(this.message);
 

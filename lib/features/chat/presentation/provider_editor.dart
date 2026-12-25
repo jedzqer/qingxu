@@ -21,13 +21,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   late final _url = TextEditingController(
     text: _original?.baseUrl ?? _format.defaultUrl,
   );
-  late final _model = TextEditingController(
-    text: _original?.models.keys.join('\n'),
-  );
+  final _model = TextEditingController();
+  final _addressField = GlobalKey<FormFieldState<String>>();
+  final _keyField = GlobalKey<FormFieldState<String>>();
+  final _modelField = GlobalKey<FormFieldState<String>>();
   late final _capabilities = <String, ModelCapabilities>{...?_original?.models};
-  late String? _editingModel = _original == widget.catalog.current
-      ? widget.catalog.settings.model
-      : null;
+  String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format = _original?.format ?? ApiFormat.chatCompletions;
   late bool _tools = _original?.toolsEnabled ?? false;
@@ -44,6 +43,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       _url.text = format.defaultUrl;
       _model.clear();
       _capabilities.clear();
+      _editingModel = null;
+      _tools = false;
       _key.clear();
       _error = null;
     });
@@ -51,6 +52,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
 
   Future<void> _remove() async {
     final approved = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('移除供应商？'),
@@ -71,12 +73,70 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     if (mounted && approved == true) await _commit(null);
   }
 
-  List<String> get _models => _model.text
-      .split('\n')
-      .map((m) => m.trim())
-      .where((m) => m.isNotEmpty)
-      .toSet()
-      .toList();
+  Set<String> get _pending => _model.text
+      .split(RegExp(r'[\r\n,，]+'))
+      .map((id) => id.trim())
+      .where((id) => id.isNotEmpty)
+      .toSet();
+
+  String? _validateModels(String? _) {
+    final ids = _pending;
+    if (ids.isEmpty && _capabilities.isEmpty) return '请输入模型 ID 或从列表中添加模型。';
+    if (ids.any((id) => id.length > 512)) return '模型 ID 最长为 512 个字符。';
+    if (ids.any((id) => RegExp(r'[\x00-\x1f]').hasMatch(id))) {
+      return '模型 ID 不能包含控制字符。';
+    }
+    return null;
+  }
+
+  void _addModels(Map<String, ModelCapabilities> additions) {
+    final fresh = additions.keys
+        .where((id) => !_capabilities.containsKey(id))
+        .toList();
+    setState(() {
+      for (final id in fresh) {
+        _capabilities[id] = additions[id]!;
+      }
+      _editingModel = fresh.firstOrNull ?? additions.keys.firstOrNull;
+      _error = null;
+    });
+    _modelField.currentState?.validate();
+  }
+
+  void _addManual() {
+    if (_saving || !_modelField.currentState!.validate()) return;
+    final ids = _pending;
+    if (ids.isEmpty) return;
+    _model.clear();
+    _addModels({for (final id in ids) id: const ModelCapabilities()});
+  }
+
+  Future<void> _fetchModels() async {
+    FocusScope.of(context).unfocus();
+    for (final field in [_addressField, _keyField]) {
+      if (!field.currentState!.validate()) {
+        await Scrollable.ensureVisible(field.currentContext!, alignment: .35);
+        return;
+      }
+    }
+    final load = widget.chat.listModels;
+    if (load == null) return;
+    final settings = ApiSettings(
+      format: _format,
+      baseUrl: _url.text.trim(),
+      apiKey: _key.text.trim(),
+    );
+    final added = await showDialog<Map<String, ModelCapabilities>>(
+      context: context,
+      useRootNavigator: false,
+      builder: (_) => _ModelChooser(
+        load: load,
+        settings: settings,
+        existing: {..._capabilities.keys, ..._pending},
+      ),
+    );
+    if (mounted && added != null) _addModels(added);
+  }
 
   Future<void> _save() async {
     if (_saving) return;
@@ -91,8 +151,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       format: _format,
       baseUrl: url,
       models: {
-        for (final model in _models)
-          model: _capabilities[model] ?? const ModelCapabilities(),
+        ..._capabilities,
+        for (final id in _pending)
+          if (!_capabilities.containsKey(id)) id: const ModelCapabilities(),
       },
       apiKey: _key.text.trim(),
       enabled: _enabled,
@@ -165,313 +226,390 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     super.dispose();
   }
 
-  Widget _capabilityEditor(
-    BuildContext context,
-    TextEditingValue _,
-    Widget? child,
-  ) {
-    final models = _models;
-    if (models.isEmpty) return const SizedBox.shrink();
-    final model = models.contains(_editingModel)
-        ? _editingModel!
-        : models.first;
-    final capabilities = _capabilities[model] ?? const ModelCapabilities();
-    void setCapabilities(ModelCapabilities value) => setState(() {
-      _editingModel = model;
-      _capabilities[model] = value;
-    });
+  Widget _modelCard(String model) {
+    final capabilities = _capabilities[model]!;
+    final expanded = _editingModel == model;
+    void setCapabilities(ModelCapabilities value) =>
+        setState(() => _capabilities[model] = value);
     final theme = Theme.of(context);
     return Card.filled(
-      margin: const EdgeInsets.only(top: 16),
+      key: ValueKey(model),
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
       color: theme.colorScheme.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('模型能力', style: theme.textTheme.titleMedium),
-            if (models.length > 1)
-              DropdownButton<String>(
-                isExpanded: true,
-                value: model,
-                items: [
-                  for (final id in models)
-                    DropdownMenuItem(
-                      value: id,
-                      child: Text(id, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (id) => setState(() => _editingModel = id),
-              ),
-            const SizedBox(height: 6),
-            Text(
-              '按服务商说明为每个模型单独选择。服务不支持的参数可能导致请求失败。',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                FilterChip(
-                  label: const Text('视觉'),
-                  selected: capabilities.vision,
-                  onSelected: _saving
-                      ? null
-                      : (v) =>
-                            setCapabilities(capabilities.copyWith(vision: v)),
-                ),
-                FilterChip(
-                  label: const Text('思考'),
-                  selected: capabilities.reasoning,
-                  onSelected: _saving
-                      ? null
-                      : (v) => setCapabilities(
-                          capabilities.copyWith(
-                            reasoning: v,
-                            thinkingEnabled: v && capabilities.thinkingEnabled,
-                          ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () =>
+                setState(() => _editingModel = expanded ? null : model),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          model,
+                          style: theme.textTheme.titleSmall,
+                          maxLines: expanded ? null : 2,
+                          overflow: expanded ? null : TextOverflow.ellipsis,
                         ),
-                ),
-                FilterChip(
-                  label: const Text('工具调用'),
-                  selected: capabilities.tools,
-                  onSelected: _saving
-                      ? null
-                      : (v) => setCapabilities(capabilities.copyWith(tools: v)),
-                ),
-              ],
-            ),
-            if (capabilities.reasoning)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('启用思考'),
-                subtitle: const Text('请求模型深入推理，可能增加耗时和费用。'),
-                value: capabilities.thinkingEnabled,
-                onChanged: _saving
-                    ? null
-                    : (v) => setCapabilities(
-                        capabilities.copyWith(thinkingEnabled: v),
-                      ),
+                        if (!expanded)
+                          Text('配置模型能力', style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                  if (!expanded) _CapabilityIcons(capabilities),
+                  Icon(
+                    expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                  ),
+                  IconButton(
+                    tooltip: '移除模型 $model',
+                    icon: const Icon(
+                      Icons.remove_circle_outline_rounded,
+                      size: 20,
+                    ),
+                    onPressed: () => setState(() {
+                      _capabilities.remove(model);
+                      if (expanded) _editingModel = null;
+                    }),
+                  ),
+                ],
               ),
-            if (capabilities.tools && _format != ApiFormat.chatCompletions)
-              const Text('当前仅 Chat Completions 协议可调用工具。'),
-          ],
-        ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      FilterChip(
+                        label: const Text('视觉'),
+                        selected: capabilities.vision,
+                        onSelected: _saving
+                            ? null
+                            : (v) => setCapabilities(
+                                capabilities.copyWith(vision: v),
+                              ),
+                      ),
+                      FilterChip(
+                        label: const Text('思考'),
+                        selected: capabilities.reasoning,
+                        onSelected: _saving
+                            ? null
+                            : (v) => setCapabilities(
+                                capabilities.copyWith(
+                                  reasoning: v,
+                                  thinkingEnabled:
+                                      v && capabilities.thinkingEnabled,
+                                ),
+                              ),
+                      ),
+                      FilterChip(
+                        label: const Text('工具调用'),
+                        selected: capabilities.tools,
+                        onSelected: _saving
+                            ? null
+                            : (v) => setCapabilities(
+                                capabilities.copyWith(tools: v),
+                              ),
+                      ),
+                    ],
+                  ),
+                  if (capabilities.reasoning)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('启用思考'),
+                      subtitle: const Text('请求模型深入推理，可能增加耗时和费用。'),
+                      value: capabilities.thinkingEnabled,
+                      onChanged: _saving
+                          ? null
+                          : (v) => setCapabilities(
+                              capabilities.copyWith(thinkingEnabled: v),
+                            ),
+                    ),
+                  if (capabilities.tools &&
+                      _format != ApiFormat.chatCompletions)
+                    const Text('当前仅 Chat Completions 协议可调用工具。'),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
 
+  Widget _connectionFields(ThemeData theme) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text('连接设置', style: theme.textTheme.titleMedium),
+      if (_original == null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.science_outlined),
+            label: const Text('填入离线测试地址（无需密钥）'),
+            onPressed: _saving
+                ? null
+                : () {
+                    _url.text = ApiSettings.demoUrl;
+                    _model.clear();
+                    _capabilities
+                      ..clear()
+                      ..['mock'] = const ModelCapabilities();
+                    _editingModel = 'mock';
+                    _key.clear();
+                    setState(() {
+                      _format = ApiFormat.chatCompletions;
+                      _name.text = '离线测试';
+                      _hideKey = true;
+                    });
+                  },
+          ),
+        ),
+      const SizedBox(height: 12),
+      TextFormField(
+        controller: _name,
+        enabled: !_saving,
+        textInputAction: TextInputAction.next,
+        inputFormatters: [LengthLimitingTextInputFormatter(256)],
+        decoration: const InputDecoration(
+          labelText: '供应商名称',
+          hintText: '留空则使用服务域名',
+        ),
+      ),
+      const SizedBox(height: 20),
+      DropdownButtonFormField<ApiFormat>(
+        key: ValueKey(_format),
+        initialValue: _format,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'API 协议'),
+        items: [
+          for (final format in ApiFormat.values)
+            DropdownMenuItem(
+              value: format,
+              child: Text(format.label, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: _saving ? null : _changeFormat,
+      ),
+      const SizedBox(height: 20),
+      TextFormField(
+        key: _addressField,
+        controller: _url,
+        enabled: !_saving,
+        keyboardType: TextInputType.url,
+        textInputAction: TextInputAction.next,
+        inputFormatters: [LengthLimitingTextInputFormatter(2048)],
+        autocorrect: false,
+        decoration: InputDecoration(
+          labelText: 'API 地址',
+          hintText: _format.defaultUrl,
+          helperText: _format.addressHint,
+          helperMaxLines: 2,
+        ),
+        validator: (value) => ApiSettings.isValidBaseUrl((value ?? '').trim())
+            ? null
+            : '请输入有效的 HTTP 或 HTTPS 地址。',
+      ),
+      const SizedBox(height: 20),
+      TextFormField(
+        key: _keyField,
+        controller: _key,
+        enabled: !_saving,
+        obscureText: _hideKey,
+        autocorrect: false,
+        enableSuggestions: false,
+        inputFormatters: [LengthLimitingTextInputFormatter(4096)],
+        decoration: InputDecoration(
+          labelText: 'API Key（可选）',
+          helperText: '密钥保存在系统安全存储中。无需认证时可留空。',
+          helperMaxLines: 2,
+          errorMaxLines: 3,
+          suffixIcon: IconButton(
+            tooltip: _hideKey ? '显示密钥' : '隐藏密钥',
+            onPressed: () => setState(() => _hideKey = !_hideKey),
+            icon: Icon(
+              _hideKey
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            ),
+          ),
+        ),
+        validator: _validateKey,
+      ),
+      const SizedBox(height: 12),
+      Text(
+        '获取列表和聊天时会使用此地址与密钥。远程服务请使用 HTTPS。',
+        style: theme.textTheme.bodySmall,
+      ),
+      const SizedBox(height: 12),
+      SwitchListTile(
+        title: const Text('启用供应商'),
+        subtitle: const Text('在聊天页显示此供应商的模型'),
+        value: _enabled,
+        onChanged: _saving ? null : (value) => setState(() => _enabled = value),
+      ),
+      if (_format == ApiFormat.chatCompletions) ...[
+        Card(
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          child: SwitchListTile(
+            title: const Text('启用工具调用'),
+            subtitle: const Text('允许此供应商中标记为支持工具调用的模型查询本机日期和时间。'),
+            secondary: const Icon(Icons.extension_outlined),
+            value: _tools,
+            onChanged: _saving
+                ? null
+                : (value) => setState(() => _tools = value),
+          ),
+        ),
+      ],
+    ],
+  );
+
+  Widget _modelFields(ThemeData theme) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Divider(height: 32),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '对话模型（${_capabilities.length}）',
+            style: theme.textTheme.titleMedium,
+          ),
+          TextButton.icon(
+            onPressed: widget.chat.listModels == null ? null : _fetchModels,
+            icon: const Icon(Icons.cloud_download_outlined, size: 18),
+            label: const Text('获取模型列表'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      TextFormField(
+        key: _modelField,
+        controller: _model,
+        minLines: 1,
+        maxLines: 4,
+        textInputAction: TextInputAction.done,
+        onFieldSubmitted: (_) => _addManual(),
+        autocorrect: false,
+        enableSuggestions: false,
+        validator: _validateModels,
+        decoration: InputDecoration(
+          labelText: '模型名称',
+          hintText: '输入模型 ID',
+          helperText: '可批量粘贴，用换行或逗号分隔。',
+          helperMaxLines: 2,
+          errorMaxLines: 2,
+          suffixIcon: IconButton(
+            tooltip: '添加模型',
+            onPressed: _addManual,
+            icon: const Icon(Icons.add_circle_outline_rounded),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (_capabilities.isNotEmpty)
+        Text('点开模型，按供应商说明分别设置能力。', style: theme.textTheme.bodySmall),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ids = _capabilities.keys.toList();
     return Scaffold(
       appBar: AppBar(title: Text(_original == null ? '添加供应商' : '编辑供应商')),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_error != null)
+                    Text(
+                      _error!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: const Icon(Icons.check_rounded),
+                    label: Text(_saving ? '正在保存…' : '保存设置'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
       body: SafeArea(
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-              // Keep every validator mounted, even with a small keyboard viewport.
-              children: [
-                Form(
-                  key: _form,
-                  canPop: !_saving,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '聊天时，对话内容会发送给所选模型的服务。',
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                      if (_original == null)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            icon: const Icon(Icons.science_outlined),
-                            label: const Text('填入离线测试地址（无需密钥）'),
-                            onPressed: _saving
-                                ? null
-                                : () {
-                                    _url.text = ApiSettings.demoUrl;
-                                    _model.text = 'mock';
-                                    _capabilities.clear();
-                                    _key.clear();
-                                    setState(() {
-                                      _format = ApiFormat.chatCompletions;
-                                      _name.text = '离线测试';
-                                      _hideKey = true;
-                                    });
-                                  },
-                          ),
-                        ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _name,
-                        enabled: !_saving,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(256),
-                        ],
-                        decoration: const InputDecoration(
-                          labelText: '供应商名称',
-                          hintText: '留空则使用服务域名',
+            child: IgnorePointer(
+              ignoring: _saving,
+              child: Form(
+                key: _form,
+                canPop: !_saving,
+                child: CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _connectionFields(theme),
+                            _modelFields(theme),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 20),
-                      DropdownButtonFormField<ApiFormat>(
-                        key: ValueKey(_format),
-                        initialValue: _format,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'API 协议'),
-                        items: [
-                          for (final format in ApiFormat.values)
-                            DropdownMenuItem(
-                              value: format,
-                              child: Text(
-                                format.label,
-                                overflow: TextOverflow.ellipsis,
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      sliver: SliverList.builder(
+                        itemCount: ids.length,
+                        itemBuilder: (context, index) => _modelCard(ids[index]),
+                      ),
+                    ),
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        child: _original == null
+                            ? const SizedBox.shrink()
+                            : TextButton.icon(
+                                icon: const Icon(Icons.delete_outline_rounded),
+                                label: const Text('移除供应商'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: theme.colorScheme.error,
+                                ),
+                                onPressed: _remove,
                               ),
-                            ),
-                        ],
-                        onChanged: _saving ? null : _changeFormat,
                       ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: _url,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(2048),
-                        ],
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          labelText: 'API 地址',
-                          hintText: _format.defaultUrl,
-                          helperText: _format.addressHint,
-                          helperMaxLines: 2,
-                        ),
-                        validator: (value) =>
-                            ApiSettings.isValidBaseUrl((value ?? '').trim())
-                            ? null
-                            : '请输入有效的 HTTP 或 HTTPS 地址。',
-                      ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: _model,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        minLines: 2,
-                        maxLines: 6,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: '模型名称',
-                          alignLabelWithHint: true,
-                          helperText: '填写服务商给出的模型 ID，每行一个。',
-                          helperMaxLines: 2,
-                        ),
-                        validator: (_) {
-                          final models = _models;
-                          if (models.isEmpty) return '请输入模型名称。';
-                          if (models.any((model) => model.length > 512)) {
-                            return '模型 ID 最长为 512 个字符。';
-                          }
-                          return null;
-                        },
-                      ),
-                      ValueListenableBuilder(
-                        valueListenable: _model,
-                        builder: _capabilityEditor,
-                      ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: _key,
-                        enabled: !_saving,
-                        obscureText: _hideKey,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(4096),
-                        ],
-                        decoration: InputDecoration(
-                          labelText: 'API Key（可选）',
-                          helperText: '保存在系统安全存储；本地服务若无需认证可留空。',
-                          helperMaxLines: 2,
-                          errorMaxLines: 3,
-                          suffixIcon: IconButton(
-                            tooltip: _hideKey ? '显示密钥' : '隐藏密钥',
-                            onPressed: () =>
-                                setState(() => _hideKey = !_hideKey),
-                            icon: Icon(
-                              _hideKey
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                            ),
-                          ),
-                        ),
-                        validator: _validateKey,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '远程服务请使用 HTTPS；普通 HTTP 仅适合受信任的本地服务。',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 12),
-                      SwitchListTile(
-                        title: const Text('启用供应商'),
-                        subtitle: const Text('在聊天页显示此供应商的模型'),
-                        value: _enabled,
-                        onChanged: _saving
-                            ? null
-                            : (value) => setState(() => _enabled = value),
-                      ),
-                      if (_format == ApiFormat.chatCompletions) ...[
-                        Card(
-                          elevation: 0,
-                          margin: EdgeInsets.zero,
-                          child: SwitchListTile(
-                            title: const Text('启用工具调用'),
-                            subtitle: const Text(
-                              '允许此供应商中标记为支持工具调用的模型查询本机日期和时间。',
-                            ),
-                            secondary: const Icon(Icons.extension_outlined),
-                            value: _tools,
-                            onChanged: _saving
-                                ? null
-                                : (value) => setState(() => _tools = value),
-                          ),
-                        ),
-                      ],
-                      if (_error != null) ...[
-                        const SizedBox(height: 16),
-                        Text(
-                          _error!,
-                          style: TextStyle(color: theme.colorScheme.error),
-                        ),
-                      ],
-                      const SizedBox(height: 24),
-                      FilledButton.icon(
-                        onPressed: _saving ? null : _save,
-                        icon: const Icon(Icons.check_rounded),
-                        label: Text(_saving ? '正在保存…' : '保存设置'),
-                      ),
-                      if (_original != null)
-                        TextButton.icon(
-                          icon: const Icon(Icons.delete_outline_rounded),
-                          label: const Text('移除供应商'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: theme.colorScheme.error,
-                          ),
-                          onPressed: _saving ? null : _remove,
-                        ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

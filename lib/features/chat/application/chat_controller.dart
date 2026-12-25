@@ -9,8 +9,9 @@ import 'chat_engine.dart';
 import 'history_import.dart';
 
 class ChatController extends ChangeNotifier {
-  ChatController(this._store, this._engine);
+  ChatController(this._store, this._engine, {this.listModels});
 
+  final ModelListLoader? listModels;
   final ChatStore _store;
   final ChatEngine _engine;
   final _reply = StringBuffer();

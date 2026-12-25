@@ -1,12 +1,17 @@
+import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qingxu/app/qingxu_app.dart';
 import 'package:qingxu/features/chat/application/chat_controller.dart';
 import 'package:qingxu/features/chat/application/chat_engine.dart';
+import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/presentation/settings_page.dart';
+import 'package:qingxu/previews/chat_preview.dart';
 
 void main() {
   Future<void> tap(WidgetTester tester, Finder item) async {
@@ -19,13 +24,18 @@ void main() {
   Future<_Store> mount(
     WidgetTester tester, {
     double width = 1000,
+    ModelListLoader listModels = fetchProviderModels,
     ApiSettings settings = const ApiSettings(),
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 800);
     addTearDown(tester.view.reset);
     final store = _Store()..settings = settings;
-    final chat = ChatController(store, ChatEngine(_UnusedClient(), const []));
+    final chat = ChatController(
+      store,
+      ChatEngine(_UnusedClient(), const []),
+      listModels: listModels,
+    );
     addTearDown(chat.dispose);
     await chat.load();
     await tester.pumpWidget(QingxuApp(chat: chat));
@@ -85,6 +95,8 @@ void main() {
     await tap(tester, find.text('模型设置'));
     await tap(tester, find.text('添加供应商'));
     await tap(tester, find.text('填入离线测试地址（无需密钥）'));
+    await tester.ensureVisible(find.text('获取模型列表'));
+    await tester.pumpAndSettle();
     await tap(tester, find.text('工具调用'));
     await tap(tester, find.text('启用工具调用'));
     await tap(tester, find.text('保存设置'));
@@ -110,11 +122,11 @@ void main() {
     await tap(tester, find.text('添加供应商'));
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.first, '服务甲');
-    await tester.enterText(fields.at(2), 'alpha\nbeta\nalpha');
+    await tester.enterText(fields.last, 'alpha\nbeta\nalpha');
     await tester.pumpAndSettle();
+    await tap(tester, find.byTooltip('添加模型'));
     await tap(tester, find.text('视觉'));
-    await tap(tester, find.text('alpha'));
-    await tap(tester, find.text('beta').last);
+    await tap(tester, find.text('beta'));
     await tap(tester, find.text('思考'));
     await tap(tester, find.text('启用思考'));
     await tap(tester, find.text('工具调用'));
@@ -140,13 +152,111 @@ void main() {
     expect(store.settings.useThinking, isTrue);
   });
 
+  testWidgets('模型输入单行时不增高，批量粘贴按行或逗号去重，移除只影响指定模型', (tester) async {
+    final store = await mount(tester);
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    final field = find.byType(TextFormField).last;
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    final height = tester.getSize(field).height;
+    expect(tester.widget<TextField>(find.byType(TextField).last).minLines, 1);
+    await tester.enterText(field, 'mock');
+    await tester.pumpAndSettle();
+    expect(tester.getSize(field).height, height);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('视觉'));
+    await tester.enterText(field, 'mock, plus，text\nplus');
+    await tester.pumpAndSettle();
+    expect(tester.getSize(field).height, greaterThan(height));
+    await tap(tester, find.byTooltip('添加模型'));
+    await tap(tester, find.byTooltip('移除模型 plus'));
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.profiles.map((p) => p.model), ['mock', 'text']);
+    expect(store.settings.profiles.first.capabilities.vision, isTrue);
+    expect(store.settings.profiles.last.capabilities.vision, isFalse);
+  });
+
+  testWidgets('离线获取模型列表支持搜索、多选、保留原能力和提交前取消', (tester) async {
+    final store = await mount(tester, width: 320);
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    await tap(tester, find.text('填入离线测试地址（无需密钥）'));
+    await tap(tester, find.text('获取模型列表'));
+    expect(find.text('已添加'), findsOneWidget);
+    await tap(tester, find.text('全选当前结果'));
+    await tap(tester, find.byType(CloseButton));
+    expect(find.text('对话模型（1）'), findsOneWidget);
+    await tap(tester, find.text('获取模型列表'));
+    final search = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(search, 'VISION');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('全选当前结果'));
+    await tester.enterText(search, 'reason');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('mock-reasoning'));
+    await tap(tester, find.text('添加所选（2）'));
+    expect(find.text('对话模型（3）'), findsOneWidget);
+    expect(store.settings.profiles, isEmpty);
+    await tap(tester, find.text('保存设置'));
+    final models = store.settings.profiles;
+    expect(models.map((p) => p.model), [
+      'mock',
+      'mock-vision',
+      'mock-reasoning',
+    ]);
+    expect(models.first.capabilities.tools, isFalse);
+    expect(models[1].capabilities.vision, isTrue);
+    expect(models.last.capabilities.reasoning, isTrue);
+    expect(models.last.capabilities.thinkingEnabled, isFalse);
+  });
+
+  testWidgets('获取列表前阻止跨服务复用密钥，关闭弹窗取消在途请求', (tester) async {
+    ChatCancellation? token;
+    final request = Completer<Map<String, ModelCapabilities>>();
+    await mount(
+      tester,
+      settings: const ApiSettings(model: 'old', apiKey: 'test-only'),
+      listModels: (settings, cancellation) {
+        token = cancellation;
+        expect(settings.apiKey, isEmpty);
+        return request.future;
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('old'));
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(1), 'https://elsewhere.invalid/v1');
+    await tap(tester, find.text('获取模型列表'));
+    expect(token, isNull);
+    expect(find.textContaining('API 服务地址已更换'), findsOneWidget);
+    await tester.enterText(fields.at(2), '');
+    final fetch = find.text('获取模型列表');
+    await tester.ensureVisible(fetch);
+    await tester.pumpAndSettle();
+    await tester.tap(fetch);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(token!.isStopped, isFalse);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(token!.isStopped, isTrue);
+    request.complete({'delayed': const ModelCapabilities()});
+    await tester.pumpAndSettle();
+    expect(find.text('对话模型（1）'), findsOneWidget);
+  });
+
   testWidgets('停用当前供应商清空当前模型和密钥，启用恢复，保存失败保留原值', (tester) async {
     final store = await mount(tester);
     await tap(tester, find.text('模型设置'));
     await tap(tester, find.text('添加供应商'));
     final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(2), 'alpha');
-    await tester.enterText(fields.last, 'test-only');
+    await tester.enterText(fields.at(2), 'test-only');
+    await tester.enterText(fields.last, 'alpha');
     await tap(tester, find.text('保存设置'));
     store.fail = true;
     await tap(tester, find.byType(Switch));
@@ -166,6 +276,97 @@ void main() {
     expect(store.settings.model, 'alpha');
     expect(store.settings.apiKey.isNotEmpty, isTrue);
   });
+
+  // Like the preview host, the outer navigator has no SDK Material delegates.
+  Widget embedded(Widget app) => WidgetsApp(
+    color: const Color(0xffeeeeee),
+    pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(
+      settings: settings,
+      pageBuilder: (context, _, _) => builder(context),
+    ),
+    home: Center(child: SizedBox(width: 390, height: 560, child: app)),
+  );
+
+  testWidgets('嵌入式预览在自己的导航器内打开和关闭选择模型弹窗', (tester) async {
+    await tester.pumpWidget(embedded(phoneChatPreview()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('选择对话模型'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.descendant(
+        of: find.byType(QingxuApp),
+        matching: find.byType(Dialog),
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.byType(CloseButton));
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('嵌入式预览未配置模型时可从弹窗进入供应商列表', (tester) async {
+    final chat = ChatController(
+      _Store(),
+      ChatEngine(_UnusedClient(), const []),
+    );
+    addTearDown(chat.dispose);
+    await chat.load();
+    await tester.pumpWidget(embedded(QingxuApp(chat: chat)));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('选择模型'));
+    expect(
+      find.descendant(
+        of: find.byType(QingxuApp),
+        matching: find.byType(AlertDialog),
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('前往模型设置'));
+    expect(find.text('添加供应商'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Windows 鼠标打开多供应商模型选择器并切换模型', (tester) async {
+    final store = await mount(
+      tester,
+      width: 1280,
+      settings: ApiSettings(
+        profiles: [
+          for (var i = 0; i < 17; i++)
+            ApiProfile(
+              name: '服务商 ${i ~/ 4}',
+              model: 'demo-$i',
+              baseUrl: 'https://demo.invalid/v1',
+              apiKey: '',
+              capabilities: const ModelCapabilities(
+                vision: true,
+                reasoning: true,
+                tools: true,
+              ),
+            ),
+        ],
+      ),
+    );
+    await tap(tester, find.byType(BackButton));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    Future<void> click(Finder target) async {
+      final point = tester.getCenter(target);
+      await mouse.moveTo(point);
+      await tester.pumpAndSettle();
+      await mouse.down(point);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    await click(find.byTooltip('选择对话模型'));
+    await click(find.text('demo-1'));
+    expect(store.settings.model, 'demo-1');
+    await click(find.byTooltip('选择对话模型'));
+    await click(find.byType(CloseButton));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('搜索模型只显示已启用供应商，切换后仍保留旧版手动配置', (tester) async {
     final store = await mount(
