@@ -197,6 +197,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   String? _validateKey(String? value) {
     final key = (value ?? '').trim();
     if (key.isEmpty) return null;
+    if (key == widget.chat.settings.tavilyApiKey) {
+      return '这是 Tavily 搜索密钥，请填写模型服务的密钥。';
+    }
     if (RegExp(r'[^!-~]').hasMatch(key)) return '密钥不能包含空格或特殊控制字符。';
     final destination = Uri.tryParse(_url.text.trim());
     if (destination == null) return null;

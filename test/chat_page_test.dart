@@ -8,6 +8,7 @@ import 'package:qingxu/features/chat/application/chat_engine.dart';
 import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
+import 'package:qingxu/features/chat/domain/web_search.dart';
 import 'package:qingxu/features/chat/presentation/conversation_sidebar.dart';
 import 'package:qingxu/features/chat/presentation/reply_body.dart';
 import 'package:qingxu/features/chat/presentation/reading_table.dart';
@@ -729,6 +730,139 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('小地球从未配置进入设置，保存后默认开启，跟随主题并保留草稿', (tester) async {
+    final (chat, store) = await mount(tester, width: 320);
+    await chat.saveSettings(
+      chat.settings.copyWith(baseUrl: 'https://model.invalid/v1'),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '草稿');
+    await tester.tap(find.byTooltip('配置联网搜索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'fixture');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.settings.canSearch, isTrue);
+    expect(find.text('草稿'), findsOneWidget);
+    final globe = find.byIcon(Icons.language_rounded);
+    Color? color() => IconTheme.of(tester.element(globe)).color;
+    final initial = color();
+    expect(initial, Theme.of(tester.element(globe)).colorScheme.primary);
+    tester.view.physicalSize = const Size(800, 760);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        preferences: const ChatPreferences(
+          accent: AppAccent.violet,
+          theme: AppTheme.dark,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(color(), isNot(initial));
+    expect(color(), Theme.of(tester.element(globe)).colorScheme.primary);
+    await tester.tap(find.byTooltip('关闭联网搜索'));
+    await tester.pumpAndSettle();
+    expect(store.settings.searchEnabled, isFalse);
+    expect(
+      color(),
+      Theme.of(tester.element(globe)).colorScheme.onSurfaceVariant,
+    );
+    store.failSettingsWrite = true;
+    await tester.tap(find.byTooltip('开启联网搜索'));
+    await tester.pumpAndSettle();
+    expect(chat.settings.canSearch, isFalse);
+    expect(find.text('未能保存联网搜索设置，请重试。'), findsOneWidget);
+    expect(find.text('草稿'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('搜索跟随原会话，重试停止或失败保留原来源，关闭后重新生成无搜索版本', (tester) async {
+    final search = _DelayedSearch();
+    final store = _MemoryStore()
+      ..settings = const ApiSettings(
+        model: 'example',
+        tavilyApiKey: 'fixture',
+        autoLoadSearchImages: true,
+      );
+    final chat = ChatController(
+      store,
+      ChatEngine(_Model(), const [], search: search),
+    );
+    addTearDown(chat.dispose);
+    await chat.load();
+    await tester.pumpWidget(QingxuApp(chat: chat));
+    chat.send('西湖');
+    await tester.pump();
+    expect(find.text('正在联网搜索…'), findsOneWidget);
+    final id = chat.selectedId!;
+    chat.select(null);
+    await tester.pumpAndSettle();
+    expect(chat.searching, isFalse);
+    expect(chat.searchResults, isNull);
+    await tester.pump(const Duration(seconds: 1));
+    chat.select(id);
+    await tester.pumpAndSettle();
+    final original = chat.selected!.messages.last;
+    expect(original.search!.sources.single.title, '西湖');
+    expect(chat.autoLoadImagesFor(original.search), isFalse);
+    for (final stop in [true, false]) {
+      search.fail = !stop;
+      chat.retry();
+      await tester.pump();
+      expect(chat.searching, isTrue);
+      if (stop) chat.stop();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(chat.responseError, stop ? isNull : '搜索失败');
+      expect(chat.selected!.messages.last, same(original));
+      expect(store.history.single.messages.last, same(original));
+    }
+    await tester.tap(find.byTooltip('关闭联网搜索'));
+    await tester.pumpAndSettle();
+    chat.retry();
+    await tester.pumpAndSettle();
+    final latest = chat.selected!.messages.last;
+    expect(latest.versions.first.search, same(original.search));
+    expect(latest.search, isNull);
+    expect(search.calls, 3);
+  });
+
+  testWidgets('新回复可自动加载配图，重新打开或停止流式生成后只保留引用', (tester) async {
+    final store = _MemoryStore()
+      ..settings = const ApiSettings(
+        model: 'example',
+        tavilyApiKey: 'fixture',
+        autoLoadSearchImages: true,
+      );
+    final chat = ChatController(
+      store,
+      ChatEngine(_RetryModel(), const [], search: _DelayedSearch()),
+    );
+    addTearDown(chat.dispose);
+    await chat.load();
+    await tester.pumpWidget(QingxuApp(chat: chat));
+    chat.send('西湖');
+    await tester.pumpAndSettle();
+    final id = chat.selectedId;
+    final first = chat.selected!.messages.last.search!;
+    expect(chat.autoLoadImagesFor(first), isTrue);
+    chat.select(null);
+    chat.select(id);
+    expect(chat.autoLoadImagesFor(first), isFalse);
+    chat.send('断桥');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(chat.searchResults!.sources.single.title, '断桥');
+    expect(chat.partialReply, '重新生成中');
+    chat.stop();
+    await tester.pumpAndSettle();
+    final partial = store.history.single.messages.last;
+    expect(partial.interrupted, isTrue);
+    expect(partial.text, '重新生成中');
+    expect(partial.search!.sources.single.title, '断桥');
+    expect(chat.autoLoadImagesFor(partial.search), isFalse);
+  });
+
   testWidgets('重新生成被停止或失败时原问卷仍可提交', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -1053,6 +1187,26 @@ class _MemoryStore implements ChatStore {
   Future<void> writeConversations(List<Conversation> conversations) async {
     if (failHistoryWrite) throw StateError('模拟写入失败');
     history = conversations;
+  }
+}
+
+class _DelayedSearch implements WebSearchClient {
+  bool fail = false;
+  int calls = 0;
+
+  @override
+  Future<SearchResults> search({
+    required String apiKey,
+    required String query,
+    required ChatCancellation cancellation,
+  }) async {
+    calls++;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    cancellation.check();
+    if (fail) throw const ChatException('搜索失败');
+    return SearchResults(
+      sources: [SearchSource(title: query, url: 'https://example.org')],
+    );
   }
 }
 

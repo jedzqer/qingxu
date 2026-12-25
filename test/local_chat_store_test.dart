@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qingxu/features/chat/data/local_chat_store.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
+import 'package:qingxu/features/chat/domain/web_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -17,6 +18,10 @@ void main() {
     final store = LocalChatStore();
     final old = await store.readSettings();
     expect(old.canUseTools, isTrue);
+    expect(old.hasSearchKey, isFalse);
+    expect(old.searchEnabled, isTrue);
+    expect(old.autoLoadSearchImages, isFalse);
+    expect(old.canSearch, isFalse);
     expect(old.capabilities.legacy, isTrue);
     expect(old.onboardingCompleted, isFalse);
     expect(old.format, ApiFormat.chatCompletions);
@@ -25,6 +30,9 @@ void main() {
     await store.writeSettings(
       old.copyWith(
         onboardingCompleted: true,
+        tavilyApiKey: 'fixture',
+        searchEnabled: false,
+        autoLoadSearchImages: true,
         format: ApiFormat.anthropic,
         capabilities: const ModelCapabilities(
           vision: true,
@@ -59,6 +67,9 @@ void main() {
     );
     final saved = await LocalChatStore().readSettings();
     expect(saved.onboardingCompleted, isTrue);
+    expect(saved.tavilyApiKey, 'fixture');
+    expect(saved.searchEnabled, isFalse);
+    expect(saved.autoLoadSearchImages, isTrue);
     expect(saved.profiles.single.name, '离线');
     expect(saved.profiles.single.baseUrl, ApiSettings.demoUrl);
     expect(saved.profiles.single.model, 'demo');
@@ -159,6 +170,41 @@ void main() {
     expect(messages.last.text, reply.text);
     expect(messages.last.answer!.block, 2);
     expect(messages.last.answer!.selections, reply.answer!.selections);
+  });
+
+  test('引用和图片随回复版本保存，网页摘录只用于本轮请求', () async {
+    await setupDirectory();
+    final reply = ChatMessage.fromVersions(const [
+      ChatMessage(MessageRole.assistant, '旧版本'),
+      ChatMessage(
+        MessageRole.assistant,
+        '新版本 [1]',
+        search: SearchResults(
+          sources: [
+            SearchSource(
+              title: '介绍',
+              url: 'https://example.org/info',
+              content: '临时摘录',
+            ),
+          ],
+          images: [
+            SearchImage(url: 'https://example.org/1.png', description: '雪景'),
+          ],
+        ),
+      ),
+    ], 1);
+    await LocalChatStore().writeConversations([
+      Conversation(id: 'search', messages: [reply]),
+    ]);
+    final restored =
+        (await LocalChatStore().readConversations()).single.messages.single;
+    expect(restored.versions.first.search, isNull);
+    final search = restored.search!;
+    expect(search.sources.single.content, isEmpty);
+    expect(search.sources.single.title, '介绍');
+    expect(search.sources.single.url, 'https://example.org/info');
+    expect(search.images.single.url, 'https://example.org/1.png');
+    expect(search.images.single.description, '雪景');
   });
 
   test('旧会话解析失败保留原件，修复后可重新迁移', () async {

@@ -8,12 +8,15 @@ import 'features/chat/application/chat_engine.dart';
 import 'features/chat/data/backup_picker.dart';
 import 'features/chat/data/local_chat_store.dart';
 import 'features/chat/data/openai_chat_client.dart';
+import 'features/chat/data/tavily_search.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final chat = ChatController(
     LocalChatStore(),
-    ChatEngine(const OpenAiChatClient(), const [CurrentTimeTool()]),
+    ChatEngine(const OpenAiChatClient(), const [
+      CurrentTimeTool(),
+    ], search: const TavilySearchClient()),
     listModels: fetchProviderModels,
   );
   runApp(

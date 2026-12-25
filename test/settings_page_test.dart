@@ -48,6 +48,89 @@ void main() {
     return store;
   }
 
+  testWidgets('窄屏深色主题可配置搜索，修改和清除需保存才生效', (tester) async {
+    final store = await mount(
+      tester,
+      width: 320,
+      settings: const ApiSettings(
+        model: 'alpha',
+        apiKey: 'model-placeholder',
+        preferences: ChatPreferences(theme: AppTheme.dark),
+      ),
+    );
+    final card = find.text('搜索工具');
+    final save = find.text('保存');
+    final field = find.byType(TextFormField);
+    await tap(tester, card);
+    expect(find.textContaining('不含历史对话和附件'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).obscureText,
+      isTrue,
+    );
+    await tap(tester, save);
+    expect(find.text('请输入 Tavily API Key。'), findsOneWidget);
+    await tester.enterText(field, store.settings.apiKey);
+    await tap(tester, save);
+    expect(store.settings.hasSearchKey, isFalse);
+    expect(find.textContaining('不能使用模型服务的密钥'), findsOneWidget);
+    expect(field, findsOneWidget);
+    await tester.enterText(field, '  search-placeholder  ');
+    await tap(tester, find.text('自动加载新回复配图'));
+    await tap(tester, find.text('启用联网搜索'));
+    final images = tester.widget<Switch>(find.byType(Switch).last);
+    expect(images.value, isTrue);
+    expect(images.onChanged, isNull);
+    store.fail = true;
+    await tap(tester, save);
+    expect(find.text('未能保存搜索设置，请重试。'), findsOneWidget);
+    expect(store.settings.hasSearchKey, isFalse);
+    store.fail = false;
+    await tap(tester, save);
+    expect(store.settings.tavilyApiKey, 'search-placeholder');
+    expect(store.settings.autoLoadSearchImages, isTrue);
+    expect(store.settings.searchEnabled, isFalse);
+    expect(find.text('Tavily · 已关闭'), findsOneWidget);
+    await tap(tester, card);
+    await tester.enterText(field, 'new-placeholder');
+    await tap(tester, save);
+    expect(store.settings.tavilyApiKey, 'new-placeholder');
+    expect(store.settings.searchEnabled, isFalse);
+    await tap(tester, card);
+    await tap(tester, find.text('清除密钥'));
+    await tap(tester, find.text('取消'));
+    expect(store.settings.hasSearchKey, isTrue);
+    await tap(tester, card);
+    await tap(tester, find.text('清除密钥'));
+    await tap(tester, save);
+    expect(store.settings.hasSearchKey, isFalse);
+    expect(store.settings.autoLoadSearchImages, isFalse);
+    expect(store.settings.apiKey, 'model-placeholder');
+    expect(find.text('Tavily · 未配置'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('填写搜索密钥后禁止向模型服务发送同一密钥', (tester) async {
+    var requested = false;
+    final store = await mount(
+      tester,
+      settings: const ApiSettings(tavilyApiKey: 'search-placeholder'),
+      listModels: (_, _) async {
+        requested = true;
+        return {};
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(2), store.settings.tavilyApiKey);
+    await tap(tester, find.text('获取模型列表'));
+    expect(requested, isFalse);
+    expect(find.textContaining('这是 Tavily 搜索密钥'), findsOneWidget);
+    await tester.enterText(fields.last, 'alpha');
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.isConfigured, isFalse);
+  });
+
   testWidgets('未配置模型时也能调整主题、字号和聊天偏好，切换主题不丢路由', (tester) async {
     final store = await mount(tester, width: 320);
     BuildContext context() => tester.element(find.byType(SettingsPage));

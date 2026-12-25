@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import '../domain/reply_content.dart';
+import '../domain/web_search.dart';
 import 'chat_engine.dart';
 import 'history_import.dart';
 
@@ -22,6 +23,11 @@ class ChatController extends ChangeNotifier {
   String? _generatingId;
   ChatCancellation? _request;
   bool _usingTool = false;
+  bool _searching = false;
+  SearchResults? _searchResults;
+  // Only the newly generated reply in the open conversation can load images
+  // automatically. Never reauthorize requests by reopening a saved reply.
+  SearchResults? _freshImages;
   bool _writing = false;
   bool _disposed = false;
   bool _loading = true;
@@ -44,6 +50,10 @@ class ChatController extends ChangeNotifier {
   bool get generatingHere =>
       _generatingId != null && _generatingId == _selectedId;
   bool get usingTool => generatingHere && _usingTool;
+  bool get searching => generatingHere && _searching;
+  SearchResults? get searchResults => generatingHere ? _searchResults : null;
+  bool autoLoadImagesFor(SearchResults? results) =>
+      results != null && identical(results, _freshImages);
   String get partialReply => generatingHere ? _reply.toString() : '';
   String? get responseError => _errors[_selectedId];
 
@@ -70,6 +80,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void select(String? conversationId) {
+    if (conversationId != _selectedId) _freshImages = null;
     _selectedId = conversationId;
     _notify();
   }
@@ -77,8 +88,21 @@ class ChatController extends ChangeNotifier {
   Future<bool> completeOnboarding() =>
       saveSettings(_settings.copyWith(onboardingCompleted: true));
 
+  Future<bool> saveSearchSettings({
+    required String apiKey,
+    required bool enabled,
+    bool? autoLoadImages,
+  }) => saveSettings(
+    _settings.copyWith(
+      tavilyApiKey: apiKey.trim(),
+      searchEnabled: enabled,
+      autoLoadSearchImages: apiKey.trim().isEmpty ? false : autoLoadImages,
+    ),
+  );
+
   Future<bool> saveSettings(ApiSettings settings) async {
     if (busy || loading || loadFailed) return false;
+    if (settings.validateTavilyKey(settings.tavilyApiKey) != null) return false;
     _writing = true;
     _notify();
     try {
@@ -87,6 +111,9 @@ class ChatController extends ChangeNotifier {
       }
       await _store.writeSettings(settings);
       _settings = settings;
+      if (!settings.canSearch || !settings.autoLoadSearchImages) {
+        _freshImages = null;
+      }
       return true;
     } catch (_) {
       return false;
@@ -156,6 +183,7 @@ class ChatController extends ChangeNotifier {
     final added = <ApiProfile>[];
     for (final item in incoming) {
       if (!ApiSettings.isValidBaseUrl(item.baseUrl) ||
+          _settings.hasSearchKey && item.apiKey == _settings.tavilyApiKey ||
           item.model.trim().isEmpty ||
           RegExp(r'[^!-~]').hasMatch(item.apiKey)) {
         continue;
@@ -229,6 +257,7 @@ class ChatController extends ChangeNotifier {
     final changed = item.messages.toList();
     changed[index] = ChatMessage.fromVersions(message.versions, version);
     final saved = await _edit(id, (item) => item.withMessages(changed));
+    if (saved) _freshImages = null;
     if (saved && _errors.remove(id) != null) _notify();
     return saved;
   }
@@ -402,6 +431,8 @@ class ChatController extends ChangeNotifier {
     final id = conversation.id;
     _request = request;
     _generatingId = id;
+    _freshImages = null;
+    _searching = shouldSearch(_settings, conversation.messages.lastOrNull);
     _errors.remove(id);
     _reply.clear();
     _putFirst(conversation);
@@ -415,6 +446,14 @@ class ChatController extends ChangeNotifier {
         history: conversation.messages,
         attachments: attachments,
         cancellation: request,
+        onSearchResults: (results) {
+          _searching = false;
+          _searchResults = results;
+          if (_settings.autoLoadSearchImages && generatingHere) {
+            _freshImages = results;
+          }
+          _notify();
+        },
         onText: (text) {
           _reply.write(text);
           _notify();
@@ -433,6 +472,9 @@ class ChatController extends ChangeNotifier {
     } finally {
       final text = _reply.toString();
       _reply.clear();
+      if (request.isStopped || _errors.containsKey(id) || text.trim().isEmpty) {
+        _freshImages = null;
+      }
       if (previous != null && (request.isStopped || _errors.containsKey(id))) {
         _putFirst(previous);
       } else if (text.trim().isNotEmpty) {
@@ -442,6 +484,7 @@ class ChatController extends ChangeNotifier {
           text,
           createdAt: now.toIso8601String(),
           modelId: _settings.model,
+          search: _searchResults,
           interrupted: request.isStopped || _errors.containsKey(id),
         );
         final prior = previous?.messages.last.versions;
@@ -466,6 +509,8 @@ class ChatController extends ChangeNotifier {
         _putFirst(previous);
       }
       _usingTool = false;
+      _searching = false;
+      _searchResults = null;
       _generatingId = null;
       _request = null;
       _notify();

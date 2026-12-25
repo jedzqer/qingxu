@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'web_search.dart';
+
 enum AppTheme { system, light, dark }
 
 enum AppAccent { jade, blue, violet, rose, amber }
@@ -153,6 +155,9 @@ class ApiSettings {
     this.apiKey = '',
     this.toolsEnabled = false,
     this.onboardingCompleted = false,
+    this.tavilyApiKey = '',
+    this.searchEnabled = true,
+    this.autoLoadSearchImages = false,
     this.profiles = const [],
     this.capabilities = const ModelCapabilities(),
     this.preferences = const ChatPreferences(),
@@ -164,13 +169,32 @@ class ApiSettings {
   final ApiFormat format;
   final bool toolsEnabled;
   final bool onboardingCompleted;
+  final String tavilyApiKey;
+  final bool searchEnabled;
+  final bool autoLoadSearchImages;
   final List<ApiProfile> profiles;
   final ModelCapabilities capabilities;
+  final ChatPreferences preferences;
+
+  bool get hasSearchKey => tavilyApiKey.trim().isNotEmpty;
+  bool get isOffline => Uri.tryParse(baseUrl)?.host == 'mock.invalid';
+  bool get canSearch => searchEnabled && hasSearchKey && !isOffline;
+
+  String? validateTavilyKey(String key) {
+    if (key.isEmpty) return null;
+    if (key.length > 512 || RegExp(r'[^!-~]').hasMatch(key)) {
+      return '请检查密钥长度，去掉空格或特殊字符。';
+    }
+    if (key == apiKey || profiles.any((profile) => profile.apiKey == key)) {
+      return '不能使用模型服务的密钥，请填写 Tavily API Key。';
+    }
+    return null;
+  }
+
   bool get canUseTools =>
       format == ApiFormat.chatCompletions && toolsEnabled && capabilities.tools;
   bool get useThinking =>
       capabilities.reasoning && capabilities.thinkingEnabled;
-  final ChatPreferences preferences;
 
   ApiSettings copyWith({
     ApiFormat? format,
@@ -179,6 +203,9 @@ class ApiSettings {
     String? apiKey,
     bool? toolsEnabled,
     bool? onboardingCompleted,
+    String? tavilyApiKey,
+    bool? searchEnabled,
+    bool? autoLoadSearchImages,
     List<ApiProfile>? profiles,
     ModelCapabilities? capabilities,
     ChatPreferences? preferences,
@@ -189,6 +216,9 @@ class ApiSettings {
     apiKey: apiKey ?? this.apiKey,
     toolsEnabled: toolsEnabled ?? this.toolsEnabled,
     onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
+    tavilyApiKey: tavilyApiKey ?? this.tavilyApiKey,
+    searchEnabled: searchEnabled ?? this.searchEnabled,
+    autoLoadSearchImages: autoLoadSearchImages ?? this.autoLoadSearchImages,
     profiles: profiles ?? this.profiles,
     capabilities: capabilities ?? this.capabilities,
     preferences: preferences ?? this.preferences,
@@ -231,6 +261,7 @@ class ChatMessage {
     this.text, {
     this.interrupted = false,
     this.answer,
+    this.search,
     this.id,
     this.modelId,
     this.createdAt,
@@ -262,6 +293,7 @@ class ChatMessage {
       text = active.text,
       interrupted = active.interrupted,
       answer = active.answer,
+      search = active.search,
       id = active.id,
       modelId = active.modelId,
       createdAt = active.createdAt,
@@ -278,6 +310,7 @@ class ChatMessage {
   final String? id;
   final String? modelId;
   final String? createdAt;
+  final SearchResults? search;
   // Only the user's readable text is sent to the model. The indices let the
   // preceding questionnaire show the submitted choices after reopening it.
   final ({int block, List<List<int>> selections})? answer;

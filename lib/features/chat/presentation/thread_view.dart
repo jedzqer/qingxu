@@ -70,6 +70,8 @@ class ThreadView extends StatelessWidget {
         _Activity(
           label: chat.stopping
               ? '正在停止…'
+              : chat.searching
+              ? '正在联网搜索…'
               : chat.usingTool
               ? '正在调用工具…'
               : '正在生成…',
@@ -108,8 +110,15 @@ class ThreadView extends StatelessWidget {
                     ? null
                     : (version) => onVersion(conversation.id, index, version),
                 showBubble: preferences.showBubbles,
+                autoLoadImages: chat.autoLoadImagesFor(
+                  streaming ? chat.searchResults : messages[index].search,
+                ),
                 message: streaming
-                    ? ChatMessage(MessageRole.assistant, partial)
+                    ? ChatMessage(
+                        MessageRole.assistant,
+                        partial,
+                        search: chat.searchResults,
+                      )
                     : messages[index],
                 streaming: streaming,
                 nextMessage: messages.elementAtOrNull(index + 1),
@@ -270,6 +279,7 @@ class _Activity extends StatelessWidget {
 
 class _MessageCard extends StatelessWidget {
   const _MessageCard({
+    required this.autoLoadImages,
     super.key,
     required this.onBranch,
     required this.onVersion,
@@ -282,6 +292,7 @@ class _MessageCard extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final bool autoLoadImages;
   final VoidCallback? onBranch;
   final ValueChanged<int>? onVersion;
   final bool showBubble;
@@ -344,6 +355,7 @@ class _MessageCard extends StatelessWidget {
             else if (message.text.isNotEmpty)
               ReplyBody(
                 message: message,
+                autoLoadImages: autoLoadImages,
                 streaming: streaming,
                 nextMessage: nextMessage,
                 onSubmit: onSubmit,

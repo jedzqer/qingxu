@@ -7,6 +7,7 @@ import '../domain/reply_content.dart';
 import 'motion_swap.dart';
 import 'reading_table.dart';
 import 'reply_questions.dart';
+import 'search_results.dart';
 import 'streaming_text.dart';
 
 class ReplyBody extends StatefulWidget {
@@ -17,6 +18,7 @@ class ReplyBody extends StatefulWidget {
     required this.nextMessage,
     required this.onSubmit,
     required this.onCopyLink,
+    this.autoLoadImages = false,
   });
 
   final ChatMessage message;
@@ -24,6 +26,7 @@ class ReplyBody extends StatefulWidget {
   final ChatMessage? nextMessage;
   final void Function(int block, List<Set<int>> choices)? onSubmit;
   final ValueChanged<String> onCopyLink;
+  final bool autoLoadImages;
 
   @override
   State<ReplyBody> createState() => _ReplyBodyState();
@@ -94,12 +97,15 @@ class _ReplyBodyState extends State<ReplyBody> {
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
     );
+    final search = widget.message.search;
     Widget markdown(String text) => MarkdownBody(
+      key: ObjectKey(search?.sources),
       data: text,
       selectable: true,
       forceStrutHeight: false,
       styleSheet: sheet,
       extensionSet: readingTableExtensions,
+      inlineSyntaxes: search == null ? null : [CitationSyntax(search.sources)],
       builders: readingTableBuilders,
       // Never resolve model-provided image URLs or paths during rendering.
       imageBuilder: (uri, title, alt) =>
@@ -137,6 +143,13 @@ class _ReplyBodyState extends State<ReplyBody> {
                 block: block,
                 child: markdown(block.content),
               ),
+              SearchImageBlock() => SearchFigure(
+                results: search,
+                id: block.id,
+                autoLoad: widget.autoLoadImages,
+                caption: block.caption,
+                onCopyLink: widget.onCopyLink,
+              ),
               ComparisonBlock() => ReadingTable(
                 columns: block.columns,
                 rows: block.rows,
@@ -158,6 +171,17 @@ class _ReplyBodyState extends State<ReplyBody> {
                 ),
               ),
             },
+          ),
+        ],
+        if (!widget.streaming && search != null) ...[
+          const SizedBox(height: 14),
+          SearchReferences(
+            results: search,
+            inlineImages: _blocks
+                .whereType<SearchImageBlock>()
+                .map((block) => block.id)
+                .toSet(),
+            onCopyLink: widget.onCopyLink,
           ),
         ],
       ],

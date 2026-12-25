@@ -13,6 +13,13 @@ final class PendingBlock extends ReplyBlock {
   const PendingBlock();
 }
 
+// IDs refer only to images returned by the search for this response.
+final class SearchImageBlock extends ReplyBlock {
+  const SearchImageBlock(this.id, this.caption);
+  final int id;
+  final String caption;
+}
+
 final class NoticeBlock extends ReplyBlock {
   const NoticeBlock({
     required this.level,
@@ -107,6 +114,11 @@ ReplyBlock _decode(String source) {
     final data = jsonDecode(source);
     if (data is! Map) throw const FormatException();
     switch (data['type']) {
+      case 'image':
+        final id = data['id'];
+        if (id is! int || id < 1) throw const FormatException();
+        final caption = data['caption'];
+        return SearchImageBlock(id, caption is String ? caption.trim() : '');
       case 'notice':
         final level = data['level'];
         if (level != 'info' && level != 'important' && level != 'warning') {
@@ -182,7 +194,7 @@ MarkdownBlock _fallback(String source) {
   var skip = false;
   for (final match in _values.allMatches(source)) {
     if (match[2] != null) {
-      skip = match[1] == '"type"' || match[1] == '"level"';
+      skip = const {'"type"', '"level"', '"id"', '"url"'}.contains(match[1]);
     } else if (skip) {
       skip = false;
     } else {
@@ -201,6 +213,8 @@ String readableReply(String text) => parseReply(text)
     .map(
       (block) => switch (block) {
         MarkdownBlock() => block.text,
+        SearchImageBlock() =>
+          block.caption.isEmpty ? '[图片]' : '[图片：${block.caption}]',
         NoticeBlock() => [block.title, block.content].join('\n'),
         ComparisonBlock() => [
           block.columns,

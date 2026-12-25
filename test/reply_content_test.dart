@@ -17,6 +17,26 @@ const _question = '''```qingxu
 ```''';
 
 void main() {
+  test('图片标记可拆分、混排和复制，错误编号仅保留图注', () {
+    const figure = '''```qingxu
+{"type":"image","id":2,"caption":"雪后的断桥"}
+```''';
+    final text = '前文[1]\n$figure\n后文';
+    for (var i = 1; i < figure.length; i++) {
+      final blocks = parseReply(figure.substring(0, i), streaming: true);
+      expect(blocks.whereType<SearchImageBlock>(), isEmpty);
+      expect(blocks.whereType<MarkdownBlock>(), isEmpty);
+    }
+    final blocks = parseReply(text);
+    expect(blocks, hasLength(3));
+    expect((blocks[1] as SearchImageBlock).id, 2);
+    expect(readableReply(text), '前文[1]\n\n[图片：雪后的断桥]\n\n后文');
+    for (final id in ['0', '-1', 'null', '"2"']) {
+      final invalid = figure.replaceFirst(':2', ':$id');
+      expect((parseReply(invalid).single as MarkdownBlock).text, '雪后的断桥');
+    }
+  });
+
   test('a fence can be split anywhere without leaking its JSON', () {
     for (var i = 1; i < _notice.length; i++) {
       final fragment = _notice.substring(0, i);

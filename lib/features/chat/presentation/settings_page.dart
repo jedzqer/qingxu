@@ -6,6 +6,7 @@ import '../domain/chat_models.dart';
 import 'accent_palette.dart';
 import 'api_settings_page.dart';
 import 'import_history_dialog.dart';
+import 'search_settings.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.chat, this.pickBackup});
@@ -40,7 +41,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('恢复默认偏好？'),
-        content: const Text('重置外观、聊天和回复偏好，包括自定义指令。模型设置和本地对话会保留。'),
+        content: const Text('重置外观、聊天和回复偏好，包括自定义指令。模型、搜索工具和本地对话会保留。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -115,6 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         color: scheme.secondaryContainer,
                       ),
+                      SearchSettingsCard(chat: widget.chat),
                       _appearance(),
                       _chat(),
                       _reply(),

@@ -104,11 +104,39 @@ void main() {
     await mount(tester, store, pick, width: 320);
     await tap(tester, '跳过');
     expect(find.text('配置 API'), findsOneWidget);
+    expect(find.text('Tavily · 可选'), findsOneWidget);
     await tap(tester, '稍后设置');
+    expect(store.settings.hasSearchKey, isFalse);
     expect(store.settings.onboardingCompleted, isTrue);
     await tester.pumpWidget(const SizedBox());
     await mount(tester, store, pick);
     expect(find.text('欢迎使用轻叙'), findsNothing);
+  });
+
+  testWidgets('首次引导可独立配置 Tavily，默认开启联网搜索', (tester) async {
+    final store = _Store();
+    await mount(
+      tester,
+      store,
+      ({required bool includeProfiles}) async => null,
+      width: 320,
+    );
+    await tap(tester, '跳过');
+    await tap(tester, '配置联网搜索');
+    expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
+    expect(tester.widget<Switch>(find.byType(Switch).last).value, isFalse);
+    expect(find.textContaining('前 400 字'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'search-placeholder');
+    await tap(tester, '保存');
+    expect(find.text('Tavily · 已开启'), findsOneWidget);
+    expect(store.settings.onboardingCompleted, isFalse);
+    await tap(tester, '稍后设置');
+    expect(store.settings.onboardingCompleted, isTrue);
+    expect(store.settings.hasSearchKey, isTrue);
+    expect(store.settings.searchEnabled, isTrue);
+    expect(store.settings.autoLoadSearchImages, isFalse);
+    expect(store.settings.isConfigured, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('仅导入 API，检查已选模型并切换配置，防止跨服务复用密钥', (tester) async {

@@ -11,6 +11,7 @@ import 'attachments.dart';
 import 'conversation_sidebar.dart';
 import 'import_history_dialog.dart';
 import 'motion_swap.dart';
+import 'search_settings.dart';
 import 'settings_page.dart';
 import 'thread_view.dart';
 
@@ -99,6 +100,22 @@ class _ChatPageState extends State<ChatPage> {
       _files.remove(previousId);
       _input.clear();
     }
+  }
+
+  Future<void> _toggleSearch() async {
+    final settings = _chat.settings;
+    if (!settings.hasSearchKey) {
+      await showSearchSettings(context, _chat);
+      return;
+    }
+    final saved = await _chat.saveSearchSettings(
+      apiKey: settings.tavilyApiKey,
+      enabled: !settings.searchEnabled,
+    );
+    if (!mounted || saved) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('未能保存联网搜索设置，请重试。')));
   }
 
   Future<void> _pick() async {
@@ -511,6 +528,13 @@ class _ChatPageState extends State<ChatPage> {
                       icon: const Icon(Icons.add_rounded),
                     ),
                   ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3, right: 4),
+                    child: _SearchButton(
+                      settings: _chat.settings,
+                      onPressed: _chat.busy || _picking ? null : _toggleSearch,
+                    ),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _input,
@@ -579,6 +603,44 @@ class _ChatPageState extends State<ChatPage> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _SearchButton extends StatelessWidget {
+  const _SearchButton({required this.settings, required this.onPressed});
+
+  final ApiSettings settings;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = settings.hasSearchKey && settings.searchEnabled;
+    final color = active ? scheme.primary : scheme.onSurfaceVariant;
+    final action = active ? '关闭联网搜索' : '开启联网搜索';
+    return IconButton(
+      tooltip: !settings.hasSearchKey
+          ? '配置联网搜索'
+          : settings.isOffline
+          ? '$action（离线模型不联网）'
+          : action,
+      isSelected: settings.hasSearchKey ? active : null,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        foregroundColor: color,
+        disabledForegroundColor: color.withValues(alpha: .6),
+        backgroundColor: active
+            ? color.withValues(alpha: .10)
+            : Colors.transparent,
+        disabledBackgroundColor: active
+            ? color.withValues(alpha: .06)
+            : Colors.transparent,
+        animationDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
+      ),
+      icon: const Icon(Icons.language_rounded, size: 21),
     );
   }
 }

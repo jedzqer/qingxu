@@ -1,0 +1,377 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:markdown/markdown.dart' as md;
+
+import '../data/search_image_loader.dart';
+import '../domain/model_client.dart';
+import '../domain/web_search.dart';
+import 'motion_swap.dart';
+
+// Let Markdown own escapes, code spans, tables and ordinary links.
+class CitationSyntax extends md.InlineSyntax {
+  CitationSyntax(this.sources)
+    : super(r'(?<!!)\[([1-9]\d?)\](?!\()', startCharacter: 91);
+
+  final List<SearchSource> sources;
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final source = sources.elementAtOrNull(int.parse(match[1]!) - 1);
+    final text = match[0]!;
+    if (source == null || !isSafeSearchUrl(source.url)) {
+      parser.addNode(md.Text(text));
+    } else {
+      parser.addNode(
+        md.Element.text('a', text)..attributes['href'] = source.url,
+      );
+    }
+    return true;
+  }
+}
+
+class SearchReferences extends StatelessWidget {
+  const SearchReferences({
+    super.key,
+    required this.results,
+    required this.inlineImages,
+    required this.onCopyLink,
+  });
+
+  final SearchResults results;
+  final Set<int> inlineImages;
+  final ValueChanged<String> onCopyLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final sources = results.sources.indexed.where(
+      (entry) => isSafeSearchUrl(entry.$2.url),
+    );
+    final images = results.images.indexed.where(
+      (entry) =>
+          !inlineImages.contains(entry.$1 + 1) && isSafeSearchUrl(entry.$2.url),
+    );
+    final title = [
+      if (sources.isNotEmpty) '${sources.length} 个来源',
+      if (images.isNotEmpty) '${images.length} 张相关图片',
+    ];
+    if (title.isEmpty) {
+      return results.images.isEmpty
+          ? Text(
+              '未找到相关来源',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            )
+          : const SizedBox.shrink();
+    }
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+    );
+    return ExpansionTile(
+      expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      leading: Icon(
+        Icons.travel_explore_rounded,
+        size: 20,
+        color: scheme.primary,
+      ),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+      title: Text(title.join(' · '), style: theme.textTheme.labelLarge),
+      shape: shape,
+      collapsedShape: shape,
+      clipBehavior: Clip.antiAlias,
+      backgroundColor: scheme.surfaceContainerLow,
+      collapsedBackgroundColor: scheme.surfaceContainerLow,
+      childrenPadding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+      children: [
+        for (final (index, source) in sources)
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            leading: Text(
+              '[${index + 1}]',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: scheme.primary,
+              ),
+            ),
+            minLeadingWidth: 20,
+            horizontalTitleGap: 10,
+            title: Text(
+              source.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium,
+            ),
+            subtitle: Text(
+              Uri.parse(source.url).host,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+            trailing: const Tooltip(
+              message: '复制来源链接',
+              child: Icon(Icons.content_copy_rounded, size: 17),
+            ),
+            onTap: () => onCopyLink(source.url),
+          ),
+        for (final (index, image) in images)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: SearchFigure(
+              results: results,
+              id: index + 1,
+              caption: image.description,
+              onCopyLink: onCopyLink,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class SearchFigure extends StatefulWidget {
+  SearchFigure({
+    required this.results,
+    required this.id,
+    this.autoLoad = false,
+    required this.caption,
+    required this.onCopyLink,
+  }) : super(key: ValueKey((results, id)));
+
+  final SearchResults? results;
+  final int id;
+  final bool autoLoad;
+  final String caption;
+  final ValueChanged<String> onCopyLink;
+
+  @override
+  State<SearchFigure> createState() => _SearchFigureState();
+}
+
+// Regeneration can swap the streaming card for a new version while its image
+// is still downloading. Both cards observe one fetch until the swap finishes.
+class _FigureImage {
+  WeakReference<MemoryImage>? cached;
+  ChatCancellation? _request;
+  Future<MemoryImage>? _pending;
+  int _users = 0;
+
+  bool get loading => _pending != null;
+
+  Future<MemoryImage> acquire(String url) {
+    _users++;
+    return _pending ??= loadSearchImage(
+      url,
+      _request = ChatCancellation(),
+    ).then(MemoryImage.new);
+  }
+
+  void release() {
+    if (--_users > 0) return;
+    _request?.stop();
+    _request = null;
+    _pending = null;
+  }
+}
+
+class _SearchFigureState extends State<SearchFigure> {
+  // A rebuilt row may reuse the cached image, never repeat an automatic fetch.
+  // Weak references let Flutter evict the image without retaining its bytes here.
+  static final _seen = Expando<Map<String, _FigureImage>>();
+  late final _url = widget.results?.images.elementAtOrNull(widget.id - 1)?.url;
+  String get _caption =>
+      widget.caption.isEmpty ? '相关图片 ${widget.id}' : widget.caption;
+
+  _FigureImage? _loading;
+  ImageProvider? _preview;
+  bool _failed = false;
+
+  ResizeImage _resize(MemoryImage image) => ResizeImage(
+    image,
+    width: 2048,
+    height: 2048,
+    policy: ResizeImagePolicy.fit,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    final url = _url;
+    if (url == null || !isSafeSearchUrl(url)) return;
+    final entry = _seen[widget.results!]?[url];
+    final cached = entry?.cached?.target;
+    if (cached != null) {
+      _preview = _resize(cached);
+    } else if (entry?.loading ?? widget.autoLoad) {
+      _load(url);
+    }
+  }
+
+  @override
+  void dispose() {
+    _loading?.release();
+    super.dispose();
+  }
+
+  Future<void> _load(String url) async {
+    final cache = _seen[widget.results!] ??= {};
+    final entry = cache[url] ??= _FigureImage();
+    setState(() {
+      _loading = entry;
+      _failed = false;
+    });
+    try {
+      final image = await entry.acquire(url);
+      if (!mounted) return;
+      final provider = _resize(image);
+      await precacheImage(provider, context, onError: (_, _) => _failed = true);
+      if (!_failed) {
+        entry.cached = WeakReference(image);
+        _preview = provider;
+      }
+    } catch (_) {
+      _failed = true;
+    } finally {
+      if (mounted) {
+        entry.release();
+        setState(() => _loading = null);
+      }
+    }
+  }
+
+  void _open(ImageProvider provider) {
+    final caption = _caption;
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog.fullscreen(
+        child: Scaffold(
+          appBar: AppBar(
+            leading: const CloseButton(),
+            title: Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          body: SafeArea(
+            child: InteractiveViewer(
+              maxScale: 6,
+              child: Center(child: Image(image: provider)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final url = _url;
+    final caption = _caption;
+    if (url == null || !isSafeSearchUrl(url)) {
+      return Text(
+        '[图片不可用] $caption',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+      );
+    }
+    final preview = _preview;
+    final action = preview != null
+        ? '查看大图'
+        : _loading != null
+        ? '加载中…'
+        : _failed
+        ? '加载失败，点按重试'
+        : '点按加载';
+    return Material(
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(16),
+      color: scheme.primary.withValues(alpha: .065),
+      child: InkWell(
+        onTap: _loading != null
+            ? null
+            : preview != null
+            ? () => _open(preview)
+            : () => _load(url),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (preview != null || widget.autoLoad && _loading != null)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 340),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: preview == null
+                      ? Icon(
+                          Icons.landscape_outlined,
+                          size: 48,
+                          color: scheme.primary.withValues(alpha: .28),
+                        )
+                      : Image(
+                          image: preview,
+                          fit: BoxFit.contain,
+                          semanticLabel: caption,
+                        ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+              child: Row(
+                children: [
+                  MotionSwap(
+                    child: _loading != null
+                        ? const SizedBox.square(
+                            dimension: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            preview != null
+                                ? Icons.zoom_in_rounded
+                                : _failed
+                                ? Icons.refresh_rounded
+                                : Icons.landscape_outlined,
+                            color: scheme.primary,
+                            size: 22,
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          caption,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$action · ${Uri.parse(url).host}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => widget.onCopyLink(url),
+                    icon: const Icon(Icons.link_rounded, size: 20),
+                    tooltip: '复制图片链接',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

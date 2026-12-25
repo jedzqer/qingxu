@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../domain/chat_models.dart';
+import '../domain/web_search.dart';
 
 /// Synchronous operations run in a worker isolate owned by LocalChatStore.
 class ConversationDatabase {
@@ -257,6 +258,24 @@ class ConversationDatabase {
         modelId: message['modelId'] as String?,
         createdAt: message['createdAt'] as String?,
         interrupted: message['interrupted'] as bool? ?? false,
+        search: switch (message['search']) {
+          {'sources': List sources, 'images': List images} => SearchResults(
+            sources: List.unmodifiable([
+              for (final item in sources)
+                if (item case {'title': String title, 'url': String url})
+                  SearchSource(title: title, url: url),
+            ]),
+            images: List.unmodifiable([
+              for (final item in images)
+                if (item case {
+                  'url': String url,
+                  'description': String description,
+                })
+                  SearchImage(url: url, description: description),
+            ]),
+          ),
+          _ => null,
+        },
         attachments: List.unmodifiable([
           for (final file in message['attachments'] as List? ?? const [])
             ChatAttachment(
@@ -306,6 +325,17 @@ class ConversationDatabase {
     'modelId': ?message.modelId,
     'createdAt': ?message.createdAt,
     if (message.interrupted) 'interrupted': true,
+    if (message.search case final search?)
+      'search': {
+        'sources': [
+          for (final source in search.sources)
+            {'title': source.title, 'url': source.url},
+        ],
+        'images': [
+          for (final image in search.images)
+            {'url': image.url, 'description': image.description},
+        ],
+      },
     if (message.attachments.isNotEmpty)
       'attachments': [
         for (final file in message.attachments)

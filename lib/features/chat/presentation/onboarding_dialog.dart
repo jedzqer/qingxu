@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../application/chat_controller.dart';
 import 'api_settings_page.dart';
 import 'import_history_dialog.dart';
+import 'search_settings.dart';
 
 class OnboardingDialog extends StatefulWidget {
   const OnboardingDialog({super.key, required this.chat, this.pickBackup});
@@ -81,6 +82,8 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
                 const SizedBox(height: 12),
                 const Text('在模型设置中启用供应商后，可在聊天页顶部切换模型。'),
               ],
+              const SizedBox(height: 16),
+              SearchSettingsCard(chat: widget.chat, onboarding: true),
             ],
           ),
         ),

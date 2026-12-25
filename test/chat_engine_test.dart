@@ -9,9 +9,116 @@ import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/domain/reply_content.dart';
+import 'package:qingxu/features/chat/domain/web_search.dart';
 
 void main() {
+  test('关闭、未配密钥、离线、仅发附件或不是本轮用户输入时跳过联网搜索', () {
+    const settings = ApiSettings(model: 'demo', tavilyApiKey: 'fixture');
+    const user = ChatMessage(MessageRole.user, '测试');
+    expect(shouldSearch(settings, user), isTrue);
+    for (final disabled in [
+      settings.copyWith(searchEnabled: false),
+      settings.copyWith(tavilyApiKey: ''),
+      settings.copyWith(baseUrl: ApiSettings.demoUrl),
+    ]) {
+      expect(shouldSearch(disabled, user), isFalse);
+    }
+    for (final message in const [
+      null,
+      ChatMessage(MessageRole.user, '  '),
+      ChatMessage(MessageRole.user, '中断', interrupted: true),
+      ChatMessage(MessageRole.assistant, '旧回复'),
+    ]) {
+      expect(shouldSearch(settings, message), isFalse);
+    }
+  });
+
+  test('空结果明确提示无网页、无配图，搜索失败时终止生成', () async {
+    final model = _RecordingModel();
+    final search = _Search();
+    final engine = ChatEngine(model, const [], search: search);
+    Future<void> run() => engine.generate(
+      settings: const ApiSettings(model: 'demo', tavilyApiKey: 'fixture'),
+      history: const [ChatMessage(MessageRole.user, '检索测试')],
+      cancellation: ChatCancellation(),
+      onText: (_) {},
+      onToolActivity: (_) {},
+    );
+    await run();
+    final prompt = model.requests.single.first.text;
+    expect(prompt, contains('未找到可用网页'));
+    expect(prompt, contains('没有可用图片'));
+    expect(prompt, isNot(contains('"type":"image"')));
+    search.error = const ChatException('联网搜索超时');
+    await expectLater(run(), throwsA(same(search.error)));
+    expect(model.requests, hasLength(1));
+  });
+
   for (final format in ApiFormat.values) {
+    test('$format 不开启工具也能检索，仅向搜索服务发送本轮文字，图片按编号引用', () async {
+      const results = SearchResults(
+        sources: [
+          SearchSource(
+            title: '景区',
+            url: 'https://example.org/',
+            content: '开放时间',
+          ),
+        ],
+        images: [
+          SearchImage(url: 'https://example.org/image.jpg', description: '山景'),
+        ],
+      );
+      final model = _RecordingModel();
+      final search = _Search()..results = results;
+      final events = <Object>[];
+      await ChatEngine(model, const [], search: search).generate(
+        settings: ApiSettings(
+          model: 'demo',
+          format: format,
+          tavilyApiKey: 'fixture',
+        ),
+        history: const [
+          ChatMessage(MessageRole.user, '历史内容'),
+          ChatMessage(
+            MessageRole.assistant,
+            '```qingxu\n{"type":"image","id":1,"caption":"旧图"}\n```',
+            search: results,
+          ),
+          ChatMessage(MessageRole.user, ' 查询景区 '),
+        ],
+        attachments: [
+          ChatAttachment(
+            name: '备注.txt',
+            mimeType: 'text/plain',
+            bytes: utf8.encode('附件内容'),
+          ),
+        ],
+        cancellation: ChatCancellation(),
+        onText: events.add,
+        onSearchResults: events.add,
+        onToolActivity: (_) => fail('联网搜索无需模型调用工具'),
+      );
+      expect(search.queries, ['查询景区']);
+      expect(events, [results, '完成']);
+      final messages = model.requests.single;
+      final prompt = messages.first.text;
+      expect(prompt, contains('图文混排'));
+      expect(prompt, contains('[1]'));
+      expect(prompt, contains('"type":"image","id":1'));
+      expect(prompt, isNot(contains('开放时间')));
+      expect(messages[2].text, contains('旧图'));
+      expect(messages[2].text, isNot(contains('qingxu')));
+      final turn = messages.last;
+      expect(turn.role, MessageRole.user);
+      expect(turn.text, contains('附件内容'));
+      expect(turn.text, contains('开放时间'));
+      expect(turn.text, contains('山景'));
+      for (final message in messages) {
+        expect(message.text, isNot(contains('fixture')));
+        expect(message.text, isNot(contains('image.jpg')));
+      }
+    });
+
     test('$format 只发送本轮显式附件，保留所选版本的文字，跳过空消息', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -554,6 +661,43 @@ void main() {
       ]);
     },
   );
+}
+
+class _Search implements WebSearchClient {
+  final queries = <String>[];
+  SearchResults results = const SearchResults();
+  ChatException? error;
+
+  @override
+  Future<SearchResults> search({
+    required String apiKey,
+    required String query,
+    required ChatCancellation cancellation,
+  }) async {
+    expect(apiKey, 'fixture');
+    queries.add(query);
+    if (error != null) throw error!;
+    return results;
+  }
+}
+
+class _RecordingModel implements ModelClient {
+  final requests = <List<ModelMessage>>[];
+
+  @override
+  Future<ModelReply> complete({
+    required ApiSettings settings,
+    required List<ModelMessage> messages,
+    required List<ToolDefinition> tools,
+    required ChatCancellation cancellation,
+    required void Function(String) onText,
+  }) async {
+    expect(settings.tavilyApiKey, isEmpty);
+    expect(tools, isEmpty);
+    requests.add(messages);
+    onText('完成');
+    return const ModelReply('完成', []);
+  }
 }
 
 void _event(

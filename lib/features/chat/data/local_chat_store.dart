@@ -22,6 +22,9 @@ class LocalChatStore implements ChatStore {
       model: json['model'] as String,
       apiKey: json['apiKey'] as String,
       toolsEnabled: json['toolsEnabled'] as bool? ?? false,
+      tavilyApiKey: json['tavilyApiKey'] as String? ?? '',
+      searchEnabled: json['searchEnabled'] != false,
+      autoLoadSearchImages: json['autoLoadSearchImages'] == true,
       capabilities: _readCapabilities(json),
       onboardingCompleted: json['onboardingCompleted'] == true,
       profiles: List.unmodifiable([
@@ -50,6 +53,9 @@ class LocalChatStore implements ChatStore {
       'model': settings.model,
       'apiKey': settings.apiKey,
       'toolsEnabled': settings.toolsEnabled,
+      if (settings.hasSearchKey) 'tavilyApiKey': settings.tavilyApiKey,
+      'searchEnabled': settings.searchEnabled,
+      'autoLoadSearchImages': settings.autoLoadSearchImages,
       if (!settings.capabilities.legacy)
         'capabilities': _encodeCapabilities(settings.capabilities),
       'onboardingCompleted': settings.onboardingCompleted,
