@@ -124,6 +124,25 @@ void main() {
     expect(catalog.lookup('gpt-test-extra'), isNull);
   });
 
+  test('相似候选保留型号差异，优先原厂和指定渠道', () {
+    const caps = ModelCapabilities();
+    final index = CapabilitySuggestions(const {
+      'abc': {'gpt-4o': caps},
+      'openai': {'gpt-4o': caps},
+      'proxy': {'vendor/claude-sonnet-4.5': caps},
+    });
+    expect(
+      index.forModel('渠道/GPT_4o-2024-11-20:free').first.provider,
+      'openai',
+    );
+    expect(index.forModel('gpt-4o', provider: 'abc').first.provider, 'abc');
+    expect(
+      index.forModel('claude-sonnet-4-5-thinking').single.provider,
+      'proxy',
+    );
+    expect(index.forModel('gpt-4o-mini'), isEmpty);
+  });
+
   test('取消后不下载目录', () async {
     await expectLater(
       fetchModelCapabilities(ChatCancellation()..stop()),

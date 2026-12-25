@@ -498,17 +498,19 @@ void main() {
     await tester.enterText(find.byType(TextFormField).at(2), 'fixture');
     await tester.enterText(
       find.byType(TextFormField).last,
-      'alpha,openai/beta,unknown',
+      '渠道/ALPHA:free,openai/beta,unknown',
     );
     await tap(tester, find.byTooltip('添加模型'));
     await tap(tester, find.text('从 models.dev 补全能力'));
+    expect(find.text('extra · alpha'), findsOneWidget);
+    await tap(tester, find.text('应用所选'));
     expect(find.textContaining('已补全 2 个模型'), findsOneWidget);
     await tap(tester, find.text('保存设置'));
     final models = {
       for (final profile in store.settings.profiles)
         profile.model: profile.capabilities,
     };
-    expect(models['alpha']!.contextLength, 4096);
+    expect(models['渠道/ALPHA:free']!.contextLength, 4096);
     expect(models['openai/beta']!.vision, isTrue);
     expect(models['unknown']!.vision, isFalse);
     expect(models['unknown']!.contextLength, isNull);

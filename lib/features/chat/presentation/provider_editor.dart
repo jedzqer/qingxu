@@ -187,11 +187,91 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       builder: (_) => _CapabilityDownload(widget.chat.loadCapabilities!),
     );
     if (!mounted || catalog == null) return;
+    final matches = <String, ModelCapabilities>{};
+    final suggestions = <String, List<CapabilityCandidate>>{};
+    late final index = CapabilitySuggestions(catalog);
+    for (final id in _capabilities.keys) {
+      final exact = catalog.lookup(id, provider: preset?.id);
+      if (exact != null) {
+        matches[id] = exact;
+        continue;
+      }
+      final candidates = index.forModel(id, provider: preset?.id);
+      if (candidates.isNotEmpty) suggestions[id] = candidates;
+    }
+    if (suggestions.isNotEmpty) {
+      final selected = {
+        for (final entry in suggestions.entries) entry.key: entry.value.first,
+      };
+      final apply = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refresh) => AlertDialog(
+            title: const Text('确认相似模型'),
+            content: SizedBox(
+              width: 440,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  const Text('请选择能力来源。模型 ID 保持不变，保存设置后生效。'),
+                  for (final entry in suggestions.entries) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      entry.key,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    DropdownButton<CapabilityCandidate>(
+                      isExpanded: true,
+                      value: selected[entry.key],
+                      hint: const Text('跳过'),
+                      items: [
+                        const DropdownMenuItem<CapabilityCandidate>(
+                          child: Text('跳过'),
+                        ),
+                        for (final c in entry.value)
+                          DropdownMenuItem(
+                            value: c,
+                            child: Text(
+                              '${c.provider} · ${c.id}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) => refresh(() {
+                        if (value == null) {
+                          selected.remove(entry.key);
+                        } else {
+                          selected[entry.key] = value;
+                        }
+                      }),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('仅精确匹配'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('应用所选'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || apply == null) return;
+      if (apply) {
+        matches.addAll(selected.map((id, c) => MapEntry(id, c.capabilities)));
+      }
+    }
     var updated = 0;
     var unmatched = 0;
     setState(() {
       _capabilities.updateAll((id, current) {
-        final metadata = catalog.lookup(id, provider: preset?.id);
+        final metadata = matches[id];
         if (metadata == null) {
           unmatched++;
           return current;
@@ -207,7 +287,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         '已补全 $updated 个模型，保存设置后生效。'
       else if (unmatched < _capabilities.length)
         '已匹配的模型无需补充。',
-      if (unmatched > 0) '$unmatched 个模型未找到明确匹配，已保留原设置。',
+      if (unmatched > 0) '$unmatched 个模型未匹配或已跳过，已保留原设置。',
     ].join();
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()

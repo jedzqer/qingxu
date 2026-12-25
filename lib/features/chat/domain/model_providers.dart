@@ -66,6 +66,75 @@ class ProviderPreset {
   }
 }
 
+typedef CapabilityCandidate = ({
+  String provider,
+  String id,
+  ModelCapabilities capabilities,
+});
+
+class CapabilitySuggestions {
+  final _index = <String, List<CapabilityCandidate>>{};
+  static final _separator = RegExp(r'[_ ]+|(?<=[0-9])[.](?=[0-9])');
+  static final _suffix = RegExp(
+    r'(?::(?:free|nitro|online|extended)|-(?:non-thinking|thinking|latest|20[0-9]{2}-?[0-9]{2}-?[0-9]{2}))$',
+  );
+  static String _key(String id) =>
+      id.split('/').last.trim().toLowerCase().replaceAll(_separator, '-');
+  CapabilitySuggestions(CapabilityCatalog catalog) {
+    catalog.forEach((provider, models) {
+      models.forEach((id, capabilities) {
+        final key = _key(id);
+        if (key.isNotEmpty) {
+          (_index[key] ??= []).add((
+            provider: provider,
+            id: id,
+            capabilities: capabilities,
+          ));
+        }
+      });
+    });
+  }
+  List<CapabilityCandidate> forModel(String id, {String? provider}) {
+    var key = _key(id);
+    while (!_index.containsKey(key)) {
+      final shorter = key.replaceFirst(_suffix, '');
+      if (shorter == key) return [];
+      key = shorter;
+    }
+    final parts = id.toLowerCase().split('/');
+    final upstream = parts.length > 1 ? parts[parts.length - 2] : null;
+    final origin = _origins.entries
+        .where((e) => key.startsWith(e.key))
+        .firstOrNull
+        ?.value;
+    int rank(CapabilityCandidate c) {
+      if (c.provider == provider) return 0;
+      if (c.provider == upstream) return 1;
+      if (c.provider == origin) return 2;
+      return c.id.contains('/') ? 4 : 3;
+    }
+
+    return [..._index[key]!]..sort((a, b) {
+      final order = rank(a).compareTo(rank(b));
+      if (order != 0) return order;
+      final source = a.provider.compareTo(b.provider);
+      return source != 0 ? source : a.id.compareTo(b.id);
+    });
+  }
+}
+
+const _origins = {
+  'gpt-': 'openai',
+  'claude-': 'anthropic',
+  'gemini-': 'google',
+  'deepseek-': 'deepseek',
+  'grok-': 'xai',
+  'kimi-': 'moonshotai',
+  'minimax-': 'minimax',
+  'glm-': 'zhipuai',
+  'qwen': 'alibaba',
+};
+
 extension CapabilityLookup on CapabilityCatalog {
   ModelCapabilities? lookup(String id, {String? provider}) {
     final direct = this[provider]?[id];
@@ -77,14 +146,7 @@ extension CapabilityLookup on CapabilityCatalog {
       final upstream = this[id.substring(0, slash)]?[id.substring(slash + 1)];
       if (upstream != null) return upstream;
     }
-    const origins = {
-      'gpt-': 'openai',
-      'claude-': 'anthropic',
-      'gemini-': 'google',
-      'deepseek-': 'deepseek',
-      'grok-': 'xai',
-    };
-    for (final origin in origins.entries) {
+    for (final origin in _origins.entries) {
       if (!id.startsWith(origin.key)) continue;
       final official = this[origin.value]?[id];
       if (official != null) return official;
