@@ -314,6 +314,9 @@ class _MessageCard extends StatelessWidget {
     final user = message.role == MessageRole.user;
     final current = message.selectedIndex;
     final count = message.versions.length;
+    final copyOriginal = user
+        ? null
+        : () => copyChatText(context, message.text, '已复制原始回复');
     return Semantics(
       container: true,
       label: user ? '你' : 'AI 助手',
@@ -417,14 +420,18 @@ class _MessageCard extends StatelessWidget {
                         ),
                       ),
                     if (message.text.isNotEmpty)
-                      IconButton(
-                        tooltip: '复制消息',
-                        onPressed: () => copyChatText(
-                          context,
-                          user ? message.text : readableReply(message.text),
-                          '已复制消息',
+                      GestureDetector(
+                        onSecondaryTap: copyOriginal,
+                        child: IconButton(
+                          tooltip: '复制消息',
+                          onLongPress: copyOriginal,
+                          onPressed: () => copyChatText(
+                            context,
+                            user ? message.text : readableReply(message.text),
+                            '已复制消息',
+                          ),
+                          icon: const Icon(Icons.content_copy_rounded),
                         ),
-                        icon: const Icon(Icons.content_copy_rounded),
                       ),
                     IconButton(
                       tooltip: '从这里创建分支',

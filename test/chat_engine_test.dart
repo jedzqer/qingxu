@@ -1005,7 +1005,12 @@ void main() {
         (line) => parseReply('```qingxu\n$line\n```').single,
       );
       expect(blocks, [
+        isA<StepsBlock>(),
+        isA<MetricsBlock>(),
+        isA<ProgressBlock>(),
         isA<NoticeBlock>(),
+        isA<DetailsBlock>(),
+        isA<GroupBlock>(),
         isA<ComparisonBlock>(),
         isA<QuestionBlock>(),
       ]);

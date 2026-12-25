@@ -32,7 +32,7 @@ class OpenAiChatClient implements ModelClient {
     final base = settings.baseUrl.replaceFirst(RegExp(r'/+$'), '');
     if (base == ApiSettings.demoUrl ||
         base == '${ApiSettings.demoUrl}/chat/completions') {
-      return _demo(cancellation, onText, messages.lastOrNull?.text == '阅读示例');
+      return _demo(cancellation, onText, messages.lastOrNull?.text);
     }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
@@ -326,20 +326,20 @@ class _ToolCallParts {
 Future<ModelReply> _demo(
   ChatCancellation cancellation,
   void Function(String) onText,
-  bool sample,
+  String? prompt,
 ) async {
-  if (sample) {
-    for (var start = 0; start < readingSample.length; start += 8) {
+  final sample = switch (prompt) {
+    '阅读示例' => readingSample,
+    '流程示例' => processSample,
+    _ => null,
+  };
+  if (sample != null) {
+    for (var start = 0; start < sample.length; start += 8) {
       await Future<void>.delayed(const Duration(milliseconds: 55));
       cancellation.check();
-      onText(
-        readingSample.substring(
-          start,
-          (start + 8).clamp(0, readingSample.length),
-        ),
-      );
+      onText(sample.substring(start, (start + 8).clamp(0, sample.length)));
     }
-    return const ModelReply(readingSample, []);
+    return ModelReply(sample, const []);
   }
   const phrases = [
     '薄荷色的钟摆把星期三折成纸船，窗台上的雨滴开始练习倒数。',

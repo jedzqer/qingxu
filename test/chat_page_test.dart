@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -876,6 +877,114 @@ void main() {
     return writes;
   }
 
+  testWidgets('顺序步骤自动编号，折叠说明可展开，复制可读内容或原始回复', (tester) async {
+    const reply = '''```qingxu
+{"type":"steps","items":["打开设置",["选择主题","跟随系统"]]}
+```
+```qingxu
+{"type":"details","title":"补充说明","content":"**可随时更改**"}
+```''';
+    final clipboard = clipboardWrites(tester);
+    final (chat, _) = await mount(
+      tester,
+      preferences: const ChatPreferences(reduceMotion: true),
+      history: [
+        Conversation(
+          id: 'steps',
+          messages: const [
+            ChatMessage(MessageRole.user, '如何设置？'),
+            ChatMessage(MessageRole.assistant, reply),
+          ],
+        ),
+      ],
+    );
+    chat.select('steps');
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('选择主题')).dy,
+      greaterThan(tester.getTopLeft(find.text('打开设置')).dy),
+    );
+    expect(find.text('可随时更改'), findsNothing);
+    for (final expanded in [true, false]) {
+      await tester.tap(find.text('补充说明'));
+      await tester.pumpAndSettle();
+      expect(find.text('可随时更改'), expanded ? findsOneWidget : findsNothing);
+    }
+    final copy = find.byTooltip('复制消息').last;
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(clipboard.single, '1. 打开设置\n2. 选择主题 跟随系统\n\n补充说明\n**可随时更改**');
+    await tester.longPress(copy);
+    await tester.pumpAndSettle();
+    expect(clipboard, [isA<String>(), reply]);
+    await tester.tap(
+      copy,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(clipboard, [isA<String>(), reply, reply]);
+  });
+
+  for (final width in [320.0, 1050.0]) {
+    testWidgets('带时间的流程、组合指标与提醒适配主题和字号 $width', (tester) async {
+      final (chat, _) = await mount(
+        tester,
+        width: width,
+        preferences: ChatPreferences(
+          textScale: 1.3,
+          accent: AppAccent.violet,
+          theme: width < 800 ? AppTheme.dark : AppTheme.light,
+        ),
+        history: [
+          Conversation(
+            id: 'timeline',
+            messages: const [
+              ChatMessage(MessageRole.user, '走走'),
+              ChatMessage(MessageRole.assistant, '''```qingxu
+{"type":"steps","items":[["从湖边的旧书亭沿着木栈道出发","步行至桥边","16:00"],"折返"]}
+```
+```qingxu
+{"type":"group","items":[
+  {"type":"metrics","items":[["估计里程",12.5,"公里"],["路线难度","轻松"]]},
+  {"type":"progress","items":[["已完成",40]]},
+  {"type":"notice","level":"warning","content":"地面湿滑"}
+]}
+```'''),
+            ],
+          ),
+        ],
+      );
+      chat.select('timeline');
+      await tester.pumpAndSettle();
+      expect(find.text('1'), findsNothing);
+      expect(find.text('2'), findsNothing);
+      final time = find.text('16:00');
+      final scheme = Theme.of(tester.element(time)).colorScheme;
+      expect(tester.widget<Text>(time).style!.color, scheme.primary);
+      final icon = tester.widget<Icon>(
+        find.byIcon(Icons.warning_amber_rounded),
+      );
+      expect(icon.color, scheme.primary);
+      final progress = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progress.color, scheme.primary);
+      expect(progress.value, .4);
+      expect(find.text('地面湿滑'), findsOneWidget);
+      final first = tester.getTopLeft(find.text('估计里程'));
+      final second = tester.getTopLeft(find.text('路线难度'));
+      if (width < 800) {
+        expect(first.dy, lessThan(second.dy));
+      } else {
+        expect(first.dy, second.dy);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('正文、表格、裸网址和搜索引用只在点击时交给系统浏览器', (tester) async {
     final opened = browserRequests(tester);
     final (chat, _) = await mount(
@@ -1011,6 +1120,23 @@ https://example.org/news
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('离线流程示例分批出现，步骤和组合内容不会暴露 JSON', (tester) async {
+    final (chat, _) = await mount(tester);
+    expect(chat.send('流程示例'), isTrue);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(chat.partialReply, contains('qingxu'));
+    expect(find.textContaining('"type"', findRichText: true), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(chat.busy, isFalse);
+    expect(find.text('整理旅行相册'), findsOneWidget);
+    expect(find.text('60%'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    expect(find.text('相似的照片怎么选？'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   Future<void> showSample(WidgetTester tester, ChatController chat) async {
     expect(chat.send('阅读示例'), isTrue);
     await tester.pump();
@@ -1023,6 +1149,8 @@ https://example.org/news
     await tester.pumpAndSettle();
     expect(chat.busy, isFalse);
     expect(find.byType(ReadingTable), findsNWidgets(2));
+    expect(find.text('湖畔木桥散步路线'), findsOneWidget);
+    expect(find.text('16:20'), findsOneWidget);
     expect(find.text('给回程留点天光'), findsOneWidget);
     expect(find.text('提交选择'), findsOneWidget);
     expect(tester.takeException(), isNull);

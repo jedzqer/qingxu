@@ -5,6 +5,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
 import 'motion_swap.dart';
+import 'reading_components.dart';
 import 'reading_table.dart';
 import 'reply_code.dart';
 import 'reply_questions.dart';
@@ -143,10 +144,11 @@ class _ReplyBodyState extends State<ReplyBody> {
                 widget.renderHtml
                     ? ReplyHtml(block: block)
                     : markdown(block.code),
-              NoticeBlock() => _Notice(
+              ReadingBlock() => ReadingComponent(
                 block: block,
-                child: markdown(block.content),
+                markdown: markdown,
               ),
+              GroupBlock() => ReadingGroup(block: block, markdown: markdown),
               SearchImageBlock() => SearchFigure(
                 results: search,
                 id: block.id,
@@ -190,58 +192,6 @@ class _ReplyBodyState extends State<ReplyBody> {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.block, required this.child});
-  final NoticeBlock block;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final (accent, icon) = switch (block.level) {
-      'warning' => (scheme.error, Icons.warning_amber_rounded),
-      'important' => (
-        scheme.brightness == Brightness.dark
-            ? const Color(0xFFFFCA78)
-            : const Color(0xFF995900),
-        Icons.lightbulb_outline_rounded,
-      ),
-      _ => (scheme.primary, Icons.info_outline_rounded),
-    };
-    return Container(
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: .065),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: accent, size: 21),
-              const SizedBox(width: 7),
-              Expanded(
-                child: SelectableText(
-                  block.title,
-                  style: TextStyle(
-                    fontSize: 17,
-                    height: 1.45,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          child,
-        ],
-      ),
     );
   }
 }

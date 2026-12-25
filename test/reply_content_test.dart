@@ -17,6 +17,80 @@ const _question = '''```qingxu
 ```''';
 
 void main() {
+  test('组合只占一个位置，复制保留顺序、时间、数值和折叠正文', () {
+    const group = '''```qingxu
+{"type":"group","title":"步行计划","items":[
+  {"type":"metrics","items":[["路程",2.5,"公里"],["难度","轻松"]],"caption":"仅供参考"},
+  {"type":"steps","items":[["码头","向北走","16:00"],["木桥","休息"],"返回"]},
+  {"type":"progress","items":[["步行","75%"],["休息",25]]},
+  {"type":"notice","content":"带水"},
+  {"type":"details","title":"补充","content":"**穿防滑鞋**"}
+]}
+```''';
+    final text = '正文\n$group\n$_question';
+    final blocks = parseReply(text);
+    expect(blocks, [
+      isA<MarkdownBlock>(),
+      isA<GroupBlock>(),
+      isA<QuestionBlock>(),
+    ]);
+    expect((blocks[1] as GroupBlock).items, hasLength(5));
+    expect(readableReply(group), '''步行计划
+
+路程　2.5公里
+难度　轻松
+仅供参考
+
+1. 16:00 码头 向北走
+2. 木桥 休息
+3. 返回
+
+步行　75%
+休息　25%
+
+带水
+
+补充
+**穿防滑鞋**''');
+    final partial = group.substring(0, group.indexOf('休息'));
+    expect(parseReply(partial, streaming: true).single, isA<PendingBlock>());
+    expect(readableReply(partial), contains('码头'));
+    expect(readableReply(partial), isNot(contains('"type"')));
+  });
+
+  test('可省略提醒标题，未知级别回退为普通提示', () {
+    const text =
+        '```qingxu\n{"type":"notice","level":"other","content":"提示正文"}\n```';
+    final block = parseReply(text).single as NoticeBlock;
+    expect(block.level, 'info');
+    expect(block.title, isEmpty);
+    expect(readableReply(text), '提示正文');
+  });
+
+  test('保留有效项目，忽略无效数据，不把越界比例画成有效数值', () {
+    const text = '''```qingxu
+{"type":"metrics","items":[[],["负载",0],{},["路程"],["状态",null]]}
+```
+```qingxu
+{"type":"steps","items":[null,[""],["检查"],false]}
+```
+```qingxu
+{"type":"progress","items":[["甲",-1],["乙",0],["丙",100],["丁",101],["戊","NaN"],["己",1e400]]}
+```''';
+    expect(readableReply(text), '负载　0\n\n1. 检查\n\n乙　0%\n丙　100%');
+  });
+
+  test('不嵌套组合，不在组内生成问卷、图片或 HTML', () {
+    for (final type in ['group', 'question', 'image', 'html']) {
+      final text =
+          '''```qingxu
+{"type":"group","title":"行程","items":[{"type":"$type","id":1,"items":[{"type":"notice","content":"出发"}]}]}
+```''';
+      expect(parseReply(text).single, isA<MarkdownBlock>());
+      expect(readableReply(text), contains('行程'));
+    }
+  });
+
   test('HTML 只渲染完整的专用代码块', () {
     const part = '```html-card\n<b>摘要</b>';
     expect(parseReply(part, streaming: true).single, isA<PendingBlock>());

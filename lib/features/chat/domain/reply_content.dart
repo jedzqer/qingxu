@@ -27,14 +27,47 @@ final class SearchImageBlock extends ReplyBlock {
   final String caption;
 }
 
-final class NoticeBlock extends ReplyBlock {
+// Only these reading components can share a group. A group is
+// always one top-level block, so survey and search references stay stable.
+sealed class ReadingBlock extends ReplyBlock {
+  const ReadingBlock(this.title);
+  final String title;
+}
+
+final class GroupBlock extends ReplyBlock {
+  const GroupBlock(this.title, this.items);
+  final String title;
+  final List<ReadingBlock> items;
+}
+
+final class NoticeBlock extends ReadingBlock {
   const NoticeBlock({
     required this.level,
-    required this.title,
+    required String title,
     required this.content,
-  });
+  }) : super(title);
   final String level;
-  final String title;
+  final String content;
+}
+
+final class StepsBlock extends ReadingBlock {
+  const StepsBlock(super.title, this.items);
+  final List<({String title, String description, String time})> items;
+}
+
+final class MetricsBlock extends ReadingBlock {
+  const MetricsBlock(super.title, this.items, this.caption);
+  final List<({String label, String value, String unit})> items;
+  final String caption;
+}
+
+final class ProgressBlock extends ReadingBlock {
+  const ProgressBlock(super.title, this.items);
+  final List<({String label, num percent})> items;
+}
+
+final class DetailsBlock extends ReadingBlock {
+  const DetailsBlock(super.title, this.content);
   final String content;
 }
 
@@ -146,15 +179,13 @@ ReplyBlock _decode(String source) {
         if (id is! int || id < 1) throw const FormatException();
         final caption = data['caption'];
         return SearchImageBlock(id, caption is String ? caption.trim() : '');
-      case 'notice':
-        final level = data['level'];
-        if (level != 'info' && level != 'important' && level != 'warning') {
-          throw const FormatException();
-        }
-        return NoticeBlock(
-          level: level as String,
-          title: _text(data['title']),
-          content: _text(data['content']),
+      case 'group':
+        return GroupBlock(
+          _optional(data['title']),
+          _items(data['items'], 6).map((item) {
+            if (item is! Map) throw const FormatException();
+            return _readingBlock(item);
+          }).toList(),
         );
       case 'comparison':
         final columns = _strings(data['columns'], 12);
@@ -184,11 +215,106 @@ ReplyBlock _decode(String source) {
           );
         }).toList();
         return QuestionBlock(questions);
+      default:
+        return _readingBlock(data);
     }
   } on FormatException {
     // Malformed or truncated content is text only, never interactive.
   }
   return _fallback(source);
+}
+
+String _optional(Object? value) => value is String ? value.trim() : '';
+
+ReadingBlock _readingBlock(Map data) {
+  final title = _optional(data['title']);
+  final items = data['items'];
+  switch (data['type']) {
+    case 'notice':
+      final level = _optional(data['level']);
+      return NoticeBlock(
+        level:
+            const {
+              'important',
+              'warning',
+              'success',
+              'error',
+              'summary',
+            }.contains(level)
+            ? level
+            : 'info',
+        title: title,
+        content: _text(data['content']),
+      );
+    case 'details':
+      return DetailsBlock(
+        title.isEmpty ? '查看详情' : title,
+        _text(data['content']),
+      );
+    case 'steps':
+      return StepsBlock(
+        title,
+        _rows(items, 24, (item) {
+          final row = item is String ? [item] : _items(item, 3);
+          return (
+            title: _text(row.first),
+            description: _optional(row.elementAtOrNull(1)),
+            time: _optional(row.elementAtOrNull(2)),
+          );
+        }),
+      );
+    case 'metrics':
+      return MetricsBlock(
+        title,
+        _rows(items, 12, (item) {
+          final row = _items(item, 3);
+          final value = row.elementAtOrNull(1);
+          return (
+            label: _text(row.first),
+            value: value is num && value.isFinite
+                ? value.toString()
+                : _text(value),
+            unit: _optional(row.elementAtOrNull(2)),
+          );
+        }),
+        _optional(data['caption']),
+      );
+    case 'progress':
+      return ProgressBlock(
+        title,
+        _rows(items, 12, (item) {
+          final row = _items(item, 2);
+          final value = row.elementAtOrNull(1);
+          final percent = value is num
+              ? value
+              : num.tryParse(_text(value).replaceFirst(RegExp(r'%$'), ''));
+          if (percent == null ||
+              !percent.isFinite ||
+              percent < 0 ||
+              percent > 100) {
+            throw const FormatException();
+          }
+          return (label: _text(row.first), percent: percent);
+        }),
+      );
+    default:
+      throw const FormatException();
+  }
+}
+
+// Independent items can survive a malformed sibling. Tables and surveys
+// still require exact row/option positions and are validated as a whole.
+List<T> _rows<T>(Object? items, int limit, T Function(Object?) decode) {
+  final rows = <T>[];
+  for (final item in _items(items, limit)) {
+    try {
+      rows.add(decode(item));
+    } on FormatException {
+      continue;
+    }
+  }
+  if (rows.isEmpty) throw const FormatException();
+  return rows;
 }
 
 String _text(Object? value) {
@@ -243,7 +369,11 @@ String readableReply(String text) => parseReply(text)
         HtmlBlock() => block.page ? block.code : block.source,
         SearchImageBlock() =>
           block.caption.isEmpty ? '[图片]' : '[图片：${block.caption}]',
-        NoticeBlock() => [block.title, block.content].join('\n'),
+        ReadingBlock() => _readableBlock(block),
+        GroupBlock() => [
+          if (block.title.isNotEmpty) block.title,
+          ...block.items.map(_readableBlock),
+        ].join('\n\n'),
         ComparisonBlock() => [
           block.columns,
           ...block.rows,
@@ -261,3 +391,27 @@ String readableReply(String text) => parseReply(text)
       },
     )
     .join('\n\n');
+
+String _readableBlock(ReadingBlock block) => [
+  if (block.title.isNotEmpty) block.title,
+  ...switch (block) {
+    NoticeBlock() => [block.content],
+    DetailsBlock() => [block.content],
+    StepsBlock() => [
+      for (final (index, step) in block.items.indexed)
+        [
+          '${index + 1}.',
+          if (step.time.isNotEmpty) step.time,
+          step.title,
+          if (step.description.isNotEmpty) step.description,
+        ].join(' '),
+    ],
+    MetricsBlock() => [
+      for (final item in block.items) '${item.label}　${item.value}${item.unit}',
+      if (block.caption.isNotEmpty) block.caption,
+    ],
+    ProgressBlock() => [
+      for (final item in block.items) '${item.label}　${item.percent}%',
+    ],
+  },
+].join('\n');
