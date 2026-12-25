@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../domain/chat_models.dart';
+import 'conversation_database.dart';
 
 class LocalChatStore implements ChatStore {
   static const _vault = FlutterSecureStorage();
@@ -16,10 +17,24 @@ class LocalChatStore implements ChatStore {
     if (saved == null) return const ApiSettings();
     final json = jsonDecode(saved) as Map<String, dynamic>;
     return ApiSettings(
+      format: _format(json['format']),
       baseUrl: json['baseUrl'] as String,
       model: json['model'] as String,
       apiKey: json['apiKey'] as String,
       toolsEnabled: json['toolsEnabled'] as bool? ?? false,
+      onboardingCompleted: json['onboardingCompleted'] == true,
+      profiles: List.unmodifiable([
+        for (final profile in json['profiles'] as List? ?? const [])
+          ApiProfile(
+            name: profile['name'] as String,
+            baseUrl: profile['baseUrl'] as String,
+            model: profile['model'] as String,
+            apiKey: profile['apiKey'] as String,
+            enabled: profile['enabled'] != false,
+            format: _format(profile['format']),
+          ),
+      ]),
+      preferences: _readPreferences(json['preferences']),
     );
   }
 
@@ -27,90 +42,103 @@ class LocalChatStore implements ChatStore {
   Future<void> writeSettings(ApiSettings settings) => _vault.write(
     key: _profile,
     value: jsonEncode({
+      'format': settings.format.name,
       'baseUrl': settings.baseUrl,
       'model': settings.model,
       'apiKey': settings.apiKey,
       'toolsEnabled': settings.toolsEnabled,
+      'onboardingCompleted': settings.onboardingCompleted,
+      'profiles': [
+        for (final profile in settings.profiles)
+          {
+            'name': profile.name,
+            'baseUrl': profile.baseUrl,
+            'model': profile.model,
+            'apiKey': profile.apiKey,
+            'enabled': profile.enabled,
+            'format': profile.format.name,
+          },
+      ],
+      'preferences': _encodePreferences(settings.preferences),
     }),
   );
 
-  Future<File> _historyFile() async {
-    final directory = await getApplicationSupportDirectory();
-    return File('${directory.path}${Platform.pathSeparator}conversations.json');
+  ApiFormat _format(Object? name) => name == null
+      ? ApiFormat.chatCompletions
+      : ApiFormat.values.byName(name as String);
+
+  ChatPreferences _readPreferences(Object? json) {
+    const defaults = ChatPreferences();
+    if (json is! Map<String, dynamic>) return defaults;
+    T? read<T>(String key) {
+      final value = json[key];
+      return value is T ? value : null;
+    }
+
+    final scale = read<num>('textScale');
+    final turns = read<int>('contextTurns');
+    final temperature = read<num>('temperature');
+    return defaults.copyWith(
+      theme: AppTheme.values.asNameMap()[json['theme']],
+      accent: AppAccent.values.asNameMap()[json['accent']],
+      textScale: scale != null && scale >= .85 && scale <= 1.3
+          ? scale.toDouble()
+          : null,
+      reduceMotion: read<bool>('reduceMotion'),
+      enterToSend: read<bool>('enterToSend'),
+      showSuggestions: read<bool>('showSuggestions'),
+      showBubbles: read<bool>('showBubbles'),
+      customPrompt: read<String>('customPrompt'),
+      contextTurns: turns != null && turns >= 0 && turns <= 50 ? turns : null,
+      temperature: temperature != null && temperature >= 0 && temperature <= 2
+          ? temperature.toDouble()
+          : null,
+    );
   }
+
+  Map<String, Object?> _encodePreferences(ChatPreferences preferences) => {
+    'theme': preferences.theme.name,
+    'accent': preferences.accent.name,
+    'textScale': preferences.textScale,
+    'reduceMotion': preferences.reduceMotion,
+    'enterToSend': preferences.enterToSend,
+    'showSuggestions': preferences.showSuggestions,
+    'showBubbles': preferences.showBubbles,
+    'customPrompt': preferences.customPrompt,
+    'contextTurns': preferences.contextTurns,
+    'temperature': preferences.temperature,
+  };
+
+  // Conversations are immutable. Reuse their identities to send only changed
+  // records to the worker, even for histories with many large messages.
+  Map<String, Conversation> _saved = const {};
+  int? _revision;
 
   @override
   Future<List<Conversation>> readConversations() async {
-    final file = await _historyFile();
-    if (!await file.exists()) return [];
-    final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    if (json['version'] != 1) throw const FormatException();
-    return [
-      for (final entry in json['conversations'] as List)
-        Conversation(
-          id: entry['id'] as String,
-          messages: [
-            for (final message in entry['messages'] as List)
-              ChatMessage(
-                MessageRole.values.byName(message['role'] as String),
-                message['text'] as String,
-                interrupted: message['interrupted'] as bool? ?? false,
-                answer: switch (message['answer']) {
-                  {'block': int block, 'selections': List choices} => (
-                    block: block,
-                    selections: [
-                      for (final row in choices) (row as List).cast<int>(),
-                    ],
-                  ),
-                  _ => null,
-                },
-              ),
-          ],
-        ),
-    ];
+    final path = (await getApplicationSupportDirectory()).path;
+    final (history, revision) = await Isolate.run(
+      () => ConversationDatabase(path).read(),
+    );
+    _revision = revision;
+    _saved = {for (final item in history) item.id: item};
+    return history;
   }
 
   @override
   Future<void> writeConversations(List<Conversation> conversations) async {
-    final file = await _historyFile();
-    await file.parent.create(recursive: true);
-    final temporary = await file.parent.createTemp('history-');
-    try {
-      final snapshot = File(
-        '${temporary.path}${Platform.pathSeparator}snapshot.json',
-      );
-      await snapshot.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'conversations': [
-            for (final conversation in conversations)
-              {
-                'id': conversation.id,
-                'messages': [
-                  for (final message in conversation.messages)
-                    {
-                      'role': message.role.name,
-                      'text': message.text,
-                      if (message.interrupted) 'interrupted': true,
-                      if (message.answer case final answer?)
-                        'answer': {
-                          'block': answer.block,
-                          'selections': answer.selections,
-                        },
-                    },
-                ],
-              },
-          ],
-        }),
-        flush: true,
-      );
-      await snapshot.rename(file.path);
-    } finally {
-      try {
-        await temporary.delete(recursive: true);
-      } on FileSystemException {
-        // The snapshot may already have been committed; cleanup is best-effort.
-      }
-    }
+    final snapshot = {for (final item in conversations) item.id: item};
+    if (snapshot.length != conversations.length) throw const FormatException();
+    final order = snapshot.keys.toList();
+    final changes = {
+      for (final item in conversations)
+        if (!identical(_saved[item.id], item)) item.id: item,
+    };
+    final revision = _revision;
+    final path = (await getApplicationSupportDirectory()).path;
+    _revision = await Isolate.run(
+      () => ConversationDatabase(path).write(order, changes, revision),
+    );
+    _saved = snapshot;
   }
 }

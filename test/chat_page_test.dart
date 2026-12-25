@@ -8,6 +8,7 @@ import 'package:qingxu/features/chat/application/chat_engine.dart';
 import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
+import 'package:qingxu/features/chat/presentation/conversation_sidebar.dart';
 import 'package:qingxu/features/chat/presentation/reply_body.dart';
 import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
@@ -17,24 +18,416 @@ void main() {
   Future<(ChatController, _MemoryStore)> mount(
     WidgetTester tester, {
     double width = 390,
+    List<Conversation> history = const [],
+    ChatPreferences preferences = const ChatPreferences(),
+    ModelClient model = const OpenAiChatClient(),
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 844);
     addTearDown(tester.view.reset);
     final store = _MemoryStore()
-      ..settings = const ApiSettings(
+      ..history = history
+      ..settings = ApiSettings(
         baseUrl: ApiSettings.demoUrl,
         model: 'mock',
+        preferences: preferences,
       );
-    final chat = ChatController(
-      store,
-      ChatEngine(const OpenAiChatClient(), const []),
-    );
+    final chat = ChatController(store, ChatEngine(model, const []));
     addTearDown(chat.dispose);
     await chat.load();
     await tester.pumpWidget(QingxuApp(chat: chat));
     return (chat, store);
   }
+
+  List<Conversation> examples() => [
+    Conversation(
+      id: 'a',
+      messages: const [ChatMessage(MessageRole.user, '新计划')],
+    ),
+    Conversation(
+      id: 'b',
+      customTitle: '旅行',
+      messages: const [
+        ChatMessage(MessageRole.user, '周末安排'),
+        ChatMessage(MessageRole.assistant, '可以骑行到 west lake。'),
+      ],
+    ),
+  ];
+
+  test('首次引导仅面向成功读取且没有设置与对话的新用户', () async {
+    final store = _MemoryStore();
+    final chat = ChatController(store, ChatEngine(_Model(), const []));
+    addTearDown(chat.dispose);
+    expect(chat.needsOnboarding, isFalse);
+    await chat.load();
+    expect(chat.needsOnboarding, isTrue);
+    store.failSettingsWrite = true;
+    expect(await chat.completeOnboarding(), isFalse);
+    expect(chat.needsOnboarding, isTrue);
+    store.failSettingsWrite = false;
+    expect(await chat.completeOnboarding(), isTrue);
+    await chat.load();
+    expect(chat.needsOnboarding, isFalse);
+    store.settings = const ApiSettings();
+    store.history = examples();
+    await chat.load();
+    expect(chat.needsOnboarding, isFalse);
+  });
+
+  test('单独导入配置时去重并激活首个可用模型，失败不改已有设置', () async {
+    final store = _MemoryStore()
+      ..settings = const ApiSettings(
+        preferences: ChatPreferences(textScale: 1.1),
+        toolsEnabled: true,
+      );
+    final chat = ChatController(store, ChatEngine(_Model(), const []));
+    addTearDown(chat.dispose);
+    await chat.load();
+    const responses = ApiProfile(
+      name: '待检查',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'mock',
+      apiKey: '',
+      format: ApiFormat.responses,
+    );
+    const disabled = ApiProfile(
+      name: '已停用',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'disabled',
+      apiKey: '',
+      enabled: false,
+    );
+    const first = ApiProfile(
+      name: '离线',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'mock',
+      apiKey: '',
+    );
+    const duplicate = ApiProfile(
+      name: '重复',
+      baseUrl: 'https://MOCK.invalid/v1/chat/completions/',
+      model: 'mock',
+      apiKey: '',
+    );
+    const second = ApiProfile(
+      name: '另一个',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'another',
+      apiKey: '',
+    );
+    const invalid = ApiProfile(
+      name: '无效',
+      baseUrl: 'file:///local',
+      model: 'invalid',
+      apiKey: '',
+    );
+    expect(await chat.importProfiles([disabled, invalid]), 1);
+    expect(chat.settings.isConfigured, isFalse);
+    store.failSettingsWrite = true;
+    await expectLater(chat.importProfiles([first]), throwsStateError);
+    expect(chat.settings.profiles, [disabled]);
+    expect(chat.busy, isFalse);
+    store.failSettingsWrite = false;
+    expect(await chat.importProfiles([responses, first, duplicate, second]), 3);
+    expect(store.settings.profiles, [disabled, responses, first, second]);
+    expect(chat.settings.format, ApiFormat.responses);
+    expect(chat.settings.toolsEnabled, isFalse);
+    expect(chat.settings.model, 'mock');
+    expect(chat.settings.preferences.textScale, 1.1);
+    expect(chat.needsOnboarding, isFalse);
+    expect(store.history, isEmpty);
+    expect(await chat.importProfiles([first, second]), 0);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        profiles: const [],
+        format: ApiFormat.chatCompletions,
+      ),
+    );
+    expect(await chat.importProfiles([duplicate, second]), 1);
+    expect(chat.settings.model, 'mock');
+    expect(chat.settings.profiles.single, same(second));
+  });
+
+  testWidgets('导入仅追加新对话，失败或重复均保留原会话与草稿', (tester) async {
+    final (chat, store) = await mount(
+      tester,
+      history: examples(),
+      model: _Model(),
+    );
+    chat.select('b');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '正在编辑');
+    final original = chat.selected!;
+    final imported = Conversation(
+      id: 'rikkahub:1',
+      source: 'rikkahub',
+      createdAtMs: 10,
+      updatedAtMs: 20,
+      messages: const [ChatMessage(MessageRole.user, '第一条消息', id: 'first')],
+    );
+    store.failHistoryWrite = true;
+    await expectLater(chat.importConversations([imported]), throwsStateError);
+    expect(chat.busy, isFalse);
+    expect(chat.conversations, hasLength(2));
+    store.failHistoryWrite = false;
+    expect(
+      await chat.importConversations([
+        original.copyWith(customTitle: '重复'),
+        imported,
+        imported,
+      ]),
+      1,
+    );
+    expect(await chat.importConversations([imported]), 0);
+    await tester.pumpAndSettle();
+    expect(chat.selected, same(original));
+    expect(store.history.map((item) => item.id), ['a', 'b', imported.id]);
+    expect(find.text('正在编辑'), findsOneWidget);
+    chat.select(imported.id);
+    expect(chat.send('再问一次'), isTrue);
+    await tester.pumpAndSettle();
+    expect(chat.selected!.source, 'rikkahub');
+    expect(chat.selected!.createdAtMs, 10);
+    expect(chat.selected!.updatedAtMs, greaterThan(20));
+    expect(chat.selected!.messages.first.id, 'first');
+    expect(chat.selected!.messages.last.modelId, 'mock');
+    expect(chat.selected!.messages.last.createdAt, isNotNull);
+  });
+
+  Future<void> menu(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('对话选项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('搜索本地标题和内容，清空、选择和新建都不影响草稿', (tester) async {
+    final (chat, _) = await mount(tester, width: 800, history: examples());
+    await tester.enterText(find.byType(TextField), '未发送');
+    await tester.tap(find.byTooltip('搜索对话'));
+    await tester.pumpAndSettle();
+    final search = find.descendant(
+      of: find.byType(ConversationSidebar),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(search, '  WEST  ');
+    await tester.pump();
+    expect(find.text('旅行'), findsOneWidget);
+    expect(find.text('新计划'), findsNothing);
+    await tester.enterText(search, '不存在的标题');
+    await tester.pump();
+    expect(find.text('没有找到匹配的对话'), findsOneWidget);
+    await tester.tap(find.byTooltip('清空搜索'));
+    await tester.pump();
+    expect(find.text('新计划'), findsOneWidget);
+    await tester.enterText(search, '旅行');
+    await tester.pump();
+    expect(find.text('新计划'), findsNothing);
+    await tester.tap(find.widgetWithText(ListTile, '旅行'));
+    await tester.pumpAndSettle();
+    expect(chat.selectedId, 'b');
+    expect(search, findsNothing);
+    expect(find.text('新计划'), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '另一个词');
+    await tester.pump();
+    await tester.tap(find.text('新对话'));
+    await tester.pumpAndSettle();
+    expect(chat.selected, isNull);
+    expect(search, findsNothing);
+    expect(find.text('未发送'), findsOneWidget);
+  });
+
+  testWidgets('小屏抽屉在软键盘上方搜索，关闭后能进入设置', (tester) async {
+    await mount(tester, width: 320, history: examples());
+    tester.view.physicalSize = const Size(320, 540);
+    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold));
+    scaffold.openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('搜索对话'));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(TextField),
+      ),
+      '骑行',
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.text('旅行')).dy, lessThan(280));
+    await tester.tap(find.byTooltip('退出搜索'));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(scaffold.isDrawerOpen, isFalse);
+    expect(find.text('模型设置'), findsOneWidget);
+  });
+
+  testWidgets('重命名、置顶、发送、重试及取消置顶保持元数据和选中状态', (tester) async {
+    final (chat, store) = await mount(
+      tester,
+      width: 900,
+      history: examples(),
+      model: _Model(),
+    );
+    await tester.tap(find.text('旅行'));
+    await tester.pumpAndSettle();
+    await menu(tester, '重命名');
+    await tester.enterText(find.byType(TextFormField), '  ');
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextFormField), '  骑行计划  ');
+    await tester.pump();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.history.last.title, '骑行计划');
+    await menu(tester, '置顶对话');
+    expect(store.history.last.pinned, isTrue);
+    expect(chat.selectedId, 'b');
+    expect(find.byIcon(Icons.push_pin_rounded), findsOneWidget);
+    bool bFirst() =>
+        tester.getTopLeft(find.widgetWithText(ListTile, '骑行计划')).dy <
+        tester.getTopLeft(find.widgetWithText(ListTile, '新计划')).dy;
+    expect(bFirst(), isTrue);
+    await menu(tester, '取消置顶');
+    expect(bFirst(), isFalse);
+    await menu(tester, '置顶对话');
+    expect(chat.send('另一条消息'), isTrue);
+    await tester.pumpAndSettle();
+    chat.retry();
+    await tester.pumpAndSettle();
+    expect(store.history.first.pinned, isTrue);
+    expect(store.history.first.title, '骑行计划');
+    expect(chat.selectedId, 'b');
+    store.failHistoryWrite = true;
+    await menu(tester, '取消置顶');
+    expect(find.text('未能保存对话更改。'), findsOneWidget);
+    expect(chat.selected!.pinned, isTrue);
+    store.failHistoryWrite = false;
+    await menu(tester, '删除对话');
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(chat.selected, isNull);
+    expect(store.history.single.id, 'a');
+  });
+
+  testWidgets('生成中搜索并切换对话，停止时片段仍属于原会话', (tester) async {
+    final (chat, store) = await mount(tester, width: 900, history: examples());
+    chat.select('b');
+    expect(chat.send('下一步'), isTrue);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(chat.partialReply, isNotEmpty);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await tester.pump();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ConversationSidebar),
+        matching: find.byType(TextField),
+      ),
+      '新计',
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ListTile, '新计划'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(chat.selectedId, 'a');
+    expect(chat.partialReply, isEmpty);
+    expect(find.text('另一段对话正在生成'), findsOneWidget);
+    await tester.tap(find.byTooltip('停止生成'));
+    await tester.pumpAndSettle();
+    expect(chat.selected!.messages, hasLength(1));
+    expect(store.history.first.id, 'b');
+    expect(store.history.first.title, '旅行');
+    expect(store.history.first.messages.last.interrupted, isTrue);
+  });
+
+  testWidgets('开启 Enter 发送后保留组词、Shift + Enter 换行和 Ctrl + Enter 发送', (
+    tester,
+  ) async {
+    final (chat, store) = await mount(
+      tester,
+      width: 800,
+      preferences: const ChatPreferences(enterToSend: true),
+      model: _Model(),
+    );
+    expect(find.text('Enter 发送 · Shift + Enter 换行'), findsOneWidget);
+    final input = find.byType(TextField);
+    await tester.enterText(input, '拼音');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '拼音',
+        composing: TextRange(start: 0, end: 2),
+        selection: TextSelection.collapsed(offset: 2),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(chat.selected, isNull);
+    await tester.enterText(input, '第一行');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(tester.widget<TextField>(input).controller!.text, '第一行\n');
+    await tester.enterText(input, '第一行\n第二行');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(store.history.single.messages.first.text, '第一行\n第二行');
+    await tester.enterText(input, '第三行');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(store.history.single.messages[2].text, '第三行');
+  });
+
+  testWidgets('消息字号叠加系统缩放，气泡和快捷建议单独生效', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (chat, _) = await mount(
+      tester,
+      history: examples(),
+      preferences: const ChatPreferences(
+        showSuggestions: false,
+        showBubbles: false,
+        textScale: 1.25,
+      ),
+    );
+    expect(find.byType(ActionChip), findsNothing);
+    chat.select('b');
+    await tester.pumpAndSettle();
+    final question = find.text('周末安排');
+    final bubble = find
+        .ancestor(of: question, matching: find.byType(Container))
+        .first;
+    expect(tester.widget<Container>(bubble).decoration, isNull);
+    for (final item in [question, find.byType(ReplyBody)]) {
+      expect(
+        MediaQuery.textScalerOf(tester.element(item)).scale(16),
+        closeTo(24, .01),
+      );
+    }
+    expect(
+      MediaQuery.textScalerOf(tester.element(find.byType(TextField))).scale(16),
+      closeTo(19.2, .01),
+    );
+    await chat.saveSettings(
+      chat.settings.copyWith(preferences: const ChatPreferences()),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Container>(bubble).decoration, isA<BoxDecoration>());
+    chat.select(null);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionChip), findsNWidgets(2));
+  });
 
   Future<void> showSample(WidgetTester tester, ChatController chat) async {
     expect(chat.send('阅读示例'), isTrue);
@@ -347,6 +740,23 @@ void main() {
       expect(store.history.single.messages.last.text, received);
       expect(store.history.single.messages.last.interrupted, isTrue);
       expect(scroll.pixels, 100);
+      await chat.saveSettings(
+        chat.settings.copyWith(
+          preferences: const ChatPreferences(reduceMotion: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .state<ScrollableState>(
+              find
+                  .descendant(of: list, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position
+            .pixels,
+        100,
+      );
       chat.retry();
       await tester.pump();
       await tester.pump(const Duration(seconds: 30));
@@ -408,6 +818,8 @@ void main() {
 class _MemoryStore implements ChatStore {
   var settings = const ApiSettings();
   List<Conversation> history = [];
+  bool failHistoryWrite = false;
+  bool failSettingsWrite = false;
 
   @override
   Future<ApiSettings> readSettings() async => settings;
@@ -417,11 +829,13 @@ class _MemoryStore implements ChatStore {
 
   @override
   Future<void> writeSettings(ApiSettings settings) async {
+    if (failSettingsWrite) throw StateError('模拟写入失败');
     this.settings = settings;
   }
 
   @override
   Future<void> writeConversations(List<Conversation> conversations) async {
+    if (failHistoryWrite) throw StateError('模拟写入失败');
     history = conversations;
   }
 }

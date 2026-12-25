@@ -1,0 +1,505 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+
+import '../application/chat_controller.dart';
+import '../domain/chat_models.dart';
+import 'accent_palette.dart';
+import 'api_settings_page.dart';
+import 'import_history_dialog.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, required this.chat, this.pickBackup});
+  final ChatController chat;
+  final BackupPicker? pickBackup;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  bool _saving = false;
+  ChatPreferences get _prefs => widget.chat.settings.preferences;
+
+  Future<void> _save(ChatPreferences next) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final ok = await widget.chat.saveSettings(
+      widget.chat.settings.copyWith(preferences: next),
+    );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (!ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('未能保存偏好，已保留原设置。')));
+    }
+  }
+
+  Future<void> _reset() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('恢复默认偏好？'),
+        content: const Text('重置外观、聊天和回复偏好，包括自定义指令。模型设置和本地对话会保留。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('恢复默认'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) await _save(const ChatPreferences());
+  }
+
+  Future<void> _openModel() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ApiSettingsPage(chat: widget.chat),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _editPrompt() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PromptDialog(chat: widget.chat),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openImport() async {
+    await showImportHistoryDialog(context, widget.chat, widget.pickBackup!);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final settings = widget.chat.settings;
+    final model = Card.filled(
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.secondaryContainer,
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+        leading: const Icon(Icons.tune_rounded),
+        title: const Text('模型设置'),
+        subtitle: Text(
+          settings.isConfigured ? settings.model : '连接模型或试用离线聊天',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: _openModel,
+      ),
+    );
+    final left = [model, _appearance()];
+    final right = [
+      _chat(),
+      _reply(),
+      _section(Icons.folder_outlined, '本地数据', [
+        ListTile(
+          title: const Text('导入对话历史'),
+          subtitle: Text(
+            widget.pickBackup == null ? '请在轻叙客户端中导入' : '从 RikkaHub 的 ZIP 备份导入',
+          ),
+          trailing: const Icon(Icons.file_download_outlined),
+          enabled: widget.pickBackup != null,
+          onTap: widget.pickBackup == null ? null : _openImport,
+        ),
+      ]),
+      const SizedBox(height: 14),
+      TextButton.icon(
+        icon: const Icon(Icons.restore_rounded),
+        label: const Text('恢复默认偏好'),
+        onPressed: _reset,
+      ),
+    ];
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('设置')),
+        body: SafeArea(
+          child: IgnorePointer(
+            ignoring: _saving,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 800;
+                return SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    wide ? 32 : 16,
+                    8,
+                    wide ? 32 : 16,
+                    32,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: wide ? 1040 : 600),
+                      child: wide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: Column(children: left)),
+                                const SizedBox(width: 24),
+                                Expanded(child: Column(children: right)),
+                              ],
+                            )
+                          : Column(children: [...left, ...right]),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(IconData icon, String title, List<Widget> children) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 20, 6, 10),
+          child: Row(
+            children: [
+              Icon(icon, color: primary, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Card.filled(
+          margin: EdgeInsets.zero,
+          color: theme.colorScheme.surfaceContainerLow,
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: children),
+        ),
+      ],
+    );
+  }
+
+  Widget _appearance() {
+    final scheme = Theme.of(context).colorScheme;
+    final prefs = _prefs;
+    return _section(Icons.palette_outlined, '外观', [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final mode in AppTheme.values)
+                  ChoiceChip(
+                    showCheckmark: false,
+                    label: Text(switch (mode) {
+                      AppTheme.system => '跟随系统',
+                      AppTheme.light => '浅色',
+                      AppTheme.dark => '深色',
+                    }),
+                    selected: prefs.theme == mode,
+                    onSelected: (selected) {
+                      if (selected) _save(prefs.copyWith(theme: mode));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text('主题色 · ${prefs.accent.label}'),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 2,
+              children: [
+                for (final accent in AppAccent.values)
+                  Semantics(
+                    selected: prefs.accent == accent,
+                    child: IconButton(
+                      tooltip: accent.label,
+                      onPressed: () => _save(prefs.copyWith(accent: accent)),
+                      icon: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: accent.color,
+                        child: prefs.accent == accent
+                            ? const Icon(
+                                Icons.check_rounded,
+                                color: Colors.white,
+                                size: 20,
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      _PreferenceSlider(
+        title: '聊天字号',
+        value: prefs.textScale,
+        min: .85,
+        max: 1.3,
+        divisions: 9,
+        format: (v) => '${(v * 100).round()}%',
+        onCommit: (v) => _save(prefs.copyWith(textScale: v)),
+        preview: (v) => Align(
+          alignment: Alignment.centerRight,
+          child: Container(
+            decoration: BoxDecoration(
+              color: prefs.showBubbles ? scheme.secondaryContainer : null,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Text(
+              '今天想聊点什么？',
+              style: TextStyle(fontSize: 16 * v, height: 1.55),
+            ),
+          ),
+        ),
+      ),
+      SwitchListTile(
+        title: const Text('消息气泡'),
+        subtitle: const Text('给我发送的消息添加背景'),
+        value: prefs.showBubbles,
+        onChanged: (v) => _save(prefs.copyWith(showBubbles: v)),
+      ),
+      SwitchListTile(
+        title: const Text('减少动画'),
+        subtitle: const Text('关闭逐字动效和聊天内容切换动画'),
+        value: prefs.reduceMotion,
+        onChanged: (v) => _save(prefs.copyWith(reduceMotion: v)),
+      ),
+    ]);
+  }
+
+  Widget _chat() {
+    final prefs = _prefs;
+    return _section(Icons.chat_bubble_outline_rounded, '聊天', [
+      SwitchListTile(
+        title: const Text('快捷建议'),
+        subtitle: const Text('在新对话显示常用提问'),
+        value: prefs.showSuggestions,
+        onChanged: (v) => _save(prefs.copyWith(showSuggestions: v)),
+      ),
+      SwitchListTile(
+        title: const Text('Enter 发送'),
+        subtitle: Text(
+          prefs.enterToSend
+              ? '实体键盘用 Shift + Enter 换行'
+              : '实体键盘用 Ctrl + Enter 发送',
+        ),
+        value: prefs.enterToSend,
+        onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
+      ),
+    ]);
+  }
+
+  Widget _reply() {
+    final prefs = _prefs;
+    return _section(Icons.auto_awesome_outlined, '回复', [
+      ListTile(
+        title: const Text('自定义指令'),
+        subtitle: Text(
+          prefs.customPrompt.isEmpty ? '指定回答的语气、语言或格式' : '已启用，每次请求都会发送给模型',
+        ),
+        trailing: const Icon(Icons.edit_outlined),
+        onTap: _editPrompt,
+      ),
+      const Divider(height: 1, indent: 16, endIndent: 16),
+      _PreferenceSlider(
+        title: '上下文轮数',
+        value: prefs.contextTurns.toDouble(),
+        min: 0,
+        max: 50,
+        divisions: 50,
+        format: (v) => v == 0 ? '全部' : '最近 ${v.round()} 轮',
+        onCommit: (v) => _save(prefs.copyWith(contextTurns: v.round())),
+        preview: (_) => Text(
+          '发送给模型的对话轮数，含本次提问。本地保留完整记录。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+      const Divider(height: 1, indent: 16, endIndent: 16),
+      SwitchListTile(
+        title: const Text('自定义温度'),
+        subtitle: Text(
+          prefs.temperature == null ? '使用模型默认值' : '数值越高，回答越多样。部分模型不支持。',
+        ),
+        value: prefs.temperature != null,
+        onChanged: (v) => _save(
+          prefs.copyWith(temperature: v ? .7 : null, resetTemperature: !v),
+        ),
+      ),
+      if (prefs.temperature case final value?)
+        _PreferenceSlider(
+          title: '温度',
+          value: value,
+          min: 0,
+          max: 2,
+          divisions: 20,
+          format: (v) => v.toStringAsFixed(1),
+          onCommit: (v) => _save(prefs.copyWith(temperature: v)),
+        ),
+    ]);
+  }
+}
+
+// Keep drag feedback local. Only the final value is written to secure storage.
+class _PreferenceSlider extends StatefulWidget {
+  const _PreferenceSlider({
+    required this.title,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.format,
+    required this.onCommit,
+    this.preview,
+  });
+  final String title;
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final String Function(double) format;
+  final Future<void> Function(double) onCommit;
+  final Widget Function(double)? preview;
+
+  @override
+  State<_PreferenceSlider> createState() => _PreferenceSliderState();
+}
+
+class _PreferenceSliderState extends State<_PreferenceSlider> {
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _drag ?? widget.value;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(widget.title)),
+              Text(
+                widget.format(value),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary),
+              ),
+            ],
+          ),
+          Slider(
+            value: value,
+            min: widget.min,
+            max: widget.max,
+            divisions: widget.divisions,
+            label: widget.format(value),
+            semanticFormatterCallback: widget.format,
+            onChanged: (v) => setState(() => _drag = v),
+            onChangeEnd: (v) async {
+              await widget.onCommit((v * 100).round() / 100);
+              if (mounted) setState(() => _drag = null);
+            },
+          ),
+          if (widget.preview != null) widget.preview!(value),
+        ],
+      ),
+    );
+  }
+}
+
+class _PromptDialog extends StatefulWidget {
+  const _PromptDialog({required this.chat});
+  final ChatController chat;
+
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  late String _draft = widget.chat.settings.preferences.customPrompt;
+  bool _saving = false;
+  bool _failed = false;
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    final settings = widget.chat.settings;
+    final ok = await widget.chat.saveSettings(
+      settings.copyWith(
+        preferences: settings.preferences.copyWith(customPrompt: _draft.trim()),
+      ),
+    );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        _failed = true;
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('自定义指令'),
+        scrollable: true,
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('每次请求都会把指令发给所选模型服务，请勿填写敏感信息。留空即可关闭。'),
+              const SizedBox(height: 16),
+              TextFormField(
+                autofocus: true,
+                enabled: !_saving,
+                initialValue: _draft,
+                onChanged: (v) => _draft = v,
+                minLines: 3,
+                maxLines: 6,
+                maxLength: ChatPreferences.maxPromptLength,
+                decoration: InputDecoration(
+                  hintText: '例如，先给结论，再用一个例子解释。',
+                  hintMaxLines: 3,
+                  errorText: _failed ? '未能保存，请重试。' : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+}

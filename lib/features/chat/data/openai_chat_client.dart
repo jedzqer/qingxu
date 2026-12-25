@@ -6,6 +6,8 @@ import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import 'reading_sample.dart';
 
+part 'text_protocols.dart';
+
 class OpenAiChatClient implements ModelClient {
   const OpenAiChatClient();
 
@@ -30,9 +32,7 @@ class OpenAiChatClient implements ModelClient {
       ..connectionTimeout = const Duration(seconds: 15);
     unawaited(cancellation.whenStopped.then((_) => client.close(force: true)));
     try {
-      final endpoint = Uri.parse(
-        base.endsWith('/chat/completions') ? base : '$base/chat/completions',
-      );
+      final endpoint = _endpoint(base, settings);
       final request = await client.postUrl(endpoint).timeout(_idleTimeout);
       request.followRedirects = false;
       request.headers.contentType = ContentType.json;
@@ -40,33 +40,28 @@ class OpenAiChatClient implements ModelClient {
         HttpHeaders.acceptHeader,
         'text/event-stream, application/json',
       );
-      if (settings.apiKey.isNotEmpty) {
-        request.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer ${settings.apiKey}',
-        );
-      }
-      request.add(
-        utf8.encode(
-          jsonEncode({
-            'model': settings.model,
-            'stream': true,
-            'messages': messages.map(_encodeMessage).toList(),
-            if (tools.isNotEmpty)
-              'tools': [
-                for (final tool in tools)
-                  {
-                    'type': 'function',
-                    'function': {
-                      'name': tool.name,
-                      'description': tool.description,
-                      'parameters': tool.parameters,
+      _setHeaders(request.headers, settings);
+      final payload = settings.format == ApiFormat.chatCompletions
+          ? {
+              'model': settings.model,
+              'stream': true,
+              'temperature': ?settings.preferences.temperature,
+              'messages': messages.map(_encodeMessage).toList(),
+              if (tools.isNotEmpty)
+                'tools': [
+                  for (final tool in tools)
+                    {
+                      'type': 'function',
+                      'function': {
+                        'name': tool.name,
+                        'description': tool.description,
+                        'parameters': tool.parameters,
+                      },
                     },
-                  },
-              ],
-          }),
-        ),
-      );
+                ],
+            }
+          : _textRequest(settings, messages);
+      request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close().timeout(_idleTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw ChatException(_statusMessage(response.statusCode));
@@ -82,7 +77,7 @@ class OpenAiChatClient implements ModelClient {
           })
           .transform(utf8.decoder);
 
-      final reply = _ReplyBuilder(onText);
+      final reply = _ReplyBuilder(onText, settings.format);
       final mimeType = response.headers.contentType?.mimeType;
       if (mimeType == 'application/json' ||
           (mimeType?.endsWith('+json') ?? false)) {
@@ -91,11 +86,16 @@ class OpenAiChatClient implements ModelClient {
         var done = false;
         await for (final event in _events(body)) {
           if (event.trim() == '[DONE]') {
-            done = true;
+            done = settings.format == ApiFormat.chatCompletions;
             break;
           }
           reply.add(event, streamed: true);
+          if (settings.format != ApiFormat.chatCompletions &&
+              reply.finishReason != null) {
+            break;
+          }
         }
+        cancellation.check();
         if (!done && reply.finishReason == null) {
           throw const ChatException('回复连接意外中断，请重试。');
         }
@@ -109,7 +109,7 @@ class OpenAiChatClient implements ModelClient {
       cancellation.check();
       throw const ChatException('无法连接到 API，请检查地址和网络。');
     } on FormatException {
-      throw const ChatException('API 返回格式不兼容，请检查 Chat Completions 地址。');
+      throw const ChatException('API 返回格式不兼容，请检查协议和服务地址。');
     } on ArgumentError {
       throw const ChatException('API 地址或密钥格式无效。');
     } finally {
@@ -160,18 +160,36 @@ class OpenAiChatClient implements ModelClient {
 }
 
 class _ReplyBuilder {
-  _ReplyBuilder(this._onText);
+  _ReplyBuilder(this._onText, this.format);
 
+  final ApiFormat format;
   final void Function(String) _onText;
   final _text = StringBuffer();
   final _reasoning = StringBuffer();
   final _calls = <int, _ToolCallParts>{};
   String? finishReason;
 
+  void _emit(Object? text) {
+    if (text is String && text.isNotEmpty) {
+      _text.write(text);
+      _onText(text);
+    }
+  }
+
   void add(String json, {required bool streamed}) {
     final data = jsonDecode(json);
     if (data is! Map<String, dynamic>) throw const FormatException();
     if (data['error'] != null) throw const ChatException('API 在生成过程中报告错误。');
+    switch (format) {
+      case ApiFormat.responses:
+        return _responses(data, streamed);
+      case ApiFormat.anthropic:
+        return _anthropic(data, streamed);
+      case ApiFormat.gemini:
+        return _gemini(data);
+      case ApiFormat.chatCompletions:
+        break;
+    }
     final choices = data['choices'];
     if (choices is! List) throw const FormatException();
     if (choices.isEmpty) return; // Some endpoints include a usage-only chunk.
@@ -183,11 +201,7 @@ class _ReplyBuilder {
     if (message == null && finishReason != null) return;
     if (message is! Map<String, dynamic>) throw const FormatException();
 
-    final content = message['content'] ?? message['refusal'];
-    if (content is String && content.isNotEmpty) {
-      _text.write(content);
-      _onText(content);
-    }
+    _emit(message['content'] ?? message['refusal']);
     final reasoning = message['reasoning_content'];
     if (reasoning is String) _reasoning.write(reasoning);
 

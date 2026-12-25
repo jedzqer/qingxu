@@ -6,13 +6,16 @@ import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import 'api_settings_page.dart';
 import 'conversation_sidebar.dart';
+import 'import_history_dialog.dart';
 import 'motion_swap.dart';
+import 'settings_page.dart';
 import 'thread_view.dart';
 
 class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.chat});
+  const ChatPage({super.key, required this.chat, this.pickBackup});
 
   final ChatController chat;
+  final BackupPicker? pickBackup;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -20,7 +23,7 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final _input = TextEditingController();
-  final _focus = FocusNode();
+  late final _focus = FocusNode(onKeyEvent: _handleKey);
   final _drafts = <String?, String>{};
 
   ChatController get _chat => widget.chat;
@@ -32,15 +35,42 @@ class _ChatPageState extends State<ChatPage> {
     _chat.select(id);
   }
 
-  void _send({bool viaShortcut = false}) {
-    final composing = _input.value.composing;
-    if (_chat.busy ||
-        _input.text.trim().isEmpty ||
-        (viaShortcut && composing.isValid && !composing.isCollapsed)) {
-      return;
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.enter) {
+      return KeyEventResult.ignored;
     }
+    final value = _input.value;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isAltPressed ||
+        keys.isMetaPressed ||
+        value.composing.isValid && !value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final enterToSend = _chat.settings.preferences.enterToSend;
+    if (keys.isShiftPressed) {
+      if (!enterToSend || keys.isControlPressed || !value.selection.isValid) {
+        return KeyEventResult.ignored;
+      }
+      _input.value = value
+          .replaced(value.selection, '\n')
+          .copyWith(
+            selection: TextSelection.collapsed(
+              offset: value.selection.start + 1,
+            ),
+          );
+    } else if (keys.isControlPressed || enterToSend) {
+      _send();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _send() {
+    if (_chat.busy || _input.text.trim().isEmpty) return;
     if (!_chat.settings.isConfigured) {
-      _openSettings();
+      _openModelSettings();
       return;
     }
     final previousId = _chat.selectedId;
@@ -50,12 +80,55 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  void _openSettings() {
+  void _openModelSettings() => _open(ApiSettingsPage(chat: _chat));
+
+  void _open(Widget page) {
     if (_chat.busy) return;
-    _focus.unfocus();
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => ApiSettingsPage(chat: _chat)),
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
+  Future<void> _rename(Conversation conversation) async {
+    var title = conversation.title;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('重命名对话'),
+          content: TextFormField(
+            autofocus: true,
+            initialValue: conversation.title,
+            decoration: const InputDecoration(labelText: '对话标题'),
+            maxLength: 60,
+            onChanged: (value) => update(() => title = value.trim()),
+            onFieldSubmitted: (_) {
+              if (title.isNotEmpty) Navigator.pop(context, title);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: title.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, title),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
     );
+    if (!mounted || name == null || name == conversation.title) return;
+    await _saveEdit(_chat.rename(conversation.id, name));
+  }
+
+  Future<void> _saveEdit(Future<bool> result) async {
+    if (await result || !mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('未能保存对话更改。')));
   }
 
   Future<void> _delete(Conversation conversation) async {
@@ -130,7 +203,9 @@ class _ChatPageState extends State<ChatPage> {
             final sidebar = ConversationSidebar(
               chat: _chat,
               onSelect: _select,
-              onSettings: _openSettings,
+              onSettings: () => _open(
+                SettingsPage(chat: _chat, pickBackup: widget.pickBackup),
+              ),
               dismissOnSelect: !wide,
             );
             final page = _scaffold(wide: wide, sidebar: sidebar);
@@ -169,7 +244,7 @@ class _ChatPageState extends State<ChatPage> {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 188),
               child: TextButton.icon(
-                onPressed: _chat.busy ? null : _openSettings,
+                onPressed: _chat.busy ? null : _openModelSettings,
                 icon: const Icon(Icons.circle, size: 8),
                 label: Text(
                   _chat.settings.model,
@@ -180,16 +255,31 @@ class _ChatPageState extends State<ChatPage> {
           if (!wide || !configured)
             IconButton(
               tooltip: '模型设置',
-              onPressed: _chat.busy ? null : _openSettings,
+              onPressed: _chat.busy ? null : _openModelSettings,
               icon: const Icon(Icons.tune_rounded),
             ),
           if (conversation != null)
             PopupMenuButton<String>(
               tooltip: '对话选项',
               enabled: !_chat.busy,
-              onSelected: (_) => _delete(conversation),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'delete', child: Text('删除对话')),
+              onSelected: (action) {
+                switch (action) {
+                  case 'rename':
+                    _rename(conversation);
+                  case 'pin':
+                    _saveEdit(_chat.togglePin(conversation.id));
+                  case 'delete':
+                    _delete(conversation);
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                PopupMenuItem(
+                  value: 'pin',
+                  child: Text(conversation.pinned ? '取消置顶' : '置顶对话'),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(value: 'delete', child: Text('删除对话')),
               ],
             ),
           const SizedBox(width: 8),
@@ -205,7 +295,7 @@ class _ChatPageState extends State<ChatPage> {
                 Expanded(
                   child: ThreadView(
                     chat: _chat,
-                    onSettings: _openSettings,
+                    onSettings: _openModelSettings,
                     onPrompt: (prompt) {
                       _input.value = TextEditingValue(
                         text: prompt,
@@ -230,6 +320,7 @@ class _ChatPageState extends State<ChatPage> {
   Widget _composer(bool wide) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final enterToSend = _chat.settings.preferences.enterToSend;
     return Padding(
       padding: EdgeInsets.fromLTRB(wide ? 20 : 14, 8, wide ? 20 : 14, 12),
       child: Column(
@@ -257,29 +348,20 @@ class _ChatPageState extends State<ChatPage> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
-                    child: CallbackShortcuts(
-                      bindings: {
-                        const SingleActivator(
-                          LogicalKeyboardKey.enter,
-                          control: true,
-                        ): () =>
-                            _send(viaShortcut: true),
-                      },
-                      child: TextField(
-                        controller: _input,
-                        focusNode: _focus,
-                        minLines: 1,
-                        maxLines: 6,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        decoration: const InputDecoration(
-                          hintText: '给轻叙发消息',
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: EdgeInsets.symmetric(vertical: 14),
-                        ),
+                    child: TextField(
+                      controller: _input,
+                      focusNode: _focus,
+                      minLines: 1,
+                      maxLines: 6,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      decoration: const InputDecoration(
+                        hintText: '给轻叙发消息',
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(vertical: 14),
                       ),
                     ),
                   ),
@@ -300,7 +382,11 @@ class _ChatPageState extends State<ChatPage> {
                                     _chat.busy || value.text.trim().isEmpty
                                     ? null
                                     : _send,
-                                tooltip: wide ? '发送（Ctrl + Enter）' : '发送',
+                                tooltip: !wide
+                                    ? '发送'
+                                    : enterToSend
+                                    ? '发送（Enter）'
+                                    : '发送（Ctrl + Enter）',
                                 icon: const Icon(Icons.arrow_upward_rounded),
                               ),
                       ),
@@ -316,6 +402,8 @@ class _ChatPageState extends State<ChatPage> {
               child: Text(
                 _chat.generating && !_chat.generatingHere
                     ? '另一段对话正在生成'
+                    : enterToSend
+                    ? 'Enter 发送 · Shift + Enter 换行'
                     : 'Ctrl + Enter 发送 · Enter 换行',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.onSurfaceVariant,

@@ -26,10 +26,12 @@ class ThreadView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final conversation = chat.selected;
+    final preferences = chat.settings.preferences;
     if (conversation == null) {
       return MotionSwap(
         child: _Welcome(
           configured: chat.settings.isConfigured,
+          showSuggestions: preferences.showSuggestions,
           onSettings: onSettings,
           onPrompt: onPrompt,
         ),
@@ -68,56 +70,91 @@ class ThreadView extends StatelessWidget {
         ),
     ];
     final count = messages.length + (partial.isEmpty ? 0 : 1);
+    final media = MediaQuery.of(context);
     return MotionSwap(
-      child: ListView.builder(
+      child: MediaQuery(
         key: ValueKey(conversation.id),
-        primary: false,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-        itemCount: count + 1,
-        itemBuilder: (context, index) {
-          if (index == count) {
+        data: media.copyWith(
+          textScaler: _MessageScaler(media.textScaler, preferences.textScale),
+        ),
+        child: ListView.builder(
+          primary: false,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          itemCount: count + 1,
+          itemBuilder: (context, index) {
+            if (index == count) {
+              return MotionSwap(
+                child: Column(
+                  key: ValueKey(chat.generatingHere),
+                  children: tail,
+                ),
+              );
+            }
+            final streaming = index == messages.length;
             return MotionSwap(
-              child: Column(key: ValueKey(chat.generatingHere), children: tail),
+              child: _MessageCard(
+                showBubble: preferences.showBubbles,
+                message: streaming
+                    ? ChatMessage(MessageRole.assistant, partial)
+                    : messages[index],
+                streaming: streaming,
+                nextMessage: messages.elementAtOrNull(index + 1),
+                onRetry:
+                    index == messages.length - 1 &&
+                        !chat.busy &&
+                        chat.settings.isConfigured
+                    ? onRetry
+                    : null,
+                onSubmit:
+                    index == messages.length - 1 &&
+                        !chat.busy &&
+                        chat.settings.isConfigured
+                    ? (block, choices) =>
+                          chat.submitChoices(messages[index], block, choices)
+                    : null,
+              ),
             );
-          }
-          final streaming = index == messages.length;
-          return MotionSwap(
-            child: _MessageCard(
-              message: streaming
-                  ? ChatMessage(MessageRole.assistant, partial)
-                  : messages[index],
-              streaming: streaming,
-              nextMessage: messages.elementAtOrNull(index + 1),
-              onRetry:
-                  index == messages.length - 1 &&
-                      !chat.busy &&
-                      chat.settings.isConfigured
-                  ? onRetry
-                  : null,
-              onSubmit:
-                  index == messages.length - 1 &&
-                      !chat.busy &&
-                      chat.settings.isConfigured
-                  ? (block, choices) =>
-                        chat.submitChoices(messages[index], block, choices)
-                  : null,
-            ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
 }
 
+// Apply the local preference before Android's nonlinear accessibility scaling.
+class _MessageScaler extends TextScaler {
+  const _MessageScaler(this.system, this.factor);
+
+  final TextScaler system;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => system.scale(fontSize * factor);
+
+  @override
+  double get textScaleFactor => scale(16) / 16;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _MessageScaler &&
+      other.system == system &&
+      other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(system, factor);
+}
+
 class _Welcome extends StatelessWidget {
   const _Welcome({
     required this.configured,
+    required this.showSuggestions,
     required this.onSettings,
     required this.onPrompt,
   });
 
   final bool configured;
+  final bool showSuggestions;
   final VoidCallback onSettings;
   final ValueChanged<String> onPrompt;
 
@@ -152,8 +189,9 @@ class _Welcome extends StatelessWidget {
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  if (configured)
+                  if (!configured || showSuggestions)
+                    const SizedBox(height: 24),
+                  if (configured && showSuggestions)
                     Wrap(
                       alignment: WrapAlignment.center,
                       spacing: 8,
@@ -169,7 +207,7 @@ class _Welcome extends StatelessWidget {
                         ),
                       ],
                     )
-                  else
+                  else if (!configured)
                     FilledButton.icon(
                       onPressed: onSettings,
                       icon: const Icon(Icons.tune_rounded),
@@ -213,6 +251,7 @@ class _Activity extends StatelessWidget {
 
 class _MessageCard extends StatelessWidget {
   const _MessageCard({
+    required this.showBubble,
     required this.message,
     required this.streaming,
     required this.nextMessage,
@@ -221,6 +260,7 @@ class _MessageCard extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final bool showBubble;
   final ChatMessage? nextMessage;
   final bool streaming;
   final VoidCallback? onRetry;
@@ -247,20 +287,23 @@ class _MessageCard extends StatelessWidget {
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth * .88,
                   ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
+                  padding: showBubble
+                      ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
+                      : EdgeInsets.zero,
+                  decoration: showBubble
+                      ? BoxDecoration(
+                          color: scheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(20),
+                        )
+                      : null,
                   child: SelectableText(
                     message.text,
                     style: TextStyle(
                       fontSize: 16,
                       height: 1.55,
-                      color: scheme.onSecondaryContainer,
+                      color: showBubble
+                          ? scheme.onSecondaryContainer
+                          : scheme.onSurface,
                     ),
                   ),
                 ),

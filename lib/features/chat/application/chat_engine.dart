@@ -62,9 +62,14 @@ class ChatEngine {
     required void Function(String) onText,
     required void Function(bool) onToolActivity,
   }) async {
+    final preferences = settings.preferences;
+    final prompt = preferences.customPrompt.trim();
     final messages = [
-      const ModelMessage(MessageRole.system, _readingPrompt),
-      for (final message in history)
+      ModelMessage(
+        MessageRole.system,
+        prompt.isEmpty ? _readingPrompt : '$_readingPrompt\n\n$prompt',
+      ),
+      for (final message in _recentTurns(history, preferences.contextTurns))
         if (!message.interrupted && message.role != MessageRole.system)
           ModelMessage(message.role, message.text),
     ];
@@ -121,6 +126,17 @@ class ChatEngine {
         onToolActivity(false);
       }
     }
+  }
+
+  Iterable<ChatMessage> _recentTurns(List<ChatMessage> history, int turns) {
+    if (turns == 0) return history;
+    for (var i = history.length - 1; i >= 0; i--) {
+      final message = history[i];
+      if (message.role != MessageRole.user || message.interrupted) continue;
+      turns--;
+      if (turns == 0) return history.skip(i);
+    }
+    return history;
   }
 
   Future<String> _execute(ToolCall call, ChatCancellation cancellation) async {

@@ -30,6 +30,12 @@ class ChatController extends ChangeNotifier {
   String? get selectedId => _selectedId;
   bool get loading => _loading;
   bool get loadFailed => _loadFailed;
+  bool get needsOnboarding =>
+      !loading &&
+      !loadFailed &&
+      !_settings.onboardingCompleted &&
+      _conversations.isEmpty &&
+      !_settings.isConfigured;
   bool get busy => _writing || _request != null;
   bool get generating => _request != null;
   bool get stopping => _request?.isStopped ?? false;
@@ -66,11 +72,17 @@ class ChatController extends ChangeNotifier {
     _notify();
   }
 
+  Future<bool> completeOnboarding() =>
+      saveSettings(_settings.copyWith(onboardingCompleted: true));
+
   Future<bool> saveSettings(ApiSettings settings) async {
-    if (busy) return false;
+    if (busy || loading || loadFailed) return false;
     _writing = true;
     _notify();
     try {
+      if (settings.isConfigured || _settings.onboardingCompleted) {
+        settings = settings.copyWith(onboardingCompleted: true);
+      }
       await _store.writeSettings(settings);
       _settings = settings;
       return true;
@@ -82,16 +94,111 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<bool> delete(String id) async {
-    if (busy) return false;
+  Future<int> importConversations(List<Conversation> incoming) async {
+    if (busy || loading || loadFailed) throw StateError('当前无法导入对话。');
+    final ids = _conversations.map((item) => item.id).toSet();
+    final added = incoming.where((item) => ids.add(item.id)).toList();
+    if (added.isEmpty) return 0;
+    final next = List<Conversation>.unmodifiable([..._conversations, ...added]);
     _writing = true;
     _notify();
     try {
-      final remaining = _conversations.where((item) => item.id != id).toList();
-      await _store.writeConversations(remaining);
-      _conversations = List.unmodifiable(remaining);
-      _errors.remove(id);
-      if (_selectedId == id) _selectedId = null;
+      await _store.writeConversations(next);
+      _conversations = next;
+      return added.length;
+    } finally {
+      _writing = false;
+      _notify();
+    }
+  }
+
+  Future<int> importProfiles(List<ApiProfile> incoming) async {
+    if (busy || loading || loadFailed) throw StateError('当前无法导入配置。');
+    (ApiFormat, Uri, String) identity(
+      ApiFormat format,
+      String url,
+      String model,
+    ) {
+      final base = url.trim().replaceFirst(RegExp(r'/+$'), '');
+      final suffix = switch (format) {
+        ApiFormat.chatCompletions => '/chat/completions',
+        ApiFormat.responses => '/responses',
+        ApiFormat.anthropic => '/messages',
+        ApiFormat.gemini => '',
+      };
+      final endpoint = base.endsWith(suffix) ? base : '$base$suffix';
+      return (format, Uri.parse(endpoint), model.trim());
+    }
+
+    final known = {
+      if (_settings.isConfigured)
+        identity(_settings.format, _settings.baseUrl, _settings.model),
+      for (final item in _settings.profiles)
+        identity(item.format, item.baseUrl, item.model),
+    };
+    final added = <ApiProfile>[];
+    for (final item in incoming) {
+      if (!ApiSettings.isValidBaseUrl(item.baseUrl) ||
+          item.model.trim().isEmpty ||
+          RegExp(r'[^!-~]').hasMatch(item.apiKey)) {
+        continue;
+      }
+      if (known.add(identity(item.format, item.baseUrl, item.model))) {
+        added.add(item);
+      }
+    }
+    if (added.isEmpty) return 0;
+    final active = _settings.isConfigured
+        ? null
+        : added.where((item) => item.enabled).firstOrNull;
+    final next = _settings.copyWith(
+      format: active?.format,
+      toolsEnabled: active != null && active.format != ApiFormat.chatCompletions
+          ? false
+          : _settings.toolsEnabled,
+      profiles: List.unmodifiable([..._settings.profiles, ...added]),
+      baseUrl: active?.baseUrl,
+      model: active?.model,
+      apiKey: active?.apiKey,
+    );
+    if (!await saveSettings(next)) throw StateError('无法将配置写入系统安全存储。');
+    return added.length;
+  }
+
+  Future<bool> rename(String id, String title) async {
+    final name = title.trim();
+    if (name.isEmpty) return false;
+    return _edit(id, (item) => item.copyWith(customTitle: name));
+  }
+
+  Future<bool> togglePin(String id) =>
+      _edit(id, (item) => item.copyWith(pinned: !item.pinned));
+
+  Future<bool> delete(String id) => _edit(id, (_) => null);
+
+  Future<bool> _edit(
+    String id,
+    Conversation? Function(Conversation) update,
+  ) async {
+    if (busy) return false;
+    final index = _conversations.indexWhere((item) => item.id == id);
+    if (index < 0) return false;
+    final item = update(_conversations[index]);
+    final next = _conversations.toList();
+    if (item == null) {
+      next.removeAt(index);
+    } else {
+      next[index] = item;
+    }
+    _writing = true;
+    _notify();
+    try {
+      await _store.writeConversations(next);
+      _conversations = List.unmodifiable(next);
+      if (item == null) {
+        _errors.remove(id);
+        if (_selectedId == id) _selectedId = null;
+      }
       return true;
     } catch (_) {
       return false;
@@ -101,7 +208,13 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  bool send(String input) => _send(ChatMessage(MessageRole.user, input.trim()));
+  bool send(String input) => _send(
+    ChatMessage(
+      MessageRole.user,
+      input.trim(),
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    ),
+  );
 
   bool submitChoices(ChatMessage source, int block, List<Set<int>> choices) {
     if (selected?.messages.lastOrNull != source ||
@@ -129,6 +242,7 @@ class ChatController extends ChangeNotifier {
       ChatMessage(
         MessageRole.user,
         lines.join('\n'),
+        createdAt: DateTime.now().toUtc().toIso8601String(),
         answer: (block: block, selections: selections),
       ),
     );
@@ -137,10 +251,18 @@ class ChatController extends ChangeNotifier {
   bool _send(ChatMessage message) {
     if (busy || !_settings.isConfigured || message.text.isEmpty) return false;
     final current = selected;
-    final conversation = Conversation(
-      id: current?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
-      messages: [...?current?.messages, message],
-    );
+    final now = DateTime.now();
+    final conversation = current == null
+        ? Conversation(
+            id: now.microsecondsSinceEpoch.toString(),
+            createdAtMs: now.millisecondsSinceEpoch,
+            updatedAtMs: now.millisecondsSinceEpoch,
+            messages: [message],
+          )
+        : current.copyWith(
+            messages: [...current.messages, message],
+            updatedAtMs: now.millisecondsSinceEpoch,
+          );
     _selectedId = conversation.id;
     unawaited(_generate(conversation));
     return true;
@@ -209,15 +331,21 @@ class ChatController extends ChangeNotifier {
       if (previous != null && (request.isStopped || _errors.containsKey(id))) {
         _putFirst(previous);
       } else if (text.trim().isNotEmpty) {
+        final now = DateTime.now().toUtc();
         _putFirst(
-          conversation.withMessages([
-            ...conversation.messages,
-            ChatMessage(
-              MessageRole.assistant,
-              text,
-              interrupted: request.isStopped || _errors.containsKey(id),
-            ),
-          ]),
+          conversation.copyWith(
+            updatedAtMs: now.millisecondsSinceEpoch,
+            messages: [
+              ...conversation.messages,
+              ChatMessage(
+                MessageRole.assistant,
+                text,
+                createdAt: now.toIso8601String(),
+                modelId: _settings.model,
+                interrupted: request.isStopped || _errors.containsKey(id),
+              ),
+            ],
+          ),
         );
         _notify();
         try {

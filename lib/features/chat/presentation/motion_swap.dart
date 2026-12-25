@@ -17,10 +17,19 @@ class MotionSwap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
+    // Keep scroll positions and form state alive when the preference changes.
+    final reduced = MediaQuery.disableAnimationsOf(context);
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 240),
-      reverseDuration: const Duration(milliseconds: 160),
+      // An outgoing child can still have its original animation duration.
+      layoutBuilder: (current, previous) =>
+          AnimatedSwitcher.defaultLayoutBuilder(
+            current,
+            reduced ? const [] : previous,
+          ),
+      duration: reduced ? Duration.zero : const Duration(milliseconds: 240),
+      reverseDuration: reduced
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeIn,
       transitionBuilder: _transition,

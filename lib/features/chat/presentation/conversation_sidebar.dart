@@ -2,8 +2,9 @@
 import 'package:flutter/material.dart';
 
 import '../application/chat_controller.dart';
+import '../domain/chat_models.dart';
 
-class ConversationSidebar extends StatelessWidget {
+class ConversationSidebar extends StatefulWidget {
   const ConversationSidebar({
     super.key,
     required this.chat,
@@ -18,119 +19,255 @@ class ConversationSidebar extends StatelessWidget {
   final bool dismissOnSelect;
 
   @override
+  State<ConversationSidebar> createState() => _ConversationSidebarState();
+}
+
+class _ConversationSidebarState extends State<ConversationSidebar> {
+  final _query = TextEditingController();
+  bool _searching = false;
+  late List<Conversation> _history;
+  late List<Conversation> _results;
+
+  @override
+  void initState() {
+    super.initState();
+    _filter();
+  }
+
+  @override
+  void didUpdateWidget(ConversationSidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Streaming deltas don't change stored conversations. Avoid scanning all
+    // message bodies until the search text or immutable history changes.
+    if (_history != widget.chat.conversations) _filter();
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _filter() {
+    _history = widget.chat.conversations;
+    final query = _query.text.trim().toLowerCase();
+    final pinned = <Conversation>[];
+    final regular = <Conversation>[];
+    for (final item in _history) {
+      if (query.isEmpty ||
+          item.title.toLowerCase().contains(query) ||
+          item.messages.any(
+            (message) => message.text.toLowerCase().contains(query),
+          )) {
+        (item.pinned ? pinned : regular).add(item);
+      }
+    }
+    // Preserve the recency order within each group, including after unpinning.
+    _results = [...pinned, ...regular];
+  }
+
+  void _clear({bool close = false}) {
+    _query.clear();
+    setState(() {
+      if (close) _searching = false;
+      _filter();
+    });
+  }
+
+  void _select(String? id) {
+    if (_searching) _clear(close: true);
+    widget.onSelect(id);
+    if (widget.dismissOnSelect) Navigator.pop(context);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    void dismiss() {
-      if (dismissOnSelect) Navigator.of(context).pop();
-    }
-
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     return Material(
       color: scheme.surfaceContainerLow,
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 20, 14, 12),
+          padding: EdgeInsets.fromLTRB(14, 12, 14, bottom + 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 6, bottom: 26),
-                child: Row(
-                  children: [
-                    const QingxuMark(),
-                    const SizedBox(width: 10),
-                    Flexible(
+              Expanded(
+                child: CustomScrollView(
+                  primary: false,
+                  key: ValueKey(_searching),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    SliverToBoxAdapter(
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            '轻叙',
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            '打开就聊。',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
+                          if (!_searching) const _Brand(),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _select(null),
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('新对话'),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: () {
-                  onSelect(null);
-                  dismiss();
-                },
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('新对话'),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 26, 10, 8),
-                child: Text(
-                  '本地对话',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: chat.conversations.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Text(
-                          '还没有对话',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
+                    PinnedHeaderSliver(
+                      child: Material(
+                        color: scheme.surfaceContainerLow,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 12, bottom: 6),
+                          child: _searching
+                              ? _searchBox()
+                              : Row(
+                                  children: [
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        '本地对话',
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '搜索对话',
+                                      onPressed: () =>
+                                          setState(() => _searching = true),
+                                      icon: const Icon(
+                                        Icons.search_rounded,
+                                        size: 21,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ),
+                    if (_results.isEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(
+                            _history.isEmpty ? '还没有对话' : '没有找到匹配的对话',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       )
-                    : ListView.builder(
-                        padding: EdgeInsets.zero,
-                        itemCount: chat.conversations.length,
+                    else
+                      SliverList.builder(
+                        itemCount: _results.length,
                         itemBuilder: (context, index) {
-                          final item = chat.conversations[index];
+                          final item = _results[index];
                           return ListTile(
+                            key: ValueKey(item.id),
                             dense: true,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            leading: const Icon(
-                              Icons.chat_bubble_outline_rounded,
-                              size: 17,
-                            ),
+                            leading: item.pinned
+                                ? const Icon(
+                                    Icons.push_pin_rounded,
+                                    size: 17,
+                                    semanticLabel: '已置顶',
+                                  )
+                                : const Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 17,
+                                  ),
                             title: Text(
                               item.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            selected: item.id == chat.selectedId,
+                            selected: item.id == widget.chat.selectedId,
                             selectedTileColor: scheme.secondaryContainer,
-                            onTap: () {
-                              onSelect(item.id);
-                              dismiss();
-                            },
+                            onTap: () => _select(item.id),
                           );
                         },
                       ),
+                  ],
+                ),
               ),
               const Divider(),
               ListTile(
-                leading: const Icon(Icons.tune_rounded),
-                title: const Text('模型设置'),
-                enabled: !chat.busy,
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('设置'),
+                enabled: !widget.chat.busy,
                 onTap: () {
-                  dismiss();
-                  onSettings();
+                  if (widget.dismissOnSelect) Navigator.pop(context);
+                  widget.onSettings();
                 },
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _searchBox() => TextField(
+    controller: _query,
+    autofocus: true,
+    textInputAction: TextInputAction.search,
+    onChanged: (_) => setState(_filter),
+    decoration: InputDecoration(
+      filled: true,
+      fillColor: Theme.of(context).colorScheme.surface,
+      hintText: '搜索标题和内容',
+      hintStyle: Theme.of(context).textTheme.bodyMedium,
+      prefixIcon: IconButton(
+        tooltip: '退出搜索',
+        onPressed: () => _clear(close: true),
+        icon: const Icon(Icons.arrow_back_rounded, size: 20),
+      ),
+      suffixIcon: _query.text.isEmpty
+          ? null
+          : IconButton(
+              tooltip: '清空搜索',
+              onPressed: _clear,
+              icon: const Icon(Icons.clear_rounded, size: 20),
+            ),
+    ),
+  );
+}
+
+class _Brand extends StatelessWidget {
+  const _Brand();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 8, 0, 26),
+      child: Row(
+        children: [
+          const QingxuMark(),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '轻叙',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '打开就聊。',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
