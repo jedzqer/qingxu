@@ -147,11 +147,6 @@ class _SearchDialogState extends State<_SearchDialog> {
     }
     setState(() => _saving = true);
     final enabled = !_removing && _enabled;
-    if (!enabled && !await confirmDisableSearch(context, widget.chat)) {
-      if (mounted) setState(() => _saving = false);
-      return;
-    }
-    if (!mounted) return;
     final saved = await widget.chat.saveSearchSettings(
       apiKey: key,
       enabled: enabled,

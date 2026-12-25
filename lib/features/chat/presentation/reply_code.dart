@@ -19,23 +19,23 @@ class ReplyCodeBuilder extends MarkdownElementBuilder {
     final language = code is md.Element ? code.attributes['class'] : null;
     // CommonMark appends one line break. Never trim the author's whitespace.
     final text = element.textContent.replaceFirst(RegExp(r'\n$'), '');
-    return _CodeBlock(
+    return ReplyCodeBlock(
       text: text,
       language: language?.replaceFirst('language-', '') ?? '代码',
     );
   }
 }
 
-class _CodeBlock extends StatefulWidget {
-  const _CodeBlock({required this.text, required this.language});
+class ReplyCodeBlock extends StatefulWidget {
+  const ReplyCodeBlock({super.key, required this.text, required this.language});
   final String text;
   final String language;
 
   @override
-  State<_CodeBlock> createState() => _CodeBlockState();
+  State<ReplyCodeBlock> createState() => _ReplyCodeBlockState();
 }
 
-class _CodeBlockState extends State<_CodeBlock> {
+class _ReplyCodeBlockState extends State<ReplyCodeBlock> {
   bool _wrap = false;
 
   @override

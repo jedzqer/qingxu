@@ -17,6 +17,17 @@ const _question = '''```qingxu
 ```''';
 
 void main() {
+  test('HTML 只渲染完整的专用代码块', () {
+    const part = '```html-card\n<b>摘要</b>';
+    expect(parseReply(part, streaming: true).single, isA<PendingBlock>());
+    expect(parseReply(part).single, isA<MarkdownBlock>());
+    expect(parseReply('$part\n```').single, isA<HtmlBlock>());
+    expect(
+      (parseReply('```html\n<b>示例</b>\n```').single as HtmlBlock).page,
+      isTrue,
+    );
+  });
+
   test('图片标记可拆分、混排和复制，错误编号仅保留图注', () {
     const figure = '''```qingxu
 {"type":"image","id":2,"caption":"雪后的断桥"}

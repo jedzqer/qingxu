@@ -339,6 +339,18 @@ class _ChatPageState extends State<ChatPage> {
               chat: _chat,
               onSelect: _select,
               onSettings: _openSettings,
+              onAction: (conversation, action) {
+                switch (action) {
+                  case 'rename':
+                    _rename(conversation);
+                  case 'duplicate':
+                    _duplicate(conversation.id);
+                  case 'pin':
+                    _saveEdit(_chat.togglePin(conversation.id));
+                  case 'delete':
+                    _delete(conversation);
+                }
+              },
               dismissOnSelect: !wide,
             );
             final page = _scaffold(wide: wide, sidebar: sidebar);
@@ -421,33 +433,6 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
           ),
-          if (conversation != null)
-            PopupMenuButton<String>(
-              tooltip: '对话选项',
-              enabled: !_chat.busy,
-              onSelected: (action) {
-                switch (action) {
-                  case 'rename':
-                    _rename(conversation);
-                  case 'duplicate':
-                    _duplicate(conversation.id);
-                  case 'pin':
-                    _saveEdit(_chat.togglePin(conversation.id));
-                  case 'delete':
-                    _delete(conversation);
-                }
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'rename', child: Text('重命名')),
-                const PopupMenuItem(value: 'duplicate', child: Text('复制对话')),
-                PopupMenuItem(
-                  value: 'pin',
-                  child: Text(conversation.pinned ? '取消置顶' : '置顶对话'),
-                ),
-                const PopupMenuDivider(),
-                const PopupMenuItem(value: 'delete', child: Text('删除对话')),
-              ],
-            ),
           const SizedBox(width: 8),
         ],
       ),

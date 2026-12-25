@@ -19,6 +19,19 @@ const _readingPrompt = '''
 {"type":"question","questions":[{"title":"出行方式？","type":"single","options":["步行","骑行"]}]}
 提示级别为 info、important 或 warning。仅在需要补充偏好时，末尾附一个可跳过的问卷，单选 single 或多选 multiple，不等待提交。''';
 
+const _htmlPrompt = '''
+按内容选择展示形式。普通问答用 Markdown，需要视觉排版时按内容选择 HTML 形式，开头标记和结尾的 ``` 各占一行，直接写 HTML，不套 JSON：
+- 简短摘要、指标、单项推荐用卡片。在 Markdown 正文对应位置插入一个或多个 html-card 围栏代码块，前后可继续写 Markdown。卡片使用适配窄屏的 HTML 片段和简单内联样式。例如：
+**今日进度**
+
+```html-card
+<div style="padding:12px;background-color:#e0f2fe;color:#164e63"><strong>已完成 3 项</strong><p>共 5 项任务</p></div>
+```
+
+接下来建议优先处理剩下的两项。
+- 完整报告、复杂布局或动画演示用普通 ```html 代码块，用户点击后全屏预览。讲解运动轨迹、流程或多阶段变化时，若动态演示更直观，主动提供含 title、style 和 body 的响应式完整页面，用 CSS @keyframes 和 transform 演示，配上文字说明，兼顾减少动画偏好。
+预览仅支持离线 HTML 和 CSS，不使用脚本、外部资源、图片、链接、表单或 iframe。''';
+
 bool shouldSearch(ApiSettings settings, ChatMessage? message) =>
     settings.canSearch &&
     message != null &&
@@ -143,7 +156,11 @@ class ChatEngine {
     final messages = [
       ModelMessage(
         MessageRole.system,
-        [_readingPrompt, if (prompt.isNotEmpty) prompt].join('\n\n'),
+        [
+          _readingPrompt,
+          if (preferences.renderHtml) _htmlPrompt,
+          if (prompt.isNotEmpty) prompt,
+        ].join('\n\n'),
       ),
     ];
     // Files in a restored history belong to the device. Only explicitly

@@ -112,6 +112,7 @@ class ThreadView extends StatelessWidget {
                     : (version) => onVersion(conversation.id, index, version),
                 showBubble: preferences.showBubbles,
                 useInAppBrowser: preferences.useInAppBrowser,
+                renderHtml: preferences.renderHtml,
                 autoLoadImages: chat.autoLoadImagesFor(
                   streaming ? chat.searchResults : messages[index].search,
                 ),
@@ -283,6 +284,7 @@ class _MessageCard extends StatelessWidget {
   const _MessageCard({
     required this.autoLoadImages,
     required this.useInAppBrowser,
+    required this.renderHtml,
     super.key,
     required this.onBranch,
     required this.onVersion,
@@ -297,6 +299,7 @@ class _MessageCard extends StatelessWidget {
   final ChatMessage message;
   final bool autoLoadImages;
   final bool useInAppBrowser;
+  final bool renderHtml;
   final VoidCallback? onBranch;
   final ValueChanged<int>? onVersion;
   final bool showBubble;
@@ -360,6 +363,7 @@ class _MessageCard extends StatelessWidget {
               ReplyBody(
                 message: message,
                 autoLoadImages: autoLoadImages,
+                renderHtml: renderHtml,
                 streaming: streaming,
                 nextMessage: nextMessage,
                 onSubmit: onSubmit,

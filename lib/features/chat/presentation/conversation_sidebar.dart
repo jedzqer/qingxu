@@ -9,11 +9,13 @@ class ConversationSidebar extends StatefulWidget {
     super.key,
     required this.chat,
     required this.onSelect,
+    required this.onAction,
     required this.onSettings,
     required this.dismissOnSelect,
   });
 
   final ChatController chat;
+  final void Function(Conversation, String) onAction;
   final ValueChanged<String?> onSelect;
   final VoidCallback onSettings;
   final bool dismissOnSelect;
@@ -190,6 +192,39 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                               item.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                            ),
+                            contentPadding: const EdgeInsets.only(left: 12),
+                            minLeadingWidth: 18,
+                            horizontalTitleGap: 10,
+                            trailing: PopupMenuButton<String>(
+                              tooltip: '对话选项',
+                              enabled: !widget.chat.busy,
+                              onSelected: (action) {
+                                if (action == 'duplicate' &&
+                                    widget.dismissOnSelect) {
+                                  Navigator.pop(context);
+                                }
+                                widget.onAction(item, action);
+                              },
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(
+                                  value: 'rename',
+                                  child: Text('重命名'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'duplicate',
+                                  child: Text('复制对话'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'pin',
+                                  child: Text(item.pinned ? '取消置顶' : '置顶对话'),
+                                ),
+                                const PopupMenuDivider(),
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('删除对话'),
+                                ),
+                              ],
                             ),
                             selected: item.id == widget.chat.selectedId,
                             selectedTileColor: scheme.secondaryContainer,

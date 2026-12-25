@@ -51,16 +51,29 @@ Future<void> openReplyLink(
     );
 }
 
+Future<void> openHtmlPage(
+  BuildContext context,
+  String title,
+  String document,
+) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => _BrowserPage(document: document, title: title),
+  ),
+);
+
 class _BrowserPage extends StatefulWidget {
-  const _BrowserPage({required this.initial});
-  final Uri initial;
+  const _BrowserPage({this.initial, this.document, this.title});
+  final Uri? initial;
+  final String? document;
+  final String? title;
 
   @override
   State<_BrowserPage> createState() => _BrowserPageState();
 }
 
 class _BrowserPageState extends State<_BrowserPage> {
-  late Uri _uri = widget.initial;
+  late Uri _uri = widget.initial!;
+  bool get _offline => widget.document != null;
   WebViewEnvironment? _environment;
   InAppWebViewController? _controller;
   Widget? _webView;
@@ -112,9 +125,14 @@ class _BrowserPageState extends State<_BrowserPage> {
 
   InAppWebView _createWebView() => InAppWebView(
     webViewEnvironment: _environment,
-    initialUrlRequest: URLRequest(url: WebUri.uri(_uri)),
+    initialData: _offline
+        ? InAppWebViewInitialData(data: widget.document!)
+        : null,
+    initialUrlRequest: _offline ? null : URLRequest(url: WebUri.uri(_uri)),
     initialSettings: InAppWebViewSettings(
       useShouldOverrideUrlLoading: true,
+      javaScriptEnabled: !_offline,
+      blockNetworkLoads: _offline,
       allowFileAccess: false,
       allowContentAccess: false,
       allowFileAccessFromFileURLs: false,
@@ -139,7 +157,7 @@ class _BrowserPageState extends State<_BrowserPage> {
       handled: true,
     ),
     shouldOverrideUrlLoading: (_, action) async =>
-        parseWebLink(action.request.url?.toString() ?? '') == null
+        _offline || parseWebLink(action.request.url?.toString() ?? '') == null
         ? NavigationActionPolicy.CANCEL
         : NavigationActionPolicy.ALLOW,
     onLoadStart: (_, url) => _updateUrl(url),
@@ -151,13 +169,13 @@ class _BrowserPageState extends State<_BrowserPage> {
       if (mounted &&
           request.isForMainFrame == true &&
           error.type != WebResourceErrorType.CANCELLED) {
-        setState(() => _error = '未能加载网页，请检查网络后重试。');
+        setState(() => _error = _offline ? '无法显示此页面。' : '未能加载网页，请检查网络后重试。');
       }
     },
   );
 
   void _updateUrl(WebUri? url) {
-    if (!mounted || url == null) return;
+    if (_offline || !mounted || url == null) return;
     final next = parseWebLink(url.toString());
     if (next != null) setState(() => _uri = next);
   }
@@ -189,6 +207,23 @@ class _BrowserPageState extends State<_BrowserPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_offline) {
+      return Scaffold(
+        appBar: AppBar(
+          leading: const BackButton(),
+          title: Text(
+            widget.title!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        body: SafeArea(
+          child: _error != null
+              ? Center(child: Text(_error!))
+              : _webView ?? const Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {

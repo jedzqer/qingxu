@@ -19,6 +19,7 @@ class ChatPreferences {
     this.showSuggestions = true,
     this.showBubbles = true,
     this.useInAppBrowser = false,
+    this.renderHtml = false,
     this.customPrompt = '',
     this.contextTurns = 0,
     this.temperature,
@@ -35,6 +36,7 @@ class ChatPreferences {
   final bool showSuggestions;
   final bool showBubbles;
   final bool useInAppBrowser;
+  final bool renderHtml;
   final String customPrompt;
   // The current user message counts as one turn. Zero keeps all history.
   final int contextTurns;
@@ -50,6 +52,7 @@ class ChatPreferences {
     bool? showSuggestions,
     bool? showBubbles,
     bool? useInAppBrowser,
+    bool? renderHtml,
     String? customPrompt,
     int? contextTurns,
     double? temperature,
@@ -64,6 +67,7 @@ class ChatPreferences {
     showSuggestions: showSuggestions ?? this.showSuggestions,
     showBubbles: showBubbles ?? this.showBubbles,
     useInAppBrowser: useInAppBrowser ?? this.useInAppBrowser,
+    renderHtml: renderHtml ?? this.renderHtml,
     customPrompt: customPrompt ?? this.customPrompt,
     contextTurns: contextTurns ?? this.contextTurns,
     temperature: resetTemperature ? null : temperature ?? this.temperature,

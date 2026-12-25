@@ -9,6 +9,13 @@ final class MarkdownBlock extends ReplyBlock {
   final String text;
 }
 
+final class HtmlBlock extends ReplyBlock {
+  const HtmlBlock(this.source, {required this.page});
+  final String source;
+  final bool page;
+  String get code => '```html\n$source\n```';
+}
+
 final class PendingBlock extends ReplyBlock {
   const PendingBlock();
 }
@@ -61,6 +68,8 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
   var start = 0;
   String? fence;
   int? body;
+  String? html;
+  const formats = {'qingxu', 'html-card', 'html'};
 
   void markdownUntil(int end) {
     var content = text.substring(start, end);
@@ -75,7 +84,20 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
     if (fence != null) {
       if (!marker.startsWith(fence) || info.isNotEmpty) continue;
       if (body != null) {
-        blocks.add(_decode(text.substring(body, match.start)));
+        final source = text.substring(body, match.start);
+        if (html == null) {
+          blocks.add(_decode(source));
+        } else {
+          blocks.add(
+            HtmlBlock(
+              source
+                  .replaceFirst(RegExp(r'^\r?\n'), '')
+                  .replaceFirst(RegExp(r'\r?\n$'), ''),
+              page: html == 'html',
+            ),
+          );
+          html = null;
+        }
         start = match.end;
         body = null;
       }
@@ -84,8 +106,8 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
     }
     if (streaming &&
         match.end == text.length &&
-        '```qingxu'.startsWith(marker + info) &&
-        info != 'qingxu') {
+        formats.any((name) => '```$name'.startsWith(marker + info)) &&
+        !formats.contains(info)) {
       // A partial opening marker can still turn into ordinary Markdown.
       markdownUntil(match.start);
       return blocks;
@@ -94,7 +116,8 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
       continue;
     }
     fence = marker;
-    if (marker == '```' && info == 'qingxu') {
+    if (marker == '```' && formats.contains(info)) {
+      html = info == 'qingxu' ? null : info;
       markdownUntil(match.start);
       body = match.end;
     }
@@ -103,7 +126,11 @@ List<ReplyBlock> parseReply(String text, {bool streaming = false}) {
     markdownUntil(text.length);
   } else {
     blocks.add(
-      streaming ? const PendingBlock() : _fallback(text.substring(body)),
+      streaming
+          ? const PendingBlock()
+          : html != null
+          ? MarkdownBlock('```html${text.substring(body)}')
+          : _fallback(text.substring(body)),
     );
   }
   return blocks;
@@ -213,6 +240,7 @@ String readableReply(String text) => parseReply(text)
     .map(
       (block) => switch (block) {
         MarkdownBlock() => block.text,
+        HtmlBlock() => block.page ? block.code : block.source,
         SearchImageBlock() =>
           block.caption.isEmpty ? '[图片]' : '[图片：${block.caption}]',
         NoticeBlock() => [block.title, block.content].join('\n'),

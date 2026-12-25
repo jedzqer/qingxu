@@ -8,6 +8,7 @@ import 'motion_swap.dart';
 import 'reading_table.dart';
 import 'reply_code.dart';
 import 'reply_questions.dart';
+import 'reply_html.dart';
 import 'search_results.dart';
 import 'streaming_text.dart';
 
@@ -21,6 +22,7 @@ class ReplyBody extends StatefulWidget {
     required this.onCopyLink,
     required this.onOpenLink,
     this.autoLoadImages = false,
+    this.renderHtml = false,
   });
 
   final ChatMessage message;
@@ -30,6 +32,7 @@ class ReplyBody extends StatefulWidget {
   final ValueChanged<String> onCopyLink;
   final ValueChanged<String> onOpenLink;
   final bool autoLoadImages;
+  final bool renderHtml;
 
   @override
   State<ReplyBody> createState() => _ReplyBodyState();
@@ -136,6 +139,10 @@ class _ReplyBodyState extends State<ReplyBody> {
                       : markdown(block.text),
                 ),
               ),
+              HtmlBlock() =>
+                widget.renderHtml
+                    ? ReplyHtml(block: block)
+                    : markdown(block.code),
               NoticeBlock() => _Notice(
                 block: block,
                 child: markdown(block.content),

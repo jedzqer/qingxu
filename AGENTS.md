@@ -22,6 +22,14 @@
 
 ## 验证改动
 
+### 共享 Android 模拟器
+
+- 需要在 Android 上运行、调试或验证时，默认复用 `Qingxu_API_35`。先用 `adb devices -l` 查找在线模拟器，再用 `adb -s <设备ID> emu avd name` 确认 AVD 名称。设备 ID 可能变化，不要写死 `emulator-5554`。
+- 如果该 AVD 尚未运行，用 Android SDK 的 `emulator -avd Qingxu_API_35` 启动这一台，等对应设备在线且 `adb -s <设备ID> shell getprop sys.boot_completed` 返回 `1` 后再部署。找不到该 AVD 时说明阻塞，不另建模拟器或自动切换到真机。
+- 用 `flutter run -d <设备ID>` 运行；执行 ADB 命令时显式指定 `adb -s <设备ID>`。明确要求其他设备或 Android 版本时，按该要求验证。
+
+### 本地检查
+
 首次开发或依赖变化后运行 `flutter pub get`。使用 `dart format` 格式化改动过的 Dart 文件。修改生成流程时补充 `test/chat_engine_test.dart`，修改聊天交互时补充 `test/chat_page_test.dart`。
 
 ```powershell

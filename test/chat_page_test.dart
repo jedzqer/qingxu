@@ -55,6 +55,80 @@ void main() {
     ),
   ];
 
+  testWidgets('从侧栏操作其他对话时保留当前会话', (tester) async {
+    final (chat, store) = await mount(tester, width: 960, history: examples());
+    chat.select('b');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('对话选项'), findsNWidgets(2));
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(ListTile, '新计划'),
+        matching: find.byTooltip('对话选项'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('置顶对话'));
+    await tester.pumpAndSettle();
+    expect(store.history.first.pinned, isTrue);
+    expect(chat.selectedId, 'b');
+  });
+  testWidgets('HTML 卡片内嵌，页面点击才打开，关闭后恢复源码', (tester) async {
+    final (chat, _) = await mount(
+      tester,
+      history: [
+        Conversation(
+          id: 'h',
+          messages: const [
+            ChatMessage(MessageRole.user, '预览'),
+            ChatMessage(MessageRole.assistant, '''**摘要**
+
+```html-card
+<p>卡片正文</p>
+```
+
+*后续建议*
+
+```html-card
+<strong>第二张卡片</strong>
+```
+```html
+<title>周报</title><main>页面正文</main>
+```'''),
+          ],
+        ),
+      ],
+      preferences: const ChatPreferences(renderHtml: true),
+    );
+    chat.select('h');
+    await tester.pumpAndSettle();
+    expect(find.text('卡片正文', findRichText: true), findsOneWidget);
+    double top(String text) =>
+        tester.getTopLeft(find.text(text, findRichText: true)).dy;
+    expect(top('摘要'), lessThan(top('卡片正文')));
+    expect(top('卡片正文'), lessThan(top('后续建议')));
+    expect(top('后续建议'), lessThan(top('第二张卡片')));
+    expect(find.text('周报'), findsOneWidget);
+    expect(find.text('页面正文'), findsNothing);
+    await tester.tap(find.byTooltip('查看 HTML 源码'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('复制代码'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全屏查看页面'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, '周报'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await chat.saveSettings(
+      chat.settings.copyWith(preferences: const ChatPreferences()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('全屏查看页面'), findsNothing);
+    expect(
+      find.textContaining('<p>卡片正文</p>', findRichText: true),
+      findsOneWidget,
+    );
+  });
   testWidgets('历史压缩提示跟随回复版本，在两侧布局切换时保留', (tester) async {
     final (chat, store) = await mount(
       tester,
@@ -339,7 +413,16 @@ void main() {
   });
 
   Future<void> menu(WidgetTester tester, String label) async {
-    await tester.tap(find.byTooltip('对话选项'));
+    if (find.byTooltip('对话选项').evaluate().isEmpty) {
+      tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is ListTile && w.selected),
+        matching: find.byTooltip('对话选项'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text(label));
     await tester.pumpAndSettle();
@@ -1017,7 +1100,7 @@ https://example.org/news
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('对话中开启搜索无需确认，从设置清除搜索密钥需确认，取消不会改动配置', (tester) async {
+  testWidgets('对话中开启搜索无需确认，从设置清除搜索密钥不提示缓存', (tester) async {
     final (chat, store) = await mount(tester, width: 1000, history: examples());
     await chat.saveSettings(
       chat.settings.copyWith(
@@ -1048,12 +1131,7 @@ https://example.org/news
     await tap(find.text('搜索工具'));
     await tap(find.text('清除密钥'));
     await tap(find.text('保存'));
-    expect(find.textContaining('上下文缓存'), findsOneWidget);
-    await tap(find.text('保持开启'));
-    expect(store.settings.canSearch, isTrue);
-    expect(find.text('Tavily 联网搜索'), findsOneWidget);
-    await tap(find.text('保存'));
-    await tap(find.text('确认关闭'));
+    expect(find.textContaining('上下文缓存'), findsNothing);
     expect(store.settings.hasSearchKey, isFalse);
     expect(store.history, hasLength(2));
     expect(tester.takeException(), isNull);

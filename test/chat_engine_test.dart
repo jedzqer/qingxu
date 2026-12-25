@@ -823,6 +823,7 @@ void main() {
           capabilities: const ModelCapabilities(tools: true),
           preferences: const ChatPreferences(
             contextTurns: 1,
+            renderHtml: true,
             customPrompt: '  请用中文回复。  ',
             temperature: 0,
           ),
@@ -851,6 +852,9 @@ void main() {
         expect(messages.first['content'], contains('最多 3 列、6 行数据'));
         expect(messages.first['content'], contains('每格不超过 12 个字'));
         expect(messages.first['content'], contains('可跳过'));
+        for (final format in ['html-card', '```html 代码块', '@keyframes']) {
+          expect(messages.first['content'], contains(format));
+        }
         expect(messages.first['content'], endsWith('请用中文回复。'));
         expect(messages[1], {'role': 'user', 'content': '现在几点？'});
       }
@@ -961,6 +965,8 @@ void main() {
       expect(messages.map((m) => m['role']), ['system', 'user']);
       final prompt = messages.first['content'] as String;
       expect(prompt, contains('```qingxu'));
+      expect(prompt, isNot(contains('html-card')));
+      expect(prompt, isNot(contains('```html 代码块')));
       final examples = const LineSplitter()
           .convert(prompt)
           .where((line) => line.startsWith('{'));
