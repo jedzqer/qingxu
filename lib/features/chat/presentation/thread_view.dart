@@ -257,6 +257,7 @@ class _MessageCard extends StatelessWidget {
                             )
                           : StreamingText(
                               message.text,
+                              key: ValueKey(message.interrupted),
                               style: style,
                               finished: streaming
                                   ? null

@@ -8,8 +8,108 @@ import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
+import 'package:qingxu/previews/chat_preview.dart';
 
 void main() {
+  testWidgets('手机和桌面预览支持离线聊天', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (size, preview) in [
+      (const Size(390, 844), phoneChatPreview),
+      (const Size(1100, 760), desktopChatPreview),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(preview());
+      await tester.pumpAndSettle();
+      expect(find.text('AI 助手'), findsOneWidget);
+      expect(
+        find.text('本地对话'),
+        size.width >= 800 ? findsOneWidget : findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpWidget(phoneChatPreview());
+    await tester.pumpAndSettle();
+    tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 助手'), findsNothing);
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.tap(find.byTooltip('停止生成'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 助手'), findsOneWidget);
+    expect(find.text('回复未完成'), findsOneWidget);
+  });
+
+  testWidgets('大段文字在两次接收之间继续逐字显示，减少动画时直接显示全文', (tester) async {
+    final text = '湖边散步' * 50;
+    Widget sample(bool reduced) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: Scaffold(body: StreamingText(text, style: null)),
+      ),
+    );
+    String visible() => tester
+        .widget<SelectableText>(find.byType(SelectableText))
+        .textSpan!
+        .toPlainText();
+    await tester.pumpWidget(sample(false));
+    await tester.pump(const Duration(milliseconds: 60));
+    final first = visible();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(visible(), startsWith(first));
+    expect(visible().length, inExclusiveRange(first.length, text.length));
+    await tester.pumpWidget(sample(true));
+    expect(find.text(text), findsOneWidget);
+  });
+
+  testWidgets('断流时停住，恢复时先显示首字，大批文字快速追上', (tester) async {
+    Widget sample(String text, {bool done = false}) => MaterialApp(
+      home: Scaffold(
+        body: StreamingText(
+          text,
+          style: null,
+          finished: done ? const Text('已完成') : null,
+        ),
+      ),
+    );
+    String visible() {
+      final text = tester.widget<SelectableText>(find.byType(SelectableText));
+      return text.data ?? text.textSpan!.toPlainText();
+    }
+
+    await tester.pumpWidget(sample('开头'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(visible(), '开头');
+    await tester.pumpWidget(sample('开头继续输出'));
+    expect(visible(), '开头继');
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(visible(), '开头继');
+    await tester.pumpAndSettle();
+
+    final burst = '开头继续输出${'文字' * 150}';
+    await tester.pumpWidget(sample(burst));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(visible(), burst);
+
+    final more = burst + '结尾' * 100;
+    await tester.pumpWidget(sample(more));
+    await tester.pumpWidget(sample(more, done: true));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(visible(), more);
+    await tester.pumpAndSettle();
+    expect(find.text('已完成'), findsOneWidget);
+  });
+
   testWidgets('new glyphs fade and rise without restarting earlier glyphs', (
     tester,
   ) async {
@@ -60,7 +160,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       final top = tester.getTopLeft(find.text('你'));
-      await tester.pump(const Duration(seconds: 10));
+      // Advance the display clock as well as the model's delivery timers.
+      for (var i = 0; i < 200; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       expect(tester.getTopLeft(find.text('你')), top);
       final list = find.byType(ListView);
       final scroll = tester
