@@ -146,3 +146,7 @@ flutter build windows --release
 Android 调试安装包位于 `build/app/outputs/flutter-apk/app-debug.apk`。Windows 运行 `build/windows/x64/runner/Release/qingxu.exe`，与同目录的 DLL 和 `data/` 一起使用。
 
 Android 工程暂用 `com.example.qingxu` 和调试签名，正式发布前需配置自己的应用 ID 和发布签名。
+
+## 开源许可
+
+轻叙采用 [MIT 许可证](LICENSE) 开源。你可以使用、修改、分发和商用本项目，分发软件副本或其实质性部分时须保留版权声明和许可声明。
