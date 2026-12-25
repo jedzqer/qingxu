@@ -1,0 +1,19 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import 'app/qingxu_app.dart';
+import 'features/chat/application/chat_controller.dart';
+import 'features/chat/application/chat_engine.dart';
+import 'features/chat/data/local_chat_store.dart';
+import 'features/chat/data/openai_chat_client.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  final chat = ChatController(
+    LocalChatStore(),
+    ChatEngine(const OpenAiChatClient(), const [CurrentTimeTool()]),
+  );
+  runApp(QingxuApp(chat: chat));
+  unawaited(chat.load());
+}

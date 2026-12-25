@@ -1,0 +1,253 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../domain/chat_models.dart';
+import '../domain/model_client.dart';
+
+class OpenAiChatClient implements ModelClient {
+  const OpenAiChatClient();
+
+  static const _idleTimeout = Duration(seconds: 120);
+  static const _responseLimit = 4 * 1024 * 1024;
+
+  @override
+  Future<ModelReply> complete({
+    required ApiSettings settings,
+    required List<ModelMessage> messages,
+    required List<ToolDefinition> tools,
+    required ChatCancellation cancellation,
+    required void Function(String delta) onText,
+  }) async {
+    cancellation.check();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    unawaited(cancellation.whenStopped.then((_) => client.close(force: true)));
+    try {
+      final base = settings.baseUrl.replaceFirst(RegExp(r'/+$'), '');
+      final endpoint = Uri.parse(
+        base.endsWith('/chat/completions') ? base : '$base/chat/completions',
+      );
+      final request = await client.postUrl(endpoint).timeout(_idleTimeout);
+      request.followRedirects = false;
+      request.headers.contentType = ContentType.json;
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'text/event-stream, application/json',
+      );
+      if (settings.apiKey.isNotEmpty) {
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer ${settings.apiKey}',
+        );
+      }
+      request.add(
+        utf8.encode(
+          jsonEncode({
+            'model': settings.model,
+            'stream': true,
+            'messages': messages.map(_encodeMessage).toList(),
+            if (tools.isNotEmpty)
+              'tools': [
+                for (final tool in tools)
+                  {
+                    'type': 'function',
+                    'function': {
+                      'name': tool.name,
+                      'description': tool.description,
+                      'parameters': tool.parameters,
+                    },
+                  },
+              ],
+          }),
+        ),
+      );
+      final response = await request.close().timeout(_idleTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ChatException(_statusMessage(response.statusCode));
+      }
+      var bytes = 0;
+      final body = response
+          .timeout(_idleTimeout)
+          .map((chunk) {
+            cancellation.check();
+            bytes += chunk.length;
+            if (bytes > _responseLimit) throw const ChatException('回复超过大小上限。');
+            return chunk;
+          })
+          .transform(utf8.decoder);
+
+      final reply = _ReplyBuilder(onText);
+      final mimeType = response.headers.contentType?.mimeType;
+      if (mimeType == 'application/json' ||
+          (mimeType?.endsWith('+json') ?? false)) {
+        reply.add(await body.join(), streamed: false);
+      } else {
+        var done = false;
+        await for (final event in _events(body)) {
+          if (event.trim() == '[DONE]') {
+            done = true;
+            break;
+          }
+          reply.add(event, streamed: true);
+        }
+        if (!done && reply.finishReason == null) {
+          throw const ChatException('回复连接意外中断，请重试。');
+        }
+      }
+      cancellation.check();
+      return reply.build();
+    } on TimeoutException {
+      cancellation.check();
+      throw const ChatException('请求超时，请检查网络后重试。');
+    } on IOException {
+      cancellation.check();
+      throw const ChatException('无法连接到 API，请检查地址和网络。');
+    } on FormatException {
+      throw const ChatException('API 返回格式不兼容，请检查 Chat Completions 地址。');
+    } on ArgumentError {
+      throw const ChatException('API 地址或密钥格式无效。');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Stream<String> _events(Stream<String> body) async* {
+    final data = <String>[];
+    await for (final line in body.transform(const LineSplitter())) {
+      if (line.isEmpty && data.isNotEmpty) {
+        yield data.join('\n');
+        data.clear();
+      } else if (line.startsWith('data:')) {
+        final value = line.substring(5);
+        data.add(value.startsWith(' ') ? value.substring(1) : value);
+      }
+    }
+    if (data.isNotEmpty) yield data.join('\n');
+  }
+
+  Map<String, Object?> _encodeMessage(ModelMessage message) => {
+    'role': message.role.name,
+    'content': message.toolCalls.isNotEmpty && message.text.isEmpty
+        ? null
+        : message.text,
+    if (message.toolCallId != null) 'tool_call_id': message.toolCallId,
+    if (message.reasoning != null) 'reasoning_content': message.reasoning,
+    if (message.toolCalls.isNotEmpty)
+      'tool_calls': [
+        for (final call in message.toolCalls)
+          {
+            'id': call.id,
+            'type': 'function',
+            'function': {'name': call.name, 'arguments': call.arguments},
+          },
+      ],
+  };
+
+  String _statusMessage(int status) => switch (status) {
+    400 || 422 => 'API 拒绝了请求（HTTP $status）。请检查模型名称；模型不支持工具时可在设置中关闭工具调用。',
+    401 || 403 => 'API 未授权（HTTP $status）。请检查 API Key 和模型权限。',
+    404 => '未找到接口或模型（HTTP 404）。请检查 API 地址及模型名称。',
+    429 => 'API 请求受限（HTTP 429）。请检查额度或稍后重试。',
+    >= 300 && < 400 => 'API 要求重定向（HTTP $status）。请填写最终的 API 地址。',
+    _ => 'API 请求失败（HTTP $status）。',
+  };
+}
+
+class _ReplyBuilder {
+  _ReplyBuilder(this._onText);
+
+  final void Function(String) _onText;
+  final _text = StringBuffer();
+  final _reasoning = StringBuffer();
+  final _calls = <int, _ToolCallParts>{};
+  String? finishReason;
+
+  void add(String json, {required bool streamed}) {
+    final data = jsonDecode(json);
+    if (data is! Map<String, dynamic>) throw const FormatException();
+    if (data['error'] != null) throw const ChatException('API 在生成过程中报告错误。');
+    final choices = data['choices'];
+    if (choices is! List) throw const FormatException();
+    if (choices.isEmpty) return; // Some endpoints include a usage-only chunk.
+    final choice = choices.first;
+    if (choice is! Map<String, dynamic>) throw const FormatException();
+    final reason = choice['finish_reason'];
+    if (reason is String) finishReason = reason;
+    final message = choice[streamed ? 'delta' : 'message'];
+    if (message == null && finishReason != null) return;
+    if (message is! Map<String, dynamic>) throw const FormatException();
+
+    final content = message['content'] ?? message['refusal'];
+    if (content is String && content.isNotEmpty) {
+      _text.write(content);
+      _onText(content);
+    }
+    final reasoning = message['reasoning_content'];
+    if (reasoning is String) _reasoning.write(reasoning);
+
+    final calls = message['tool_calls'];
+    if (calls == null) return;
+    if (calls is! List) throw const FormatException();
+    for (var position = 0; position < calls.length; position++) {
+      final entry = calls[position];
+      if (entry is! Map<String, dynamic>) throw const FormatException();
+      final index = entry['index'] ?? position;
+      if (index is! int || index < 0 || index >= 8) {
+        throw const ChatException('工具调用过多或返回格式不兼容。');
+      }
+      final type = entry['type'];
+      if (type != null && type != 'function') {
+        throw const ChatException('API 返回了不支持的工具类型。');
+      }
+      final parts = _calls.putIfAbsent(index, _ToolCallParts.new);
+      final id = entry['id'];
+      if (id is String && id.isNotEmpty) parts.id = id;
+      final function = entry['function'];
+      if (function is! Map<String, dynamic>) continue;
+      final name = function['name'];
+      if (name is String) parts.name.write(name);
+      final arguments = function['arguments'];
+      if (arguments is String) parts.arguments.write(arguments);
+    }
+  }
+
+  ModelReply build() {
+    final ordered = _calls.keys.toList()..sort();
+    final calls = [for (final index in ordered) _calls[index]!.build()];
+    if (calls.map((call) => call.id).toSet().length != calls.length) {
+      throw const ChatException('API 返回了重复的工具调用编号。');
+    }
+    if (finishReason == 'content_filter') {
+      throw const ChatException('回复被服务商的内容过滤拦截。');
+    }
+    if (finishReason == 'length') {
+      throw const ChatException('回复已达到模型的输出长度上限。');
+    }
+    if (finishReason == 'tool_calls' && calls.isEmpty) {
+      throw const ChatException('API 没有返回完整的工具调用。');
+    }
+    if (_text.isEmpty && calls.isEmpty) {
+      throw const ChatException('模型没有返回可显示的回复。');
+    }
+    return ModelReply(
+      _text.toString(),
+      calls,
+      reasoning: _reasoning.isEmpty ? null : _reasoning.toString(),
+    );
+  }
+}
+
+class _ToolCallParts {
+  String? id;
+  final name = StringBuffer();
+  final arguments = StringBuffer();
+
+  ToolCall build() {
+    final callId = id;
+    if (callId == null || name.isEmpty) {
+      throw const ChatException('API 没有返回完整的工具调用。');
+    }
+    return ToolCall(callId, name.toString(), arguments.toString());
+  }
+}
