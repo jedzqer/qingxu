@@ -166,14 +166,6 @@ class _MessageScaler extends TextScaler {
   int get hashCode => Object.hash(system, factor);
 }
 
-String greetingForHour(int hour) => switch (hour) {
-  < 5 => '夜深了',
-  < 11 => '早上好',
-  < 14 => '中午好',
-  < 18 => '下午好',
-  _ => '晚上好',
-};
-
 class _Welcome extends StatelessWidget {
   const _Welcome({
     required this.configured,

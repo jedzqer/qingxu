@@ -17,7 +17,6 @@ import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/reply_code.dart';
 import 'package:qingxu/features/chat/presentation/streaming_markdown.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
-import 'package:qingxu/features/chat/presentation/thread_view.dart';
 import 'package:qingxu/features/sync/sync_config.dart';
 import 'package:qingxu/features/sync/sync_controller.dart';
 import 'package:qingxu/previews/chat_preview.dart';
@@ -58,6 +57,19 @@ void main() {
       '晚上好',
     ]);
   });
+  testWidgets('首页和侧边栏显示相同的问候语与启动图标', (tester) async {
+    await mount(tester, width: 960);
+    expect(find.text(greetingForHour(DateTime.now().hour)), findsNWidgets(2));
+    expect(
+      find.image(
+        const AssetImage(
+          'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+        ),
+      ),
+      findsNWidgets(2),
+    );
+  });
+
   testWidgets('新对话显示问候语且没有模板按钮', (tester) async {
     await mount(tester);
     expect(find.text(greetingForHour(DateTime.now().hour)), findsOneWidget);
