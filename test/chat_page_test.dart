@@ -47,6 +47,65 @@ void main() {
     return (chat, store);
   }
 
+  Future<void> mouseButton(WidgetTester tester, int button) async {
+    final gesture = await tester.startGesture(
+      const Offset(180, 400),
+      kind: PointerDeviceKind.mouse,
+      buttons: button,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('聊天区右滑打开抽屉，系统返回和鼠标侧键只切换覆盖层', (tester) async {
+    await mount(tester);
+    await tester.dragFrom(const Offset(120, 360), const Offset(180, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsNothing);
+    await tester.tap(find.byTooltip('打开侧边栏'));
+    await tester.pumpAndSettle();
+    await mouseButton(tester, kBackMouseButton);
+    expect(find.byType(Drawer), findsNothing);
+    await mouseButton(tester, kForwardMouseButton);
+    expect(find.byType(Drawer), findsOneWidget);
+  });
+
+  testWidgets('宽屏侧栏不占返回层级，鼠标侧键可重新进入设置', (tester) async {
+    await mount(tester, width: 800);
+    await mouseButton(tester, kBackMouseButton);
+    expect(find.byTooltip('收起侧边栏'), findsOneWidget);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('模型设置'));
+    await tester.pumpAndSettle();
+    await mouseButton(tester, kBackMouseButton);
+    expect(find.byType(BackButton), findsOneWidget);
+    await mouseButton(tester, kBackMouseButton);
+    expect(find.byTooltip('收起侧边栏'), findsOneWidget);
+    await mouseButton(tester, kForwardMouseButton);
+    expect(find.text('模型设置'), findsOneWidget);
+    await mouseButton(tester, kForwardMouseButton);
+    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.text('添加供应商'), findsOneWidget);
+  });
+
+  testWidgets('打开抽屉后切换宽屏不会留下可返回的覆盖层', (tester) async {
+    await mount(tester);
+    await tester.tap(find.byTooltip('打开侧边栏'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(800, 844);
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsNothing);
+    expect(find.byTooltip('收起侧边栏'), findsOneWidget);
+    expect(Navigator.canPop(tester.element(find.byType(Scaffold))), isFalse);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsNothing);
+  });
+
   for (final width in [320.0, 800.0]) {
     testWidgets('侧栏只拉取云端对话并保留输入草稿 $width', (tester) async {
       final sync = _Sync();
@@ -275,6 +334,43 @@ void main() {
     chat.send('新会话');
     await tester.pumpAndSettle();
     expect(model.lastPrompt, contains('[消息时间：'));
+  });
+
+  testWidgets('窄屏键盘弹出时工具并入加号，收起时恢复，点击外部保留草稿', (tester) async {
+    final (chat, _) = await mount(tester, width: 320);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        capabilities: const ModelCapabilities(reasoning: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final add = find.byTooltip('添加附件');
+    final search = find.byTooltip('配置联网搜索');
+    final thinking = find.byTooltip('思考设置');
+    final input = find.byType(TextField);
+    final focus = tester.widget<TextField>(input).focusNode!;
+    final width = tester.getSize(input).width;
+    expect(tester.getCenter(search).dx - tester.getCenter(add).dx, 36);
+    expect(tester.getCenter(thinking).dx - tester.getCenter(search).dx, 36);
+    await tester.enterText(input, '输入草稿');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(add, findsOneWidget);
+    expect(search, findsNothing);
+    expect(thinking, findsNothing);
+    expect(tester.getSize(input).width, greaterThan(width));
+    await tester.dragFrom(const Offset(310, 180), const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+    expect(search, findsOneWidget);
+    expect(thinking, findsOneWidget);
+    await tester.tapAt(const Offset(30, 180));
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isFalse);
+    expect(find.text('输入草稿'), findsOneWidget);
   });
 
   for (final width in [320.0, 960.0]) {

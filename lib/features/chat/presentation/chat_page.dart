@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +21,13 @@ import 'thinking_icon.dart';
 import 'thread_view.dart';
 
 class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.chat, this.pickBackup});
+  const ChatPage({
+    super.key,
+    required this.chat,
+    this.pickBackup,
+    this.scaffoldKey,
+  });
+  final GlobalKey<ScaffoldState>? scaffoldKey;
 
   final ChatController chat;
   final BackupPicker? pickBackup;
@@ -34,6 +42,11 @@ class _ChatPageState extends State<ChatPage> {
   final _drafts = <String?, String>{};
   final _files = <String?, List<ChatAttachment>>{};
   bool _sidebarOpen = true;
+  final _localKey = GlobalKey<ScaffoldState>();
+  GlobalKey<ScaffoldState> get _scaffoldKey => widget.scaffoldKey ?? _localKey;
+  final _bodyKey = GlobalKey();
+  bool get _drawerOpen => _scaffoldKey.currentState?.isDrawerOpen ?? false;
+  double _dragDistance = 0;
   bool _picking = false;
 
   List<ChatAttachment> get _attachments => _files[_chat.selectedId] ?? const [];
@@ -330,12 +343,8 @@ class _ChatPageState extends State<ChatPage> {
   void _openSettings() {
     if (_chat.busy) return;
     FocusScope.of(context).unfocus();
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            SettingsPage(chat: _chat, pickBackup: widget.pickBackup),
-      ),
-    );
+    final page = SettingsPage(chat: _chat, pickBackup: widget.pickBackup);
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
   Future<void> _rename(Conversation conversation) async {
@@ -521,106 +530,196 @@ class _ChatPageState extends State<ChatPage> {
   Widget _scaffold({required bool wide, required Widget sidebar}) {
     final conversation = _chat.selected;
     final configured = _chat.settings.isConfigured;
-    return Scaffold(
-      drawer: wide
-          ? null
-          : Drawer(
-              width: MediaQuery.sizeOf(context).width - 24,
-              child: sidebar,
-            ),
-      appBar: AppBar(
-        leadingWidth: 100,
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 4),
-          child: Row(
-            children: [
-              if (wide)
-                IconButton(
-                  tooltip: _sidebarOpen ? '收起侧边栏' : '展开侧边栏',
-                  onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
-                  icon: Icon(
-                    _sidebarOpen ? Icons.menu_open_rounded : Icons.menu_rounded,
-                  ),
-                )
-              else
-                Builder(
-                  builder: (context) => IconButton(
-                    tooltip: '打开侧边栏',
-                    onPressed: Scaffold.of(context).openDrawer,
-                    icon: const Icon(Icons.menu_rounded),
-                  ),
-                ),
-              IconButton(
-                tooltip: '新对话',
-                onPressed: () => _select(null),
-                icon: const Icon(Icons.add_comment_outlined, size: 22),
+    return PopScope<void>(
+      canPop: wide || !_drawerOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !wide && _drawerOpen) {
+          _scaffoldKey.currentState?.closeDrawer();
+        }
+      },
+      child: Scaffold(
+        // Reset the overlay on layout changes while preserving the chat body.
+        key: wide ? null : _scaffoldKey,
+        onDrawerChanged: (_) => setState(() {}),
+        drawer: wide
+            ? null
+            : Drawer(
+                width: MediaQuery.sizeOf(context).width - 24,
+                child: sidebar,
               ),
-            ],
-          ),
-        ),
-        titleSpacing: 4,
-        title: Text(
-          conversation?.title ?? (wide ? '新对话' : '轻叙'),
-          style: Theme.of(context).textTheme.titleMedium
-              ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          Tooltip(
-            message: '选择对话模型',
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: wide ? 210 : MediaQuery.sizeOf(context).width * .43,
-              ),
-              child: TextButton.icon(
-                onPressed: _chat.busy
-                    ? null
-                    : () => showModelPicker(context, _chat),
-                iconAlignment: IconAlignment.end,
-                icon: const Icon(Icons.expand_more_rounded, size: 18),
-                label: Text(
-                  configured ? _chat.settings.model : '选择模型',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(
+        appBar: AppBar(
+          leadingWidth: 100,
+          leading: Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Row(
               children: [
-                Expanded(
-                  child: ThreadView(
-                    chat: _chat,
-                    onSettings: _chooseOrConfigure,
-                    onBranch: (id, index) => _duplicate(id, through: index),
-                    onVersion: (id, index, version) =>
-                        _saveEdit(_chat.selectVersion(id, index, version)),
-                    onPrompt: (prompt) {
-                      _input.value = TextEditingValue(
-                        text: prompt,
-                        selection: TextSelection.collapsed(
-                          offset: prompt.length,
-                        ),
-                      );
-                      _focus.requestFocus();
-                    },
-                    onRetry: _retry,
+                if (wide)
+                  IconButton(
+                    tooltip: _sidebarOpen ? '收起侧边栏' : '展开侧边栏',
+                    onPressed: () =>
+                        setState(() => _sidebarOpen = !_sidebarOpen),
+                    icon: Icon(
+                      _sidebarOpen
+                          ? Icons.menu_open_rounded
+                          : Icons.menu_rounded,
+                    ),
+                  )
+                else
+                  Builder(
+                    builder: (context) => IconButton(
+                      tooltip: '打开侧边栏',
+                      onPressed: Scaffold.of(context).openDrawer,
+                      icon: const Icon(Icons.menu_rounded),
+                    ),
                   ),
+                IconButton(
+                  tooltip: '新对话',
+                  onPressed: () => _select(null),
+                  icon: const Icon(Icons.add_comment_outlined, size: 22),
                 ),
-                _composer(wide),
               ],
             ),
           ),
+          titleSpacing: 4,
+          title: Text(
+            conversation?.title ?? (wide ? '新对话' : '轻叙'),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            Tooltip(
+              message: '选择对话模型',
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: wide ? 210 : MediaQuery.sizeOf(context).width * .43,
+                ),
+                child: TextButton.icon(
+                  onPressed: _chat.busy
+                      ? null
+                      : () => showModelPicker(context, _chat),
+                  iconAlignment: IconAlignment.end,
+                  icon: const Icon(Icons.expand_more_rounded, size: 18),
+                  label: Text(
+                    configured ? _chat.settings.model : '选择模型',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
         ),
+        body: SafeArea(
+          key: _bodyKey,
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      supportedDevices: const {PointerDeviceKind.touch},
+                      dragStartBehavior: DragStartBehavior.down,
+                      onHorizontalDragStart: wide
+                          ? null
+                          : (_) => _dragDistance = 0,
+                      onHorizontalDragUpdate: wide
+                          ? null
+                          : (details) {
+                              _dragDistance += details.delta.dx;
+                              if (_dragDistance >= 56 && !_drawerOpen) {
+                                _scaffoldKey.currentState?.openDrawer();
+                              }
+                            },
+                      child: ThreadView(
+                        chat: _chat,
+                        onSettings: _chooseOrConfigure,
+                        onBranch: (id, index) => _duplicate(id, through: index),
+                        onVersion: (id, index, version) =>
+                            _saveEdit(_chat.selectVersion(id, index, version)),
+                        onPrompt: (prompt) {
+                          _input.value = TextEditingValue(
+                            text: prompt,
+                            selection: TextSelection.collapsed(
+                              offset: prompt.length,
+                            ),
+                          );
+                          _focus.requestFocus();
+                        },
+                        onRetry: _retry,
+                      ),
+                    ),
+                  ),
+                  _composer(wide),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _composerTools(bool wide) {
+    final hidden = !wide && MediaQuery.viewInsetsOf(context).bottom > 0;
+    Widget button(Widget child) =>
+        wide ? child : SizedBox(width: 36, child: child);
+    return Padding(
+      padding: EdgeInsets.only(bottom: 3, right: wide ? 0 : 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(
+            IconButton(
+              tooltip: '添加附件',
+              onPressed: _picking ? null : _pick,
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: hidden ? 0 : 1),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            builder: (context, factor, child) => factor == 0
+                ? const SizedBox.shrink()
+                : ClipRect(
+                    child: Align(
+                      widthFactor: factor,
+                      alignment: Alignment.centerRight,
+                      child: Opacity(opacity: factor, child: child),
+                    ),
+                  ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                button(
+                  _SearchButton(
+                    settings: _chat.settings,
+                    onPressed: _chat.busy || _picking ? null : _toggleSearch,
+                    onSettings: () => showSearchSettings(context, _chat),
+                  ),
+                ),
+                if (wide) const SizedBox(width: 4),
+                if (_chat.settings.capabilities.reasoning)
+                  button(
+                    IconButton(
+                      tooltip: '思考设置',
+                      isSelected: _chat.settings.useThinking,
+                      icon: ThinkingIcon(enabled: _chat.settings.useThinking),
+                      onPressed: _chat.busy || _picking ? null : _editThinking,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -666,34 +765,7 @@ class _ChatPageState extends State<ChatPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: IconButton(
-                      tooltip: '添加附件',
-                      onPressed: _picking ? null : _pick,
-                      icon: const Icon(Icons.add_rounded),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3, right: 4),
-                    child: _SearchButton(
-                      settings: _chat.settings,
-                      onPressed: _chat.busy || _picking ? null : _toggleSearch,
-                      onSettings: () => showSearchSettings(context, _chat),
-                    ),
-                  ),
-                  if (_chat.settings.capabilities.reasoning)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: IconButton(
-                        tooltip: '思考设置',
-                        isSelected: _chat.settings.useThinking,
-                        icon: ThinkingIcon(enabled: _chat.settings.useThinking),
-                        onPressed: _chat.busy || _picking
-                            ? null
-                            : _editThinking,
-                      ),
-                    ),
+                  _composerTools(wide),
                   Expanded(
                     child: TextField(
                       controller: _input,

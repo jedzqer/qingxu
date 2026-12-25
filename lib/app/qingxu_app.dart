@@ -1,6 +1,7 @@
 // The Markdown renderer still uses the SDK Material theme and localizations.
 // ignore_for_file: deprecated_member_use
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -29,6 +30,8 @@ class QingxuApp extends StatefulWidget {
 
 class _QingxuAppState extends State<QingxuApp> {
   final _navigator = GlobalKey<NavigatorState>();
+  final _history = _MouseNavigation();
+  PointerDownEvent? _outsideDown;
   bool _onboardingChecked = false;
   late ChatPreferences _preferences = widget.chat.settings.preferences;
 
@@ -125,6 +128,7 @@ class _QingxuAppState extends State<QingxuApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigator,
+      navigatorObservers: [_history],
       title: '轻叙',
       debugShowCheckedModeBanner: false,
       locale: const Locale('zh', 'CN'),
@@ -148,10 +152,95 @@ class _QingxuAppState extends State<QingxuApp> {
             disableAnimations:
                 media.disableAnimations || _preferences.reduceMotion,
           ),
-          child: child!,
+          child: Actions(
+            actions: {
+              if (media.size.width < 800 &&
+                  Theme.of(context).platform == TargetPlatform.android) ...{
+                EditableTextTapOutsideIntent:
+                    CallbackAction<EditableTextTapOutsideIntent>(
+                      onInvoke: (intent) {
+                        _outsideDown = intent.pointerDownEvent;
+                        return null;
+                      },
+                    ),
+                EditableTextTapUpOutsideIntent:
+                    CallbackAction<EditableTextTapUpOutsideIntent>(
+                      onInvoke: (intent) {
+                        // A system back swipe can also start outside the field.
+                        final down = _outsideDown;
+                        final up = intent.pointerUpEvent;
+                        _outsideDown = null;
+                        if (down != null &&
+                            down.pointer == up.pointer &&
+                            (up.position - down.position).distance <=
+                                kTouchSlop) {
+                          intent.focusNode.unfocus();
+                        }
+                        return null;
+                      },
+                    ),
+              },
+            },
+            child: Listener(onPointerDown: _history.handle, child: child!),
+          ),
         );
       },
-      home: ChatPage(chat: widget.chat, pickBackup: widget.pickBackup),
+      home: ChatPage(
+        chat: widget.chat,
+        pickBackup: widget.pickBackup,
+        scaffoldKey: _history.scaffold,
+      ),
     );
+  }
+}
+
+class _MouseNavigation extends NavigatorObserver {
+  final scaffold = GlobalKey<ScaffoldState>();
+  final _forward = <WidgetBuilder>[];
+  bool _replaying = false;
+  bool _restoreDrawer = false;
+  Route<dynamic>? _top;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _top = route;
+    if (!_replaying && route is PageRoute) {
+      _forward.clear();
+      _restoreDrawer = false;
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _top = previousRoute;
+    if (route is MaterialPageRoute<void>) _forward.add(route.builder);
+  }
+
+  void handle(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    final state = scaffold.currentState;
+    if (event.buttons == kBackMouseButton) {
+      if (_top?.isFirst == true && state?.isDrawerOpen == true) {
+        _restoreDrawer = true;
+        state!.closeDrawer();
+      } else {
+        navigator?.maybePop();
+      }
+    } else if (event.buttons == kForwardMouseButton && _top is PageRoute) {
+      if (state?.isDrawerOpen == true) return;
+      if (_restoreDrawer && state?.hasDrawer == true) {
+        _restoreDrawer = false;
+        state!.openDrawer();
+      } else if (_forward.isNotEmpty) {
+        _replaying = true;
+        try {
+          navigator!.push(
+            MaterialPageRoute<void>(builder: _forward.removeLast()),
+          );
+        } finally {
+          _replaying = false;
+        }
+      }
+    }
   }
 }

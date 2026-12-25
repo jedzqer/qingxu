@@ -53,10 +53,11 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     ModelProvider? provider,
     ProviderPreset? preset,
   }) async {
+    final chat = widget.chat;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => _ProviderEditor(
-          chat: widget.chat,
+          chat: chat,
           catalog: catalog,
           provider: provider,
           preset: preset,

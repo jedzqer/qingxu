@@ -60,10 +60,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _openModel() async {
+    final chat = widget.chat;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ApiSettingsPage(chat: widget.chat),
-      ),
+      MaterialPageRoute<void>(builder: (_) => ApiSettingsPage(chat: chat)),
     );
     if (mounted) setState(() {});
   }
