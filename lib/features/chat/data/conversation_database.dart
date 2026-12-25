@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../domain/chat_models.dart';
@@ -16,8 +18,9 @@ class ConversationDatabase {
     final db = sqlite3.open('$directory/conversations.sqlite');
     try {
       db.execute('PRAGMA busy_timeout = 5000');
-      if (db.userVersion == 0) _migrate(db);
-      if (db.userVersion != 1) throw const FormatException('不支持的会话数据库版本');
+      db.execute('PRAGMA foreign_keys = ON');
+      if (db.userVersion < 2) _migrate(db);
+      if (db.userVersion != 2) throw const FormatException('不支持的会话数据库版本');
       return action(db);
     } finally {
       db.close();
@@ -26,11 +29,13 @@ class ConversationDatabase {
 
   void _migrate(Database db) {
     final legacy = File('$directory/conversations.json');
+    var migratedFile = false;
     _transaction(db, () {
-      if (db.userVersion != 0) return;
-      db.execute('CREATE TABLE history_state (revision INTEGER NOT NULL)');
-      db.execute('INSERT INTO history_state VALUES (0)');
-      db.execute('''CREATE TABLE conversations (
+      if (db.userVersion == 2) return;
+      if (db.userVersion == 0) {
+        db.execute('CREATE TABLE history_state (revision INTEGER NOT NULL)');
+        db.execute('INSERT INTO history_state VALUES (0)');
+        db.execute('''CREATE TABLE conversations (
         id TEXT PRIMARY KEY NOT NULL,
         position INTEGER NOT NULL,
         title TEXT,
@@ -40,8 +45,23 @@ class ConversationDatabase {
         updated_at_ms INTEGER,
         body TEXT NOT NULL
       )''');
-      db.execute('CREATE INDEX conversation_order ON conversations(position)');
-      if (legacy.existsSync()) {
+        db.execute(
+          'CREATE INDEX conversation_order ON conversations(position)',
+        );
+      }
+      db.execute('''CREATE TABLE attachments (
+        hash TEXT PRIMARY KEY NOT NULL,
+        bytes BLOB NOT NULL
+      ) WITHOUT ROWID''');
+      db.execute('''CREATE TABLE conversation_attachments (
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        hash TEXT NOT NULL REFERENCES attachments(hash),
+        PRIMARY KEY(conversation_id, hash)
+      ) WITHOUT ROWID''');
+      db.execute(
+        'CREATE INDEX attachment_refs ON conversation_attachments(hash)',
+      );
+      if (db.userVersion == 0 && legacy.existsSync()) {
         final json = jsonDecode(legacy.readAsStringSync());
         if (json['version'] != 1) throw const FormatException();
         final history = <String, Conversation>{};
@@ -56,11 +76,12 @@ class ConversationDatabase {
           );
         }
         _update(db, history.keys.toList(), history);
+        migratedFile = true;
       }
-      db.userVersion = 1;
+      db.userVersion = 2;
     });
     try {
-      if (legacy.existsSync()) legacy.deleteSync();
+      if (migratedFile) legacy.deleteSync();
     } on FileSystemException {
       // The committed database is authoritative, even if cleanup fails.
     }
@@ -87,6 +108,10 @@ class ConversationDatabase {
   );
 
   List<Conversation> _readRows(Database db) {
+    final blobs = <String, Uint8List>{
+      for (final row in db.select('SELECT hash, bytes FROM attachments'))
+        row['hash'] as String: row['bytes'] as Uint8List,
+    };
     final query = db.prepare('SELECT * FROM conversations ORDER BY position');
     final result = <Conversation>[];
     try {
@@ -94,7 +119,9 @@ class ConversationDatabase {
       while (cursor.moveNext()) {
         final row = cursor.current;
         final body = jsonDecode(row['body'] as String);
-        if (body['version'] != 1) throw const FormatException();
+        if (body['version'] != 1 && body['version'] != 2) {
+          throw const FormatException();
+        }
         result.add(
           Conversation(
             id: row['id'] as String,
@@ -103,7 +130,7 @@ class ConversationDatabase {
             source: row['source'] as String?,
             createdAtMs: row['created_at_ms'] as int?,
             updatedAtMs: row['updated_at_ms'] as int?,
-            messages: _messages(body['messages'] as List),
+            messages: _messages(body['messages'] as List, blobs),
           ),
         );
       }
@@ -143,6 +170,7 @@ class ConversationDatabase {
     final save = db.prepare('''INSERT OR REPLACE INTO conversations
       (id, position, title, pinned, source, created_at_ms, updated_at_ms, body)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)''');
+    final hashes = Map<Uint8List, String>.identity();
     try {
       // Walk backwards, keeping gaps. A move to the top gets a smaller
       // position without rewriting all the other conversations.
@@ -153,6 +181,25 @@ class ConversationDatabase {
         next = position;
         final item = changes[id];
         if (item != null) {
+          final references = <String>{};
+          String persist(Uint8List bytes) {
+            final hash = hashes.putIfAbsent(bytes, () {
+              final digest = sha256.convert(bytes).toString();
+              if (db.select('SELECT 1 FROM attachments WHERE hash = ?', [
+                digest,
+              ]).isEmpty) {
+                db.execute('INSERT INTO attachments VALUES (?, ?)', [
+                  digest,
+                  bytes,
+                ]);
+              }
+              return digest;
+            });
+            references.add(hash);
+            return hash;
+          }
+
+          // REPLACE deletes the old row and cascades to its reference list.
           save.execute([
             id,
             position,
@@ -161,8 +208,14 @@ class ConversationDatabase {
             item.source,
             item.createdAtMs,
             item.updatedAtMs,
-            _encode(item.messages),
+            _encode(item.messages, persist),
           ]);
+          for (final hash in references) {
+            db.execute('INSERT INTO conversation_attachments VALUES (?, ?)', [
+              id,
+              hash,
+            ]);
+          }
         } else if (previous == null) {
           throw StateError('会话已在其他窗口更改');
         } else if (position != previous) {
@@ -175,13 +228,28 @@ class ConversationDatabase {
       for (final id in old.keys) {
         db.execute('DELETE FROM conversations WHERE id = ?', [id]);
       }
+      db.execute('''DELETE FROM attachments WHERE NOT EXISTS (
+        SELECT 1 FROM conversation_attachments WHERE hash = attachments.hash
+      )''');
     } finally {
       save.close();
     }
   }
 
-  List<ChatMessage> _messages(List<dynamic> entries) => [
+  List<ChatMessage> _messages(
+    List<dynamic> entries, [
+    Map<String, Uint8List> blobs = const {},
+  ]) => [
     for (final message in entries)
+      if (message['versions'] case final List versions)
+        ChatMessage.fromVersions([
+          for (final version in versions) _message(version, blobs),
+        ], message['selectedIndex'] as int)
+      else
+        _message(message, blobs),
+  ];
+
+  ChatMessage _message(Map message, Map<String, Uint8List> blobs) =>
       ChatMessage(
         MessageRole.values.byName(message['role'] as String),
         message['text'] as String,
@@ -189,6 +257,14 @@ class ConversationDatabase {
         modelId: message['modelId'] as String?,
         createdAt: message['createdAt'] as String?,
         interrupted: message['interrupted'] as bool? ?? false,
+        attachments: List.unmodifiable([
+          for (final file in message['attachments'] as List? ?? const [])
+            ChatAttachment(
+              name: file['name'] as String,
+              mimeType: file['mimeType'] as String,
+              bytes: blobs[file['hash']],
+            ),
+        ]),
         answer: switch (message['answer']) {
           {'block': int block, 'selections': List choices} => (
             block: block,
@@ -198,23 +274,48 @@ class ConversationDatabase {
           ),
           _ => null,
         },
-      ),
-  ];
+      );
 
-  String _encode(List<ChatMessage> messages) => jsonEncode({
-    'version': 1,
+  String _encode(
+    List<ChatMessage> messages,
+    String Function(Uint8List) persist,
+  ) => jsonEncode({
+    'version': 2,
     'messages': [
       for (final message in messages)
-        {
-          'id': ?message.id,
-          'role': message.role.name,
-          'text': message.text,
-          'modelId': ?message.modelId,
-          'createdAt': ?message.createdAt,
-          if (message.interrupted) 'interrupted': true,
-          if (message.answer case final answer?)
-            'answer': {'block': answer.block, 'selections': answer.selections},
-        },
+        if (message.versions.length > 1)
+          {
+            'versions': [
+              for (final version in message.versions)
+                _encodeMessage(version, persist),
+            ],
+            'selectedIndex': message.selectedIndex,
+          }
+        else
+          _encodeMessage(message, persist),
     ],
   });
+
+  Map<String, Object?> _encodeMessage(
+    ChatMessage message,
+    String Function(Uint8List) persist,
+  ) => {
+    'id': ?message.id,
+    'role': message.role.name,
+    'text': message.text,
+    'modelId': ?message.modelId,
+    'createdAt': ?message.createdAt,
+    if (message.interrupted) 'interrupted': true,
+    if (message.attachments.isNotEmpty)
+      'attachments': [
+        for (final file in message.attachments)
+          {
+            'name': file.name,
+            'mimeType': file.mimeType,
+            if (file.bytes case final bytes?) 'hash': persist(bytes),
+          },
+      ],
+    if (message.answer case final answer?)
+      'answer': {'block': answer.block, 'selections': answer.selections},
+  };
 }

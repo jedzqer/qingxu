@@ -194,12 +194,215 @@ void main() {
     expect(chat.selected!.messages.last.createdAt, isNotNull);
   });
 
+  test('旧配置重新导入仅补充未记录的能力，不更改旧密钥或启用已停用供应商', () async {
+    const legacy = ModelCapabilities.legacy(tools: false);
+    const old = ApiProfile(
+      name: '离线',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'a',
+      apiKey: '',
+      capabilities: legacy,
+      enabled: false,
+    );
+    const added = ApiProfile(
+      name: '离线',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'b',
+      apiKey: '',
+      capabilities: ModelCapabilities(vision: true),
+    );
+    const active = ApiProfile(
+      name: '本地',
+      baseUrl: ApiSettings.demoUrl,
+      model: 'c',
+      apiKey: '',
+      capabilities: ModelCapabilities(reasoning: true, tools: true),
+    );
+    final store = _MemoryStore()
+      ..settings = const ApiSettings(
+        baseUrl: ApiSettings.demoUrl,
+        model: 'c',
+        capabilities: legacy,
+        profiles: [old],
+      );
+    final chat = ChatController(store, ChatEngine(_Model(), const []));
+    addTearDown(chat.dispose);
+    await chat.load();
+    final changed = await chat.importModels([
+      old.copyWith(capabilities: added.capabilities),
+      added,
+      active,
+    ]);
+    expect(changed, (added: 1, updated: 2));
+    expect(
+      store.settings.profiles.every((p) => !p.enabled && p.capabilities.vision),
+      isTrue,
+    );
+    expect(store.settings.capabilities.reasoning, isTrue);
+    expect(store.settings.useThinking, isFalse);
+    expect(store.settings.canUseTools, isFalse);
+    expect(store.settings.apiKey, isEmpty);
+    expect((await chat.importModels([old, added, active])).updated, 0);
+  });
+
+  testWidgets('附件单独发送时用文件名做标题，重试需明确选择并沿用版本', (tester) async {
+    final (chat, store) = await mount(tester, model: _Model());
+    final file = ChatAttachment(
+      name: '计划.txt',
+      mimeType: 'text/plain',
+      bytes: Uint8List.fromList([65]),
+    );
+    expect(chat.send('', attachments: [file]), isTrue);
+    await tester.pumpAndSettle();
+    expect(store.history.first.title, file.name);
+    await tester.tap(find.byTooltip('重新生成'));
+    await tester.pumpAndSettle();
+    expect(find.text('重新发送附件？'), findsOneWidget);
+    expect(find.text('仅发送文字'), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(chat.selected!.messages.last.versions, hasLength(1));
+    await tester.tap(find.byTooltip('重新生成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('连同附件发送'));
+    await tester.pumpAndSettle();
+    expect(chat.selected!.messages.last.versions, hasLength(2));
+  });
+
   Future<void> menu(WidgetTester tester, String label) async {
     await tester.tap(find.byTooltip('对话选项'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(label));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('宽屏侧栏推拉改变聊天区宽度，窄屏抽屉只覆盖聊天区', (tester) async {
+    await mount(tester, width: 920);
+    final page = find.byType(Scaffold);
+    final expanded = tester.getSize(page).width;
+    await tester.enterText(find.byType(TextField), '保留草稿');
+    await tester.tap(find.byTooltip('收起侧边栏'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getSize(page).width, inExclusiveRange(expanded, 920));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(page).width, 920);
+    expect(find.text('本地对话'), findsNothing);
+    await tester.tap(find.byTooltip('展开侧边栏'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(page).width, expanded);
+    tester.view.physicalSize = const Size(620, 780);
+    await tester.pumpAndSettle();
+    tester.state<ScaffoldState>(page).openDrawer();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(Drawer)).width, 596);
+    expect(tester.getSize(page).width, 620);
+    await tester.tap(find.byTooltip('关闭侧边栏'));
+    await tester.pumpAndSettle();
+    expect(find.text('保留草稿'), findsOneWidget);
+  });
+
+  testWidgets('重试保留版本，切换、分支和复制互不影响且保留原草稿', (tester) async {
+    final (chat, store) = await mount(
+      tester,
+      history: examples(),
+      model: _Model(),
+    );
+    chat.select('b');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('重新生成'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(store.history.first.messages.last.text, '**你好！**');
+    await tester.tap(find.byTooltip('上一个版本'));
+    await tester.pumpAndSettle();
+    expect(store.history.first.messages.last.text, contains('骑行'));
+    await tester.enterText(find.byType(TextField), '草稿留在旅行');
+    await tester.tap(find.byTooltip('从这里创建分支').first);
+    await tester.pumpAndSettle();
+    expect(chat.selected!.messages, hasLength(1));
+    expect(chat.selected!.title, '分支 · 旅行');
+    expect(find.text('草稿留在旅行'), findsNothing);
+    final branch = chat.selectedId;
+    tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '旅行'));
+    await tester.pumpAndSettle();
+    expect(find.text('草稿留在旅行'), findsOneWidget);
+    await menu(tester, '复制对话');
+    expect(chat.selected!.title, '副本 · 旅行');
+    await tester.tap(find.byTooltip('下一个版本'));
+    await tester.pumpAndSettle();
+    expect(chat.selected!.messages.last.selectedIndex, 1);
+    expect(
+      store.history
+          .singleWhere((item) => item.id == 'b')
+          .messages
+          .last
+          .selectedIndex,
+      0,
+    );
+    expect(
+      store.history.singleWhere((item) => item.id == branch).messages,
+      hasLength(1),
+    );
+  });
+
+  testWidgets('旧版导入按消息 ID 补回附件和备选版本，保留本地续聊，重复导入不写库', (tester) async {
+    final original = Conversation(
+      id: 'rikkahub:old',
+      source: 'rikkahub',
+      customTitle: '自定义',
+      pinned: true,
+      messages: const [
+        ChatMessage(MessageRole.user, '[文档]', id: 'u'),
+        ChatMessage(MessageRole.assistant, '原稿', id: 'a'),
+        ChatMessage(MessageRole.user, '本地续聊'),
+      ],
+    );
+    final incoming = original.copyWith(
+      customTitle: '备份名',
+      pinned: false,
+      messages: [
+        const ChatMessage(
+          MessageRole.user,
+          '',
+          id: 'u',
+          attachments: [ChatAttachment(name: '示例.txt', mimeType: 'text/plain')],
+        ),
+        ChatMessage.fromVersions(const [
+          ChatMessage(MessageRole.assistant, '备选', id: 'b'),
+          ChatMessage(MessageRole.assistant, '原稿', id: 'a'),
+        ], 0),
+        ChatMessage.fromVersions(const [
+          ChatMessage(
+            MessageRole.assistant,
+            '',
+            interrupted: true,
+            id: 'hidden',
+          ),
+          ChatMessage(MessageRole.assistant, '原来未选中的回复', id: 'reply'),
+        ], 0),
+      ],
+    );
+    final (chat, store) = await mount(tester, history: [original]);
+    chat.select(original.id);
+    expect((await chat.importHistory([incoming])).updated, 1);
+    final restored = store.history.single;
+    expect(restored.pinned, isTrue);
+    expect(restored.title, '自定义');
+    expect(restored.messages[1].selectedIndex, 1);
+    expect(restored.messages[2].versions.last.text, '原来未选中的回复');
+    expect(restored.messages.last.text, '本地续聊');
+    store.failHistoryWrite = true;
+    expect((await chat.importHistory([incoming])).updated, 0);
+    await tester.pumpAndSettle();
+    expect(find.text('示例.txt'), findsOneWidget);
+    expect(find.text('附件缺失'), findsOneWidget);
+    expect(await chat.selectVersion(original.id, 1, 0), isFalse);
+    expect(await chat.duplicate(original.id), isNull);
+    expect(chat.selected, same(restored));
+  });
 
   testWidgets('搜索本地标题和内容，清空、选择和新建都不影响草稿', (tester) async {
     final (chat, _) = await mount(tester, width: 800, history: examples());
@@ -685,6 +888,25 @@ void main() {
     expect(find.text('甲乙'), findsOneWidget);
   });
 
+  Future<void> addProvider(WidgetTester tester) async {
+    for (final label in ['前往设置', '模型设置', '添加供应商']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> saveProvider(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存设置'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+  }
+
   testWidgets(
     'offline stream preserves the reading position and can be stopped',
     (tester) async {
@@ -700,13 +922,10 @@ void main() {
       addTearDown(chat.dispose);
       await chat.load();
       await tester.pumpWidget(QingxuApp(chat: chat));
-      await tester.tap(find.text('配置模型'));
-      await tester.pumpAndSettle();
+      await addProvider(tester);
       await tester.tap(find.text('填入离线测试地址（无需密钥）'));
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('保存设置'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await saveProvider(tester);
       expect(store.settings.baseUrl, ApiSettings.demoUrl);
       expect(chat.send('任意内容'), isTrue);
       await tester.pump();
@@ -780,14 +999,11 @@ void main() {
     await tester.pumpWidget(QingxuApp(chat: chat));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('配置模型'));
-    await tester.pumpAndSettle();
+    await addProvider(tester);
     final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'http://127.0.0.1:8000/v1');
-    await tester.enterText(fields.at(1), 'mock');
-    await tester.ensureVisible(find.text('保存设置'));
-    await tester.tap(find.text('保存设置'));
-    await tester.pumpAndSettle();
+    await tester.enterText(fields.at(1), 'http://127.0.0.1:8000/v1');
+    await tester.enterText(fields.at(2), 'mock');
+    await saveProvider(tester);
     expect(store.settings.model, 'mock');
 
     await tester.enterText(find.byType(TextField), '你好');

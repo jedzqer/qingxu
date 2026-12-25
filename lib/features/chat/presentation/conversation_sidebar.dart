@@ -57,7 +57,13 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
       if (query.isEmpty ||
           item.title.toLowerCase().contains(query) ||
           item.messages.any(
-            (message) => message.text.toLowerCase().contains(query),
+            (message) => message.versions.any(
+              (v) =>
+                  v.text.toLowerCase().contains(query) ||
+                  v.attachments.any(
+                    (file) => file.name.toLowerCase().contains(query),
+                  ),
+            ),
           )) {
         (item.pinned ? pinned : regular).add(item);
       }
@@ -104,7 +110,8 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (!_searching) const _Brand(),
+                          if (!_searching)
+                            _Brand(canDismiss: widget.dismissOnSelect),
                           FilledButton.tonalIcon(
                             onPressed: () => _select(null),
                             icon: const Icon(Icons.add_rounded),
@@ -218,7 +225,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
     decoration: InputDecoration(
       filled: true,
       fillColor: Theme.of(context).colorScheme.surface,
-      hintText: '搜索标题和内容',
+      hintText: '搜索对话或附件',
       hintStyle: Theme.of(context).textTheme.bodyMedium,
       prefixIcon: IconButton(
         tooltip: '退出搜索',
@@ -237,7 +244,8 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
 }
 
 class _Brand extends StatelessWidget {
-  const _Brand();
+  const _Brand({required this.canDismiss});
+  final bool canDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -248,7 +256,7 @@ class _Brand extends StatelessWidget {
         children: [
           const QingxuMark(),
           const SizedBox(width: 10),
-          Flexible(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -267,6 +275,12 @@ class _Brand extends StatelessWidget {
               ],
             ),
           ),
+          if (canDismiss)
+            IconButton(
+              tooltip: '关闭侧边栏',
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close_rounded),
+            ),
         ],
       ),
     );

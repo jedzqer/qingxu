@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
+import 'attachments.dart';
 import 'conversation_sidebar.dart';
 import 'motion_swap.dart';
 import 'reply_body.dart';
@@ -16,12 +17,16 @@ class ThreadView extends StatelessWidget {
     required this.onSettings,
     required this.onPrompt,
     required this.onRetry,
+    required this.onBranch,
+    required this.onVersion,
   });
 
   final ChatController chat;
   final VoidCallback onSettings;
   final ValueChanged<String> onPrompt;
   final VoidCallback onRetry;
+  final void Function(String id, int index) onBranch;
+  final void Function(String id, int index, int version) onVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +36,7 @@ class ThreadView extends StatelessWidget {
       return MotionSwap(
         child: _Welcome(
           configured: chat.settings.isConfigured,
+          hasModels: chat.settings.profiles.any((p) => p.enabled),
           showSuggestions: preferences.showSuggestions,
           onSettings: onSettings,
           onPrompt: onPrompt,
@@ -94,6 +100,13 @@ class ThreadView extends StatelessWidget {
             final streaming = index == messages.length;
             return MotionSwap(
               child: _MessageCard(
+                key: ValueKey(streaming ? 0 : messages[index].selectedIndex),
+                onBranch: chat.busy
+                    ? null
+                    : () => onBranch(conversation.id, index),
+                onVersion: chat.busy
+                    ? null
+                    : (version) => onVersion(conversation.id, index, version),
                 showBubble: preferences.showBubbles,
                 message: streaming
                     ? ChatMessage(MessageRole.assistant, partial)
@@ -148,12 +161,14 @@ class _MessageScaler extends TextScaler {
 class _Welcome extends StatelessWidget {
   const _Welcome({
     required this.configured,
+    required this.hasModels,
     required this.showSuggestions,
     required this.onSettings,
     required this.onPrompt,
   });
 
   final bool configured;
+  final bool hasModels;
   final bool showSuggestions;
   final VoidCallback onSettings;
   final ValueChanged<String> onPrompt;
@@ -210,8 +225,12 @@ class _Welcome extends StatelessWidget {
                   else if (!configured)
                     FilledButton.icon(
                       onPressed: onSettings,
-                      icon: const Icon(Icons.tune_rounded),
-                      label: const Text('配置模型'),
+                      icon: Icon(
+                        hasModels
+                            ? Icons.hub_outlined
+                            : Icons.settings_outlined,
+                      ),
+                      label: Text(hasModels ? '选择对话模型' : '前往设置'),
                     ),
                 ],
               ),
@@ -251,6 +270,9 @@ class _Activity extends StatelessWidget {
 
 class _MessageCard extends StatelessWidget {
   const _MessageCard({
+    super.key,
+    required this.onBranch,
+    required this.onVersion,
     required this.showBubble,
     required this.message,
     required this.streaming,
@@ -260,6 +282,8 @@ class _MessageCard extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final VoidCallback? onBranch;
+  final ValueChanged<int>? onVersion;
   final bool showBubble;
   final ChatMessage? nextMessage;
   final bool streaming;
@@ -270,6 +294,8 @@ class _MessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final user = message.role == MessageRole.user;
+    final current = message.selectedIndex;
+    final count = message.versions.length;
     return Semantics(
       container: true,
       label: user ? '你' : 'AI 助手',
@@ -281,7 +307,14 @@ class _MessageCard extends StatelessWidget {
               ? CrossAxisAlignment.end
               : CrossAxisAlignment.start,
           children: [
-            if (user)
+            if (message.attachments.isNotEmpty)
+              AttachmentList(attachments: message.attachments),
+            if (message.text.isEmpty && message.attachments.isEmpty)
+              Text(
+                user ? '无可见消息' : '无可见回复',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else if (message.text.isNotEmpty && user)
               LayoutBuilder(
                 builder: (context, constraints) => Container(
                   constraints: BoxConstraints(
@@ -308,7 +341,7 @@ class _MessageCard extends StatelessWidget {
                   ),
                 ),
               )
-            else
+            else if (message.text.isNotEmpty)
               ReplyBody(
                 message: message,
                 streaming: streaming,
@@ -322,20 +355,50 @@ class _MessageCard extends StatelessWidget {
                 child: Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (message.interrupted)
+                    if (count > 1)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: '上一个版本',
+                            onPressed: onVersion == null || current == 0
+                                ? null
+                                : () => onVersion!(current - 1),
+                            icon: const Icon(Icons.chevron_left_rounded),
+                          ),
+                          Text(
+                            '${current + 1} / $count',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          IconButton(
+                            tooltip: '下一个版本',
+                            onPressed: onVersion == null || current + 1 >= count
+                                ? null
+                                : () => onVersion!(current + 1),
+                            icon: const Icon(Icons.chevron_right_rounded),
+                          ),
+                        ],
+                      ),
+                    if (message.interrupted && message.text.isNotEmpty)
                       Text(
                         '回复未完成',
                         style: Theme.of(context).textTheme.labelSmall
                             ?.copyWith(color: scheme.onSurfaceVariant),
                       ),
-                    IconButton(
-                      tooltip: '复制消息',
-                      onPressed: () => _copy(
-                        context,
-                        user ? message.text : readableReply(message.text),
-                        '已复制消息',
+                    if (message.text.isNotEmpty)
+                      IconButton(
+                        tooltip: '复制消息',
+                        onPressed: () => _copy(
+                          context,
+                          user ? message.text : readableReply(message.text),
+                          '已复制消息',
+                        ),
+                        icon: const Icon(Icons.content_copy_rounded),
                       ),
-                      icon: const Icon(Icons.content_copy_rounded),
+                    IconButton(
+                      tooltip: '从这里创建分支',
+                      onPressed: onBranch,
+                      icon: const Icon(Icons.call_split_rounded),
                     ),
                     if (!user && onRetry != null)
                       IconButton(

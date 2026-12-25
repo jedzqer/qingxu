@@ -22,6 +22,7 @@ class LocalChatStore implements ChatStore {
       model: json['model'] as String,
       apiKey: json['apiKey'] as String,
       toolsEnabled: json['toolsEnabled'] as bool? ?? false,
+      capabilities: _readCapabilities(json),
       onboardingCompleted: json['onboardingCompleted'] == true,
       profiles: List.unmodifiable([
         for (final profile in json['profiles'] as List? ?? const [])
@@ -31,6 +32,8 @@ class LocalChatStore implements ChatStore {
             model: profile['model'] as String,
             apiKey: profile['apiKey'] as String,
             enabled: profile['enabled'] != false,
+            toolsEnabled: profile['toolsEnabled'] == true,
+            capabilities: _readCapabilities(profile),
             format: _format(profile['format']),
           ),
       ]),
@@ -47,6 +50,8 @@ class LocalChatStore implements ChatStore {
       'model': settings.model,
       'apiKey': settings.apiKey,
       'toolsEnabled': settings.toolsEnabled,
+      if (!settings.capabilities.legacy)
+        'capabilities': _encodeCapabilities(settings.capabilities),
       'onboardingCompleted': settings.onboardingCompleted,
       'profiles': [
         for (final profile in settings.profiles)
@@ -56,12 +61,37 @@ class LocalChatStore implements ChatStore {
             'model': profile.model,
             'apiKey': profile.apiKey,
             'enabled': profile.enabled,
+            'toolsEnabled': profile.toolsEnabled,
+            if (!profile.capabilities.legacy)
+              'capabilities': _encodeCapabilities(profile.capabilities),
             'format': profile.format.name,
           },
       ],
       'preferences': _encodePreferences(settings.preferences),
     }),
   );
+
+  ModelCapabilities _readCapabilities(Map model) {
+    final flags = model['capabilities'];
+    if (flags is! Map) {
+      // Older releases only offered a single explicit tool opt-in.
+      return ModelCapabilities.legacy(tools: model['toolsEnabled'] == true);
+    }
+    return ModelCapabilities(
+      vision: flags['vision'] == true,
+      tools: flags['tools'] == true,
+      reasoning: flags['reasoning'] == true,
+      thinkingEnabled:
+          flags['reasoning'] == true && flags['thinkingEnabled'] == true,
+    );
+  }
+
+  Map<String, bool> _encodeCapabilities(ModelCapabilities value) => {
+    'vision': value.vision,
+    'tools': value.tools,
+    'reasoning': value.reasoning,
+    'thinkingEnabled': value.thinkingEnabled,
+  };
 
   ApiFormat _format(Object? name) => name == null
       ? ApiFormat.chatCompletions

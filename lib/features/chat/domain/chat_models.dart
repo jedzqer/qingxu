@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 enum AppTheme { system, light, dark }
 
 enum AppAccent { jade, blue, violet, rose, amber }
@@ -67,6 +69,43 @@ class ImportedBackup {
 
 enum ApiFormat { chatCompletions, responses, anthropic, gemini }
 
+// Capabilities describe one model. Importing support for a feature never
+// authorizes local tools or asks a provider to incur extra thinking costs.
+class ModelCapabilities {
+  const ModelCapabilities({
+    this.vision = false,
+    this.reasoning = false,
+    this.tools = false,
+    this.thinkingEnabled = false,
+  }) : legacy = false;
+
+  const ModelCapabilities.legacy({required this.tools})
+    : legacy = true,
+      vision = false,
+      reasoning = false,
+      thinkingEnabled = false;
+
+  final bool legacy;
+  final bool vision;
+  final bool reasoning;
+  final bool tools;
+  final bool thinkingEnabled;
+
+  ModelCapabilities copyWith({
+    bool? vision,
+    bool? reasoning,
+    bool? tools,
+    bool? thinkingEnabled,
+  }) => ModelCapabilities(
+    vision: vision ?? this.vision,
+    reasoning: reasoning ?? this.reasoning,
+    tools: tools ?? this.tools,
+    thinkingEnabled:
+        (reasoning ?? this.reasoning) &&
+        (thinkingEnabled ?? this.thinkingEnabled),
+  );
+}
+
 class ApiProfile {
   const ApiProfile({
     required this.name,
@@ -74,6 +113,8 @@ class ApiProfile {
     required this.model,
     required this.apiKey,
     this.enabled = true,
+    this.capabilities = const ModelCapabilities(),
+    this.toolsEnabled = false,
     this.format = ApiFormat.chatCompletions,
   });
 
@@ -82,7 +123,24 @@ class ApiProfile {
   final String model;
   final String apiKey;
   final bool enabled;
+  final ModelCapabilities capabilities;
+  final bool toolsEnabled;
   final ApiFormat format;
+
+  ApiProfile copyWith({
+    bool? enabled,
+    bool? toolsEnabled,
+    ModelCapabilities? capabilities,
+  }) => ApiProfile(
+    name: name,
+    baseUrl: baseUrl,
+    model: model,
+    apiKey: apiKey,
+    format: format,
+    enabled: enabled ?? this.enabled,
+    toolsEnabled: toolsEnabled ?? this.toolsEnabled,
+    capabilities: capabilities ?? this.capabilities,
+  );
 }
 
 class ApiSettings {
@@ -96,6 +154,7 @@ class ApiSettings {
     this.toolsEnabled = false,
     this.onboardingCompleted = false,
     this.profiles = const [],
+    this.capabilities = const ModelCapabilities(),
     this.preferences = const ChatPreferences(),
   });
 
@@ -106,6 +165,11 @@ class ApiSettings {
   final bool toolsEnabled;
   final bool onboardingCompleted;
   final List<ApiProfile> profiles;
+  final ModelCapabilities capabilities;
+  bool get canUseTools =>
+      format == ApiFormat.chatCompletions && toolsEnabled && capabilities.tools;
+  bool get useThinking =>
+      capabilities.reasoning && capabilities.thinkingEnabled;
   final ChatPreferences preferences;
 
   ApiSettings copyWith({
@@ -116,6 +180,7 @@ class ApiSettings {
     bool? toolsEnabled,
     bool? onboardingCompleted,
     List<ApiProfile>? profiles,
+    ModelCapabilities? capabilities,
     ChatPreferences? preferences,
   }) => ApiSettings(
     format: format ?? this.format,
@@ -125,6 +190,7 @@ class ApiSettings {
     toolsEnabled: toolsEnabled ?? this.toolsEnabled,
     onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
     profiles: profiles ?? this.profiles,
+    capabilities: capabilities ?? this.capabilities,
     preferences: preferences ?? this.preferences,
   );
 
@@ -144,6 +210,21 @@ class ApiSettings {
 
 enum MessageRole { user, assistant, tool, system }
 
+class ChatAttachment {
+  const ChatAttachment({
+    required this.name,
+    required this.mimeType,
+    this.bytes,
+  });
+
+  final String name;
+  final String mimeType;
+  // Missing files remain identifiable without keeping a source URI.
+  final Uint8List? bytes;
+
+  bool get isImage => mimeType.startsWith('image/');
+}
+
 class ChatMessage {
   const ChatMessage(
     this.role,
@@ -153,7 +234,43 @@ class ChatMessage {
     this.id,
     this.modelId,
     this.createdAt,
-  });
+    this.attachments = const [],
+  }) : _versions = null,
+       selectedIndex = 0;
+
+  // Keep a flat set of alternatives. Existing callers always see the
+  // selected version, so other versions never enter model context.
+  factory ChatMessage.fromVersions(
+    List<ChatMessage> versions,
+    int selectedIndex,
+  ) {
+    final flat = List<ChatMessage>.unmodifiable(
+      versions.map((v) => v._versions?[v.selectedIndex] ?? v),
+    );
+    final active = flat[selectedIndex];
+    return flat.length == 1
+        ? active
+        : ChatMessage._selected(flat, selectedIndex, active);
+  }
+
+  ChatMessage._selected(
+    List<ChatMessage> versions,
+    this.selectedIndex,
+    ChatMessage active,
+  ) : _versions = versions,
+      role = active.role,
+      text = active.text,
+      interrupted = active.interrupted,
+      answer = active.answer,
+      id = active.id,
+      modelId = active.modelId,
+      createdAt = active.createdAt,
+      attachments = active.attachments;
+
+  final List<ChatAttachment> attachments;
+  final List<ChatMessage>? _versions;
+  List<ChatMessage> get versions => _versions ?? [this];
+  final int selectedIndex;
 
   final MessageRole role;
   final String text;
@@ -190,6 +307,9 @@ class Conversation {
     if (name != null && name.isNotEmpty) return name;
     if (messages.isEmpty) return '新对话';
     final firstLine = messages.first.text.split('\n').first.trim();
+    if (firstLine.isEmpty) {
+      return messages.first.attachments.firstOrNull?.name ?? '新对话';
+    }
     final characters = firstLine.runes;
     if (characters.length <= 30) return firstLine;
     return '${String.fromCharCodes(characters.take(30))}…';

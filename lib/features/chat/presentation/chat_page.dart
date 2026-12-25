@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../application/chat_controller.dart';
+import '../application/attachment_policy.dart';
 import '../domain/chat_models.dart';
+import '../domain/model_client.dart';
 import 'api_settings_page.dart';
+import 'attachments.dart';
 import 'conversation_sidebar.dart';
 import 'import_history_dialog.dart';
 import 'motion_swap.dart';
@@ -25,6 +28,11 @@ class _ChatPageState extends State<ChatPage> {
   final _input = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _handleKey);
   final _drafts = <String?, String>{};
+  final _files = <String?, List<ChatAttachment>>{};
+  bool _sidebarOpen = true;
+  bool _picking = false;
+
+  List<ChatAttachment> get _attachments => _files[_chat.selectedId] ?? const [];
 
   ChatController get _chat => widget.chat;
 
@@ -68,24 +76,123 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _send() {
-    if (_chat.busy || _input.text.trim().isEmpty) return;
+    if (_chat.busy ||
+        _picking ||
+        _input.text.trim().isEmpty && _attachments.isEmpty) {
+      return;
+    }
     if (!_chat.settings.isConfigured) {
-      _openModelSettings();
+      _chooseOrConfigure();
+      return;
+    }
+    try {
+      validateAttachments(_attachments, settings: _chat.settings);
+    } on ChatException catch (error) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.message)));
       return;
     }
     final previousId = _chat.selectedId;
-    if (_chat.send(_input.text)) {
+    if (_chat.send(_input.text, attachments: _attachments)) {
       _drafts.remove(previousId);
+      _files.remove(previousId);
       _input.clear();
     }
   }
 
-  void _openModelSettings() => _open(ApiSettingsPage(chat: _chat));
+  Future<void> _pick() async {
+    final id = _chat.selectedId;
+    setState(() => _picking = true);
+    try {
+      final added = await pickAttachments(context, existing: _attachments);
+      if (mounted && added.isNotEmpty && id == _chat.selectedId) {
+        _files[id] = [..._attachments, ...added];
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
 
-  void _open(Widget page) {
+  Future<void> _retry() async {
+    final item = _chat.selected;
+    if (item == null || item.messages.isEmpty || _chat.busy) return;
+    final messages = item.messages;
+    final prompt = messages.last.role == MessageRole.user
+        ? messages.last
+        : messages.reversed.elementAtOrNull(1);
+    if (prompt == null ||
+        prompt.role != MessageRole.user ||
+        prompt.attachments.isEmpty) {
+      _chat.retry();
+      return;
+    }
+    String? error;
+    try {
+      validateAttachments(prompt.attachments, settings: _chat.settings);
+    } on ChatException catch (e) {
+      error = e.message;
+    }
+    final include = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重新发送附件？'),
+        scrollable: true,
+        content: Text(
+          error ??
+              '将把上次提问的 ${prompt.attachments.length} 个附件发送给当前模型 ${_chat.settings.model}。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          if (prompt.text.trim().isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('仅发送文字'),
+            ),
+          if (error == null)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('连同附件发送'),
+            ),
+        ],
+      ),
+    );
+    if (mounted && include != null && item == _chat.selected) {
+      _chat.retry(includeAttachments: include);
+    }
+  }
+
+  Future<void> _duplicate(String id, {int? through}) async {
+    final copy = await _chat.duplicate(id, through: through);
+    if (!mounted) return;
+    if (copy == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('无法保存新对话。')));
+    } else if (_chat.selectedId == id) {
+      _select(copy);
+    }
+  }
+
+  void _chooseOrConfigure() {
+    if (_chat.settings.profiles.any((p) => p.enabled)) {
+      showModelPicker(context, _chat);
+    } else {
+      _openSettings();
+    }
+  }
+
+  void _openSettings() {
     if (_chat.busy) return;
     FocusScope.of(context).unfocus();
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            SettingsPage(chat: _chat, pickBackup: widget.pickBackup),
+      ),
+    );
   }
 
   Future<void> _rename(Conversation conversation) async {
@@ -155,6 +262,7 @@ class _ChatPageState extends State<ChatPage> {
     if (!mounted) return;
     if (deleted) {
       _drafts.remove(conversation.id);
+      _files.remove(conversation.id);
       if (wasSelected && _chat.selectedId == null) {
         _input.text = _drafts[null] ?? '';
       }
@@ -203,21 +311,33 @@ class _ChatPageState extends State<ChatPage> {
             final sidebar = ConversationSidebar(
               chat: _chat,
               onSelect: _select,
-              onSettings: () => _open(
-                SettingsPage(chat: _chat, pickBackup: widget.pickBackup),
-              ),
+              onSettings: _openSettings,
               dismissOnSelect: !wide,
             );
             final page = _scaffold(wide: wide, sidebar: sidebar);
-            if (!wide) return page;
-            return Scaffold(
-              body: Row(
-                children: [
-                  SizedBox(width: 264, child: sidebar),
-                  const VerticalDivider(width: 1, thickness: 1),
-                  Expanded(child: page),
-                ],
-              ),
+            return Row(
+              children: [
+                if (wide)
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(end: _sidebarOpen ? 1 : 0),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, factor, child) => Offstage(
+                      offstage: factor == 0,
+                      child: ClipRect(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          widthFactor: factor,
+                          child: child,
+                        ),
+                      ),
+                    ),
+                    child: SizedBox(width: 288, child: sidebar),
+                  ),
+                Expanded(child: page),
+              ],
             );
           },
         );
@@ -229,9 +349,23 @@ class _ChatPageState extends State<ChatPage> {
     final conversation = _chat.selected;
     final configured = _chat.settings.isConfigured;
     return Scaffold(
-      drawer: wide ? null : Drawer(child: sidebar),
+      drawer: wide
+          ? null
+          : Drawer(
+              width: MediaQuery.sizeOf(context).width - 24,
+              child: sidebar,
+            ),
       appBar: AppBar(
-        automaticallyImplyLeading: !wide,
+        leading: wide
+            ? IconButton(
+                tooltip: _sidebarOpen ? '收起侧边栏' : '展开侧边栏',
+                onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+                icon: Icon(
+                  _sidebarOpen ? Icons.menu_open_rounded : Icons.menu_rounded,
+                ),
+              )
+            : null,
+        titleSpacing: 4,
         title: Text(
           conversation?.title ?? (wide ? '新对话' : '轻叙'),
           style: Theme.of(context).textTheme.titleMedium
@@ -240,24 +374,26 @@ class _ChatPageState extends State<ChatPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (wide && configured)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 188),
+          Tooltip(
+            message: '选择对话模型',
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: wide ? 210 : MediaQuery.sizeOf(context).width * .43,
+              ),
               child: TextButton.icon(
-                onPressed: _chat.busy ? null : _openModelSettings,
-                icon: const Icon(Icons.circle, size: 8),
+                onPressed: _chat.busy
+                    ? null
+                    : () => showModelPicker(context, _chat),
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(Icons.expand_more_rounded, size: 18),
                 label: Text(
-                  _chat.settings.model,
+                  configured ? _chat.settings.model : '选择模型',
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
-          if (!wide || !configured)
-            IconButton(
-              tooltip: '模型设置',
-              onPressed: _chat.busy ? null : _openModelSettings,
-              icon: const Icon(Icons.tune_rounded),
-            ),
+          ),
           if (conversation != null)
             PopupMenuButton<String>(
               tooltip: '对话选项',
@@ -266,6 +402,8 @@ class _ChatPageState extends State<ChatPage> {
                 switch (action) {
                   case 'rename':
                     _rename(conversation);
+                  case 'duplicate':
+                    _duplicate(conversation.id);
                   case 'pin':
                     _saveEdit(_chat.togglePin(conversation.id));
                   case 'delete':
@@ -274,6 +412,7 @@ class _ChatPageState extends State<ChatPage> {
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                const PopupMenuItem(value: 'duplicate', child: Text('复制对话')),
                 PopupMenuItem(
                   value: 'pin',
                   child: Text(conversation.pinned ? '取消置顶' : '置顶对话'),
@@ -295,7 +434,10 @@ class _ChatPageState extends State<ChatPage> {
                 Expanded(
                   child: ThreadView(
                     chat: _chat,
-                    onSettings: _openModelSettings,
+                    onSettings: _chooseOrConfigure,
+                    onBranch: (id, index) => _duplicate(id, through: index),
+                    onVersion: (id, index, version) =>
+                        _saveEdit(_chat.selectVersion(id, index, version)),
                     onPrompt: (prompt) {
                       _input.value = TextEditingValue(
                         text: prompt,
@@ -305,7 +447,7 @@ class _ChatPageState extends State<ChatPage> {
                       );
                       _focus.requestFocus();
                     },
-                    onRetry: _chat.retry,
+                    onRetry: _retry,
                   ),
                 ),
                 _composer(wide),
@@ -325,6 +467,17 @@ class _ChatPageState extends State<ChatPage> {
       padding: EdgeInsets.fromLTRB(wide ? 20 : 14, 8, wide ? 20 : 14, 12),
       child: Column(
         children: [
+          if (_attachments.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 112),
+              child: SingleChildScrollView(
+                child: AttachmentList(
+                  attachments: _attachments,
+                  onRemove: (index) =>
+                      setState(() => _attachments.removeAt(index)),
+                ),
+              ),
+            ),
           DecoratedBox(
             decoration: BoxDecoration(
               color: theme.brightness == Brightness.dark
@@ -343,10 +496,18 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 2, 5, 2),
+              padding: const EdgeInsets.fromLTRB(5, 2, 5, 2),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: IconButton(
+                      tooltip: '添加附件',
+                      onPressed: _picking ? null : _pick,
+                      icon: const Icon(Icons.add_rounded),
+                    ),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _input,
@@ -379,7 +540,10 @@ class _ChatPageState extends State<ChatPage> {
                               )
                             : IconButton.filled(
                                 onPressed:
-                                    _chat.busy || value.text.trim().isEmpty
+                                    _chat.busy ||
+                                        _picking ||
+                                        value.text.trim().isEmpty &&
+                                            _attachments.isEmpty
                                     ? null
                                     : _send,
                                 tooltip: !wide

@@ -50,6 +50,7 @@ class ModelMessage {
   const ModelMessage(
     this.role,
     this.text, {
+    this.attachments = const [],
     this.toolCalls = const [],
     this.toolCallId,
     this.reasoning,
@@ -57,6 +58,7 @@ class ModelMessage {
 
   final MessageRole role;
   final String text;
+  final List<ChatAttachment> attachments;
   final List<ToolCall> toolCalls;
   final String? toolCallId;
   final String? reasoning;

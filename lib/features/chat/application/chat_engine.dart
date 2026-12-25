@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
+import 'attachment_policy.dart';
 
 const _readingPrompt = '''
 你是轻叙助手。用适合手机阅读的 Markdown 回答，先给结论，分短段，只加粗关键句。引用仅用于原文，重要提醒用提示块。
@@ -58,10 +59,17 @@ class ChatEngine {
   Future<void> generate({
     required ApiSettings settings,
     required List<ChatMessage> history,
+    List<ChatAttachment> attachments = const [],
     required ChatCancellation cancellation,
     required void Function(String) onText,
     required void Function(bool) onToolActivity,
   }) async {
+    cancellation.check();
+    validateAttachments(attachments, settings: settings);
+    if (attachments.isNotEmpty &&
+        history.lastOrNull?.role != MessageRole.user) {
+      throw const ChatException('附件只能随本轮提问发送。');
+    }
     final preferences = settings.preferences;
     final prompt = preferences.customPrompt.trim();
     final messages = [
@@ -69,11 +77,35 @@ class ChatEngine {
         MessageRole.system,
         prompt.isEmpty ? _readingPrompt : '$_readingPrompt\n\n$prompt',
       ),
-      for (final message in _recentTurns(history, preferences.contextTurns))
-        if (!message.interrupted && message.role != MessageRole.system)
-          ModelMessage(message.role, message.text),
     ];
-    final tools = settings.toolsEnabled
+    // Files in a restored history belong to the device. Only explicitly
+    // selected files for this request may be passed to a provider.
+    final start = _firstTurn(history, preferences.contextTurns);
+    for (var i = start; i < history.length; i++) {
+      final message = history[i];
+      if (message.interrupted || message.role == MessageRole.system) continue;
+      if (i == history.length - 1 && attachments.isNotEmpty) {
+        final text = [
+          if (message.text.isNotEmpty) message.text,
+          for (final file in attachments)
+            if (isTextAttachment(file))
+              '附件「${file.name}」\n${utf8.decode(file.bytes!)}',
+        ];
+        messages.add(
+          ModelMessage(
+            message.role,
+            text.join('\n\n'),
+            attachments: [
+              for (final file in attachments)
+                if (!isTextAttachment(file)) file,
+            ],
+          ),
+        );
+      } else if (message.text.trim().isNotEmpty) {
+        messages.add(ModelMessage(message.role, message.text));
+      }
+    }
+    final tools = settings.canUseTools
         ? _tools.values.map((tool) => tool.definition).toList()
         : const <ToolDefinition>[];
     var totalCalls = 0;
@@ -128,15 +160,15 @@ class ChatEngine {
     }
   }
 
-  Iterable<ChatMessage> _recentTurns(List<ChatMessage> history, int turns) {
-    if (turns == 0) return history;
+  int _firstTurn(List<ChatMessage> history, int turns) {
+    if (turns == 0) return 0;
     for (var i = history.length - 1; i >= 0; i--) {
       final message = history[i];
       if (message.role != MessageRole.user || message.interrupted) continue;
       turns--;
-      if (turns == 0) return history.skip(i);
+      if (turns == 0) return i;
     }
-    return history;
+    return 0;
   }
 
   Future<String> _execute(ToolCall call, ChatCancellation cancellation) async {

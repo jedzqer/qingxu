@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
+import '../domain/model_providers.dart';
+
+part 'provider_editor.dart';
 
 extension ApiFormatDetails on ApiFormat {
   String get label => switch (this) {
@@ -38,84 +41,220 @@ class ApiSettingsPage extends StatefulWidget {
 }
 
 class _ApiSettingsPageState extends State<ApiSettingsPage> {
-  final _form = GlobalKey<FormState>();
-  late final _original = widget.chat.settings;
-  late final _url = TextEditingController(text: _original.baseUrl);
-  late final _model = TextEditingController(text: _original.model);
-  late final _key = TextEditingController(text: _original.apiKey);
-  late ApiFormat _format = _original.format;
-  late bool _tools = _original.toolsEnabled;
-  bool _hideKey = true;
   bool _saving = false;
-  String? _error;
-  ApiProfile? _selected;
 
-  Future<void> _profiles() async {
-    final settings = widget.chat.settings;
-    final decision = await showDialog<({ApiProfile profile, bool remove})>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('已导入配置'),
-        insetPadding: const EdgeInsets.all(16),
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-        content: SizedBox(
-          width: 480,
-          height: 360,
-          child: ListView.builder(
-            itemCount: settings.profiles.length,
-            itemBuilder: (context, index) {
-              final profile = settings.profiles[index];
-              return ListTile(
-                title: Text(profile.model),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(profile.name),
-                    Text(profile.format.label),
-                    Text(profile.baseUrl),
-                    if (!profile.enabled) const Text('备份中未启用'),
-                  ],
-                ),
-                onTap: () =>
-                    Navigator.pop(context, (profile: profile, remove: false)),
-                trailing: IconButton(
-                  tooltip: '移除配置',
-                  onPressed: () =>
-                      Navigator.pop(context, (profile: profile, remove: true)),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                ),
-              );
-            },
-          ),
+  Future<void> _edit(ModelCatalog catalog, [ModelProvider? provider]) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _ProviderEditor(
+          chat: widget.chat,
+          catalog: catalog,
+          provider: provider,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-        ],
       ),
     );
-    if (!mounted || decision == null) return;
-    final profile = decision.profile;
-    if (!decision.remove) {
-      setState(() {
-        _selected = profile;
-        _format = profile.format;
-        _hideKey = true;
-        _url.text = profile.baseUrl;
-        _model.text = profile.model;
-        _key.text = profile.apiKey;
-        _error = null;
-      });
-      return;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggle(
+    ModelCatalog catalog,
+    ModelProvider provider,
+    bool enabled,
+  ) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final saved = await widget.chat.saveSettings(
+      catalog.update(provider, provider.withEnabled(enabled)),
+    );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (!saved) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('未能更改供应商状态，请重试。')));
     }
-    final approved = await showDialog<bool>(
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final catalog = ModelCatalog(widget.chat.settings);
+    final providers = catalog.providers;
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('模型设置')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                itemCount: providers.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('供应商', style: theme.textTheme.titleLarge),
+                        const SizedBox(height: 6),
+                        Text(
+                          providers.isEmpty
+                              ? '添加提供模型的服务，或通过离线测试体验对话。'
+                              : '点击卡片编辑服务和模型。已启用的模型可在聊天页顶部选择。',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Card.outlined(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            leading: Icon(
+                              Icons.add_circle_outline_rounded,
+                              color: theme.colorScheme.primary,
+                            ),
+                            title: const Text('添加供应商'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: _saving ? null : () => _edit(catalog),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  final provider = providers[index - 1];
+                  final selected = catalog.current == provider;
+                  final preview = selected
+                      ? catalog.settings.model
+                      : provider.models.keys.first;
+                  return Card.filled(
+                    clipBehavior: Clip.antiAlias,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    color: selected
+                        ? theme.colorScheme.secondaryContainer
+                        : theme.colorScheme.surfaceContainerLow,
+                    child: InkWell(
+                      onTap: _saving ? null : () => _edit(catalog, provider),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    provider.name,
+                                    style: theme.textTheme.titleMedium,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                Semantics(
+                                  label: '启用${provider.name}',
+                                  child: Switch.adaptive(
+                                    value: provider.enabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (v) => _toggle(catalog, provider, v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              '${provider.format.label} · ${Uri.parse(provider.baseUrl).authority}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                if (selected) ...[
+                                  Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 18,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                Expanded(
+                                  child: Text(
+                                    preview,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                _CapabilityIcons(provider.models[preview]!),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${provider.models.length} 个模型',
+                                  style: theme.textTheme.labelMedium,
+                                ),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 20,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CapabilityIcons extends StatelessWidget {
+  const _CapabilityIcons(this.capabilities);
+
+  final ModelCapabilities capabilities;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget icon(IconData icon, String label) => Tooltip(
+      message: label,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 4),
+        child: Icon(
+          icon,
+          size: 16,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (capabilities.vision) icon(Icons.image_outlined, '支持视觉'),
+        if (capabilities.reasoning)
+          icon(
+            Icons.psychology_outlined,
+            capabilities.thinkingEnabled ? '已启用思考' : '支持思考',
+          ),
+        if (capabilities.tools) icon(Icons.extension_outlined, '支持工具调用'),
+      ],
+    );
+  }
+}
+
+Future<void> showModelPicker(BuildContext context, ChatController chat) async {
+  if (chat.busy) return;
+  final catalog = ModelCatalog(chat.settings);
+  final enabled = catalog.providers.where((p) => p.enabled).toList();
+  if (enabled.isEmpty) {
+    final open = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('移除已导入配置？'),
-        scrollable: true,
-        content: Text('从列表移除「${profile.model}」及其密钥。当前模型设置和对话不会改变。'),
+        title: const Text('暂无可用模型'),
+        content: const Text('请先添加或启用一个供应商。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -123,285 +262,121 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('移除'),
+            child: const Text('前往模型设置'),
           ),
         ],
       ),
     );
-    if (!mounted || approved != true) return;
-    setState(() => _saving = true);
-    final saved = await widget.chat.saveSettings(
-      settings.copyWith(
-        profiles: List.unmodifiable(
-          settings.profiles.where((p) => p != profile),
-        ),
-      ),
-    );
-    if (!mounted) return;
-    setState(() {
-      _saving = false;
-      if (saved && _selected == profile) {
-        _selected = null;
-        _format = settings.format;
-        _hideKey = true;
-        _url.text = settings.baseUrl;
-        _model.text = settings.model;
-        _key.text = settings.apiKey;
-      }
-    });
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(saved ? '已移除配置' : '移除失败，请重试。')));
-  }
-
-  void _changeFormat(ApiFormat? format) {
-    if (format == null || format == _format) return;
-    setState(() {
-      _format = format;
-      _selected = null;
-      _hideKey = true;
-      _url.text = format.defaultUrl;
-      _model.clear();
-      _key.clear();
-      _error = null;
-    });
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    final invalid = _form.currentState!.validateGranularly();
-    if (invalid.isNotEmpty) {
-      await Scrollable.ensureVisible(invalid.first.context, alignment: .35);
-      return;
+    if (open == true && context.mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => ApiSettingsPage(chat: chat)),
+      );
     }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    final saved = await widget.chat.saveSettings(
-      widget.chat.settings.copyWith(
-        format: _format,
-        baseUrl: _url.text.trim(),
-        model: _model.text.trim(),
-        apiKey: _key.text.trim(),
-        toolsEnabled: _format == ApiFormat.chatCompletions && _tools,
-      ),
-    );
-    if (!mounted) return;
-    if (saved) {
-      Navigator.pop(context);
-    } else {
-      setState(() {
-        _saving = false;
-        _error = '无法保存到系统安全存储，请重试。';
-      });
-    }
+    return;
   }
-
-  String? _validateKey(String? value) {
-    final key = (value ?? '').trim();
-    if (key.isEmpty) return null;
-    if (RegExp(r'[^!-~]').hasMatch(key)) return '密钥不能包含空格或特殊控制字符。';
-    final destination = Uri.tryParse(_url.text.trim());
-    final source = _selected;
-    final original = Uri.tryParse(
-      key == source?.apiKey ? source!.baseUrl : _original.baseUrl,
-    );
-    if (destination != null &&
-        original != null &&
-        (key == _original.apiKey || key == source?.apiKey)) {
-      if (destination.scheme != original.scheme ||
-          destination.authority != original.authority) {
-        return 'API 服务地址已更换，请填写该服务的密钥，或清空密钥。';
-      }
-    }
-    return null;
-  }
-
-  @override
-  void dispose() {
-    _url.dispose();
-    _model.dispose();
-    _key.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('模型设置')),
-      body: SafeArea(
-        child: Center(
+  var query = '';
+  final search = enabled.expand((p) => p.models.keys).length > 8;
+  final selection = await showDialog<ApiSettings>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) {
+        final theme = Theme.of(context);
+        final rows = <(ModelProvider, String?)>[];
+        for (final provider in enabled) {
+          final matches = provider.name.toLowerCase().contains(query)
+              ? provider.models.keys
+              : provider.models.keys.where(
+                  (m) => m.toLowerCase().contains(query),
+                );
+          if (matches.isEmpty) continue;
+          rows.add((provider, null));
+          rows.addAll(matches.map((model) => (provider, model)));
+        }
+        return Dialog(
+          insetPadding: const EdgeInsets.all(16),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-              // Keep every validator mounted, even with a small keyboard viewport.
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 600),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Form(
-                  key: _form,
-                  canPop: !_saving,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('连接你的 AI', style: theme.textTheme.headlineSmall),
-                      const SizedBox(height: 8),
-                      Text(
-                        '可使用官方或兼容的第三方服务。聊天时，对话内容会发给你配置的服务。',
-                        style: theme.textTheme.bodyMedium,
+                ListTile(
+                  title: Text('选择模型', style: theme.textTheme.titleLarge),
+                  trailing: const CloseButton(),
+                ),
+                if (search)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        hintText: '搜索供应商或模型',
+                        prefixIcon: Icon(Icons.search_rounded),
                       ),
-                      if (widget.chat.settings.profiles.isNotEmpty) ...[
-                        const SizedBox(height: 16),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.dns_outlined),
-                          label: const Text('已导入配置'),
-                          onPressed: _saving ? null : _profiles,
-                        ),
-                      ],
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.science_outlined),
-                          label: const Text('填入离线测试地址（无需密钥）'),
-                          onPressed: _saving
-                              ? null
-                              : () {
-                                  _url.text = ApiSettings.demoUrl;
-                                  _model.text = 'mock';
-                                  _key.clear();
-                                  setState(() {
-                                    _format = ApiFormat.chatCompletions;
-                                    _selected = null;
-                                    _hideKey = true;
-                                  });
-                                },
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<ApiFormat>(
-                        key: ValueKey(_format),
-                        initialValue: _format,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'API 协议'),
-                        items: [
-                          for (final format in ApiFormat.values)
-                            DropdownMenuItem(
-                              value: format,
-                              child: Text(
-                                format.label,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: _saving ? null : _changeFormat,
-                      ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: _url,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(600),
-                        ],
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          labelText: 'API 地址',
-                          hintText: _format.defaultUrl,
-                          helperText: _format.addressHint,
-                          helperMaxLines: 2,
-                        ),
-                        validator: (value) =>
-                            ApiSettings.isValidBaseUrl((value ?? '').trim())
-                            ? null
-                            : '请输入有效的 HTTP 或 HTTPS 地址。',
-                      ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: _model,
-                        enabled: !_saving,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(200),
-                        ],
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: '模型名称',
-                          helperText: '填写服务商给出的模型 ID。',
-                        ),
-                        validator: (value) =>
-                            (value ?? '').trim().isEmpty ? '请输入模型名称。' : null,
-                      ),
-                      const SizedBox(height: 20),
-                      TextFormField(
-                        controller: _key,
-                        enabled: !_saving,
-                        obscureText: _hideKey,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        inputFormatters: [
-                          LengthLimitingTextInputFormatter(1800),
-                        ],
-                        decoration: InputDecoration(
-                          labelText: 'API Key（可选）',
-                          helperText: '保存在系统安全存储；本地服务若无需认证可留空。',
-                          helperMaxLines: 2,
-                          errorMaxLines: 3,
-                          suffixIcon: IconButton(
-                            tooltip: _hideKey ? '显示密钥' : '隐藏密钥',
-                            onPressed: () =>
-                                setState(() => _hideKey = !_hideKey),
-                            icon: Icon(
-                              _hideKey
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                            ),
-                          ),
-                        ),
-                        validator: _validateKey,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '远程服务请使用 HTTPS；普通 HTTP 仅适合受信任的本地服务。',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      if (_format == ApiFormat.chatCompletions) ...[
-                        const SizedBox(height: 24),
-                        Card(
-                          elevation: 0,
-                          margin: EdgeInsets.zero,
-                          child: SwitchListTile(
-                            title: const Text('启用工具调用'),
-                            subtitle: const Text('当前提供本机日期和时间。需要模型支持函数调用。'),
-                            secondary: const Icon(Icons.extension_outlined),
-                            value: _tools,
-                            onChanged: _saving
-                                ? null
-                                : (value) => setState(() => _tools = value),
-                          ),
-                        ),
-                      ],
-                      if (_error != null) ...[
-                        const SizedBox(height: 16),
-                        Text(
-                          _error!,
-                          style: TextStyle(color: theme.colorScheme.error),
-                        ),
-                      ],
-                      const SizedBox(height: 24),
-                      FilledButton.icon(
-                        onPressed: _saving ? null : _save,
-                        icon: const Icon(Icons.check_rounded),
-                        label: Text(_saving ? '正在保存…' : '保存设置'),
-                      ),
-                    ],
+                      onChanged: (value) =>
+                          update(() => query = value.trim().toLowerCase()),
+                    ),
                   ),
+                Flexible(
+                  child: rows.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text('没有匹配的模型'),
+                        )
+                      : ListView.builder(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.only(bottom: 12),
+                          itemCount: rows.length,
+                          itemBuilder: (context, index) {
+                            final (provider, model) = rows[index];
+                            if (model == null) {
+                              return ListTile(
+                                dense: true,
+                                title: Text(
+                                  provider.name,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${provider.format.label} · ${Uri.parse(provider.baseUrl).authority}',
+                                ),
+                              );
+                            }
+                            final active =
+                                catalog.current == provider &&
+                                catalog.settings.model == model;
+                            return ListTile(
+                              contentPadding: const EdgeInsetsDirectional.only(
+                                start: 28,
+                                end: 20,
+                              ),
+                              selected: active,
+                              title: Text(model),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _CapabilityIcons(provider.models[model]!),
+                                  if (active) const Icon(Icons.check_rounded),
+                                ],
+                              ),
+                              onTap: () => Navigator.pop(
+                                context,
+                                active ? null : catalog.choose(provider, model),
+                              ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
           ),
-        ),
-      ),
-    );
+        );
+      },
+    ),
+  );
+  if (selection == null || !context.mounted) return;
+  final saved = await chat.saveSettings(selection);
+  if (!saved && context.mounted) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('未能切换模型，请重试。')));
   }
 }

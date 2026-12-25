@@ -76,10 +76,10 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
                 const SizedBox(height: 12),
                 const Text('发送消息前，请确认模型和服务地址正确。对话内容将发送给这个服务。'),
               ] else
-                const Text('在模型设置中填写 API 地址、模型名称和密钥，或使用离线测试。'),
+                const Text('在模型设置中添加供应商，填写 API 地址、模型名称和密钥，或使用离线测试。'),
               if (settings.profiles.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                const Text('可在模型设置的「已导入配置」列表中切换，保存后生效。'),
+                const Text('在模型设置中启用供应商后，可在聊天页顶部切换模型。'),
               ],
             ],
           ),

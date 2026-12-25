@@ -23,6 +23,10 @@ class OpenAiChatClient implements ModelClient {
     required void Function(String delta) onText,
   }) async {
     cancellation.check();
+    if (!settings.capabilities.vision &&
+        messages.any((m) => m.attachments.isNotEmpty)) {
+      throw const ChatException('当前模型未启用视觉能力，无法发送图片或 PDF。');
+    }
     final base = settings.baseUrl.replaceFirst(RegExp(r'/+$'), '');
     if (base == ApiSettings.demoUrl ||
         base == '${ApiSettings.demoUrl}/chat/completions') {
@@ -45,9 +49,12 @@ class OpenAiChatClient implements ModelClient {
           ? {
               'model': settings.model,
               'stream': true,
-              'temperature': ?settings.preferences.temperature,
+              if (settings.useThinking)
+                'reasoning_effort': 'medium'
+              else
+                'temperature': ?settings.preferences.temperature,
               'messages': messages.map(_encodeMessage).toList(),
-              if (tools.isNotEmpty)
+              if (settings.canUseTools && tools.isNotEmpty)
                 'tools': [
                   for (final tool in tools)
                     {
@@ -64,6 +71,12 @@ class OpenAiChatClient implements ModelClient {
       request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close().timeout(_idleTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (const {400, 413, 415, 422}.contains(response.statusCode) &&
+            messages.any((message) => message.attachments.isNotEmpty)) {
+          throw ChatException(
+            '请求被拒绝（HTTP ${response.statusCode}）。请检查模型是否支持图片或 PDF，以及文件大小。',
+          );
+        }
         throw ChatException(_statusMessage(response.statusCode));
       }
       var bytes = 0;
@@ -135,7 +148,7 @@ class OpenAiChatClient implements ModelClient {
     'role': message.role.name,
     'content': message.toolCalls.isNotEmpty && message.text.isEmpty
         ? null
-        : message.text,
+        : _content(message, ApiFormat.chatCompletions),
     if (message.toolCallId != null) 'tool_call_id': message.toolCallId,
     if (message.reasoning != null) 'reasoning_content': message.reasoning,
     if (message.toolCalls.isNotEmpty)

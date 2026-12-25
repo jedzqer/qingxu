@@ -68,6 +68,7 @@ void main() {
     await mount(tester, store, ({required bool includeProfiles}) async => null);
     await tap(tester, '设置');
     await tap(tester, '模型设置');
+    await tap(tester, 'alpha');
     var previous = 'OpenAI Chat Completions';
     for (final (next, address) in [
       ('Anthropic Messages', 'https://api.anthropic.com/v1'),
@@ -77,7 +78,7 @@ void main() {
       await tap(tester, previous);
       await tap(tester, next);
       final fields = find.byType(TextField);
-      expect(tester.widget<TextField>(fields.first).controller!.text, address);
+      expect(tester.widget<TextField>(fields.at(1)).controller!.text, address);
       expect(
         tester.widget<TextField>(fields.last).controller!.text.isEmpty,
         isTrue,
@@ -86,10 +87,11 @@ void main() {
       previous = next;
     }
     await tester.enterText(
-      find.byType(TextFormField).first,
+      find.byType(TextFormField).at(1),
       'https://custom.invalid/v1',
     );
-    await tester.enterText(find.byType(TextFormField).at(1), 'beta');
+    await tester.enterText(find.byType(TextFormField).at(2), 'beta');
+    await tester.pumpAndSettle();
     await tap(tester, '保存设置');
     expect(store.settings.format, ApiFormat.responses);
     expect(store.settings.baseUrl, 'https://custom.invalid/v1');
@@ -130,29 +132,35 @@ void main() {
       findsOneWidget,
     );
     await tap(tester, '模型设置');
-    await tap(tester, '已导入配置');
-    expect(find.text('OpenAI Responses'), findsOneWidget);
+    expect(find.textContaining('OpenAI Responses'), findsOneWidget);
     await tap(tester, 'beta');
     expect(find.text('启用工具调用'), findsNothing);
     expect(
       tester.widget<TextField>(find.byType(TextField).last).obscureText,
       isTrue,
     );
-    final url = find.byType(TextFormField).first;
+    final url = find.byType(TextFormField).at(1);
     await tester.enterText(url, 'https://unexpected.invalid/v1');
     await tap(tester, '保存设置');
     expect(find.textContaining('API 服务地址已更换'), findsOneWidget);
     await tester.enterText(url, _second.baseUrl);
+    await tap(tester, '启用供应商');
     await tap(tester, '保存设置');
+    expect(store.settings.model, _first.model);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tap(tester, '进入轻叙');
+    await tap(tester, 'alpha');
+    await tap(tester, 'beta');
     expect(store.settings.model, _second.model);
     expect(store.settings.format, ApiFormat.responses);
     expect(store.settings.baseUrl, _second.baseUrl);
     expect(store.settings.apiKey == _second.apiKey, isTrue);
     expect(store.settings.profiles, hasLength(2));
+    await tap(tester, '设置');
     await tap(tester, '模型设置');
-    await tap(tester, '已导入配置');
-    await tester.tap(find.byTooltip('移除配置').first);
-    await tester.pumpAndSettle();
+    await tap(tester, 'alpha');
+    await tap(tester, '移除供应商');
     expect(store.settings.profiles, hasLength(2));
     await tap(tester, '移除');
     expect(store.settings.profiles, hasLength(1));

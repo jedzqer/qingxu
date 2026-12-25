@@ -51,7 +51,8 @@ Map<String, Object?> _textRequest(
   final dialogue = history.where(
     (m) => m.role == MessageRole.user || m.role == MessageRole.assistant,
   );
-  final temperature = settings.preferences.temperature;
+  final thinking = settings.useThinking;
+  final temperature = thinking ? null : settings.preferences.temperature;
   if (settings.format == ApiFormat.gemini) {
     return {
       if (system.isNotEmpty)
@@ -64,27 +65,94 @@ Map<String, Object?> _textRequest(
         for (final message in dialogue)
           {
             'role': message.role == MessageRole.user ? 'user' : 'model',
-            'parts': [
-              {'text': message.text},
-            ],
+            'parts': _content(message, settings.format),
           },
       ],
-      if (temperature != null) 'generationConfig': {'temperature': temperature},
+      if (thinking || temperature != null)
+        'generationConfig': {
+          'temperature': ?temperature,
+          if (thinking)
+            'thinkingConfig': settings.model.contains('gemini-3')
+                ? {'thinkingLevel': 'HIGH'}
+                : {'thinkingBudget': 1024},
+        },
     };
   }
   final anthropic = settings.format == ApiFormat.anthropic;
   return {
     'model': settings.model,
     'stream': true,
-    if (anthropic) 'max_tokens': 4096 else 'store': false,
+    if (anthropic) ...{
+      'max_tokens': 4096,
+      if (thinking)
+        'thinking':
+            RegExp(r'claude-(opus|sonnet)-4[.-][6-9]').hasMatch(settings.model)
+            ? {'type': 'adaptive'}
+            : {'type': 'enabled', 'budget_tokens': 1024},
+    } else ...{
+      'store': false,
+      if (thinking) 'reasoning': {'effort': 'medium'},
+    },
     if (system.isNotEmpty) (anthropic ? 'system' : 'instructions'): system,
     if (temperature != null)
       'temperature': anthropic ? temperature.clamp(0, 1) : temperature,
     (anthropic ? 'messages' : 'input'): [
       for (final message in dialogue)
-        {'role': message.role.name, 'content': message.text},
+        {
+          'role': message.role.name,
+          'content': _content(message, settings.format),
+        },
     ],
   };
+}
+
+Object _content(ModelMessage message, ApiFormat format) {
+  if (message.attachments.isEmpty && format != ApiFormat.gemini) {
+    return message.text;
+  }
+  return [
+    if (message.text.isNotEmpty)
+      {
+        if (format != ApiFormat.gemini)
+          'type': format == ApiFormat.responses ? 'input_text' : 'text',
+        'text': message.text,
+      },
+    for (final file in message.attachments) _binaryPart(file, format),
+  ];
+}
+
+Map<String, Object> _binaryPart(ChatAttachment file, ApiFormat format) {
+  final data = base64Encode(file.bytes!);
+  String dataUrl() => 'data:${file.mimeType};base64,$data';
+  switch (format) {
+    case ApiFormat.chatCompletions:
+      if (file.isImage) {
+        return {
+          'type': 'image_url',
+          'image_url': {'url': dataUrl()},
+        };
+      }
+      return {
+        'type': 'file',
+        'file': {'filename': file.name, 'file_data': dataUrl()},
+      };
+    case ApiFormat.responses:
+      if (file.isImage) return {'type': 'input_image', 'image_url': dataUrl()};
+      return {
+        'type': 'input_file',
+        'filename': file.name,
+        'file_data': dataUrl(),
+      };
+    case ApiFormat.anthropic:
+      return {
+        'type': file.isImage ? 'image' : 'document',
+        'source': {'type': 'base64', 'media_type': file.mimeType, 'data': data},
+      };
+    case ApiFormat.gemini:
+      return {
+        'inlineData': {'mimeType': file.mimeType, 'data': data},
+      };
+  }
 }
 
 extension _TextProtocols on _ReplyBuilder {

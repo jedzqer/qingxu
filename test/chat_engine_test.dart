@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qingxu/features/chat/application/chat_engine.dart';
@@ -10,6 +11,216 @@ import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/domain/reply_content.dart';
 
 void main() {
+  for (final format in ApiFormat.values) {
+    test('$format 只发送本轮显式附件，保留所选版本的文字，跳过空消息', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final body = Completer<Map<String, dynamic>>();
+      server.listen((request) async {
+        body.complete(jsonDecode(await utf8.decoder.bind(request).join()));
+        request.response.headers.contentType = ContentType.json;
+        final reply = format == ApiFormat.chatCompletions
+            ? {
+                'choices': [
+                  {
+                    'message': {'content': '完成'},
+                  },
+                ],
+              }
+            : _fixture(format).$3;
+        request.response.add(utf8.encode(jsonEncode(reply)));
+        await request.response.close();
+      });
+      final image = Uint8List.fromList([0xff, 0xd8, 0xff, 1]);
+      final pdf = utf8.encode('%PDF-1.7');
+      final old = ChatAttachment(
+        name: 'old.txt',
+        mimeType: 'text/plain',
+        bytes: utf8.encode('旧文件'),
+      );
+      final attachments = [
+        ChatAttachment(
+          name: '新.py',
+          mimeType: 'text/plain',
+          bytes: utf8.encode('print(1)'),
+        ),
+        ChatAttachment(name: '图.jpg', mimeType: 'image/jpeg', bytes: image),
+        ChatAttachment(name: '文档.pdf', mimeType: 'application/pdf', bytes: pdf),
+      ];
+      await ChatEngine(const OpenAiChatClient(), const []).generate(
+        settings: ApiSettings(
+          baseUrl: 'http://127.0.0.1:${server.port}/v1',
+          model: 'mock',
+          format: format,
+          capabilities: const ModelCapabilities(vision: true),
+        ),
+        history: [
+          ChatMessage(MessageRole.user, '', attachments: [old]),
+          const ChatMessage(MessageRole.assistant, '  '),
+          ChatMessage.fromVersions([
+            const ChatMessage(MessageRole.user, '未选版本'),
+            ChatMessage(MessageRole.user, '所选版本', attachments: [old]),
+          ], 1),
+          const ChatMessage(MessageRole.assistant, '上轮回复'),
+          ChatMessage(MessageRole.user, '', attachments: attachments),
+        ],
+        attachments: attachments,
+        cancellation: ChatCancellation(),
+        onText: (_) {},
+        onToolActivity: (_) {},
+      );
+      final request = await body.future;
+      final dialogue =
+          (request['messages'] ?? request['input'] ?? request['contents'])
+              as List;
+      expect(dialogue, hasLength(format == ApiFormat.chatCompletions ? 4 : 3));
+      expect(request.toString(), contains('所选版本'));
+      for (final excluded in ['old.txt', '旧文件', '未选版本']) {
+        expect(request.toString(), isNot(contains(excluded)));
+      }
+      final parts =
+          (dialogue.last['content'] ?? dialogue.last['parts']) as List;
+      expect(parts, hasLength(3));
+      expect(parts.first['text'], '附件「新.py」\nprint(1)');
+      final jpgUrl = 'data:image/jpeg;base64,${base64Encode(image)}';
+      final pdfUrl = 'data:application/pdf;base64,${base64Encode(pdf)}';
+      switch (format) {
+        case ApiFormat.chatCompletions:
+          expect(parts[1]['image_url']['url'], jpgUrl);
+          expect(parts[2]['file']['file_data'], pdfUrl);
+        case ApiFormat.responses:
+          expect(parts[0]['type'], 'input_text');
+          expect(parts[1]['image_url'], jpgUrl);
+          expect(parts[2]['file_data'], pdfUrl);
+        case ApiFormat.anthropic:
+          expect(parts[1]['source']['data'], base64Encode(image));
+          expect(parts[2]['type'], 'document');
+          expect(parts[2]['source']['data'], base64Encode(pdf));
+        case ApiFormat.gemini:
+          expect(parts[1]['inlineData']['data'], base64Encode(image));
+          expect(parts[2]['inlineData']['data'], base64Encode(pdf));
+      }
+    });
+
+    test('$format 能力和授权同时满足才请求思考与工具，思考不进入正文', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final bodies = <Map<String, dynamic>>[];
+      server.listen((request) async {
+        bodies.add(jsonDecode(await utf8.decoder.bind(request).join()));
+        final response = request.response;
+        response.headers.contentType = ContentType('text', 'event-stream');
+        if (format == ApiFormat.chatCompletions) {
+          _event(response, {'reasoning_content': '略'});
+          _event(response, {'content': '你好'}, finishReason: 'stop');
+        } else {
+          for (final event in _fixture(format).$2) {
+            response.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
+          }
+        }
+        await response.close();
+      });
+      for (final (supports, enabled) in [
+        (true, false),
+        (false, true),
+        (true, true),
+      ]) {
+        final received = StringBuffer();
+        await ChatEngine(const OpenAiChatClient(), const [
+          CurrentTimeTool(),
+        ]).generate(
+          settings: ApiSettings(
+            baseUrl: 'http://127.0.0.1:${server.port}/v1',
+            model: 'mock',
+            format: format,
+            toolsEnabled: enabled,
+            capabilities: ModelCapabilities(
+              reasoning: supports,
+              thinkingEnabled: enabled,
+              tools: supports,
+            ),
+            preferences: const ChatPreferences(temperature: 0.5),
+          ),
+          history: const [ChatMessage(MessageRole.user, '测试')],
+          cancellation: ChatCancellation(),
+          onText: received.write,
+          onToolActivity: (_) {},
+        );
+        final body = bodies.last;
+        expect(received.toString(), '你好');
+        final active = enabled && supports;
+        expect(
+          body.containsKey('tools'),
+          active && format == ApiFormat.chatCompletions,
+        );
+        final config = (body['generationConfig'] ?? body) as Map;
+        expect(config['temperature'], active ? null : 0.5);
+        switch (format) {
+          case ApiFormat.chatCompletions:
+            expect(config['reasoning_effort'], active ? 'medium' : null);
+          case ApiFormat.responses:
+            expect(config['reasoning'], active ? {'effort': 'medium'} : null);
+          case ApiFormat.anthropic:
+            expect(
+              config['thinking'],
+              active ? {'type': 'enabled', 'budget_tokens': 1024} : null,
+            );
+          case ApiFormat.gemini:
+            expect(
+              config['thinkingConfig'],
+              active ? {'thinkingBudget': 1024} : null,
+            );
+        }
+      }
+    });
+  }
+
+  test('明确拒绝缺失、超限、格式错误或不支持的附件', () async {
+    for (final file in [
+      const ChatAttachment(name: '缺失', mimeType: 'image/png'),
+      ChatAttachment(name: '空文件', mimeType: 'text/plain', bytes: Uint8List(0)),
+      ChatAttachment(
+        name: '超限',
+        mimeType: 'text/plain',
+        bytes: Uint8List(256 * 1024 + 1),
+      ),
+      ChatAttachment(name: '不支持', mimeType: 'video/mp4', bytes: Uint8List(2)),
+      ChatAttachment(
+        name: '无视觉',
+        mimeType: 'application/pdf',
+        bytes: utf8.encode('%PDF-1.7'),
+      ),
+      ChatAttachment(
+        name: '无视觉',
+        mimeType: 'image/jpeg',
+        bytes: Uint8List.fromList([255, 216, 255]),
+      ),
+      ChatAttachment(
+        name: '伪装',
+        mimeType: 'image/jpeg',
+        bytes: utf8.encode('test'),
+      ),
+      ChatAttachment(
+        name: '非 UTF-8',
+        mimeType: 'text/plain',
+        bytes: Uint8List.fromList([0xff]),
+      ),
+    ]) {
+      final run = ChatEngine(const OpenAiChatClient(), const []).generate(
+        settings: const ApiSettings(
+          baseUrl: ApiSettings.demoUrl,
+          model: 'mock',
+        ),
+        history: const [ChatMessage(MessageRole.user, '测试')],
+        attachments: [file],
+        cancellation: ChatCancellation(),
+        onText: (_) => fail('不应发起生成'),
+        onToolActivity: (_) {},
+      );
+      await expectLater(run, throwsA(isA<ChatException>()));
+    }
+  });
+
   for (final protocol in [
     ApiFormat.responses,
     ApiFormat.anthropic,
@@ -189,6 +400,7 @@ void main() {
           baseUrl: 'http://127.0.0.1:${server.port}/v1',
           model: 'mock',
           toolsEnabled: true,
+          capabilities: const ModelCapabilities(tools: true),
           preferences: const ChatPreferences(
             contextTurns: 1,
             customPrompt: '  请用中文回复。  ',

@@ -16,6 +16,8 @@ void main() {
     });
     final store = LocalChatStore();
     final old = await store.readSettings();
+    expect(old.canUseTools, isTrue);
+    expect(old.capabilities.legacy, isTrue);
     expect(old.onboardingCompleted, isFalse);
     expect(old.format, ApiFormat.chatCompletions);
     expect(old.profiles, isEmpty);
@@ -24,6 +26,11 @@ void main() {
       old.copyWith(
         onboardingCompleted: true,
         format: ApiFormat.anthropic,
+        capabilities: const ModelCapabilities(
+          vision: true,
+          reasoning: true,
+          thinkingEnabled: true,
+        ),
         profiles: const [
           ApiProfile(
             name: '离线',
@@ -31,6 +38,8 @@ void main() {
             model: 'demo',
             apiKey: '',
             format: ApiFormat.gemini,
+            capabilities: ModelCapabilities(tools: true),
+            toolsEnabled: true,
             enabled: false,
           ),
         ],
@@ -59,6 +68,13 @@ void main() {
     expect(saved.baseUrl, ApiSettings.demoUrl);
     expect(saved.model, 'mock');
     expect(saved.toolsEnabled, isTrue);
+    expect(saved.canUseTools, isFalse);
+    expect(saved.useThinking, isTrue);
+    expect(saved.capabilities.vision, isTrue);
+    expect(saved.capabilities.legacy, isFalse);
+    expect(saved.profiles.single.capabilities.vision, isFalse);
+    expect(saved.profiles.single.capabilities.tools, isTrue);
+    expect(saved.profiles.single.toolsEnabled, isTrue);
     final preferences = saved.preferences;
     expect(preferences.theme, AppTheme.dark);
     expect(preferences.accent, AppAccent.rose);
@@ -162,6 +178,82 @@ void main() {
     expect(old.messages.single.interrupted, isTrue);
     await store.writeConversations([]);
     expect(await LocalChatStore().readConversations(), isEmpty);
+  });
+
+  test('旧版 SQLite 升级保留消息、修订号和未迁移的文件', () async {
+    final directory = await setupDirectory();
+    final db = sqlite3.open('${directory.path}/conversations.sqlite');
+    addTearDown(db.close);
+    db.execute('CREATE TABLE history_state(revision INTEGER)');
+    db.execute('INSERT INTO history_state VALUES (4)');
+    db.execute('''CREATE TABLE conversations(id TEXT PRIMARY KEY, position, title, pinned, source,
+      created_at_ms, updated_at_ms, body)''');
+    db.execute(
+      '''INSERT INTO conversations VALUES ('old', 1, NULL, 1, NULL, NULL, NULL,
+      '{"version":1,"messages":[{"role":"user","text":"旧消息"}]}')''',
+    );
+    db.userVersion = 1;
+    final legacy = File('${directory.path}/conversations.json')
+      ..writeAsStringSync('old');
+    final store = LocalChatStore();
+    final old = (await store.readConversations()).single;
+    expect(old.messages.single.text, '旧消息');
+    expect(old.pinned, isTrue);
+    expect(legacy.readAsStringSync(), 'old');
+    expect(db.userVersion, 2);
+    await store.writeConversations([old.copyWith(customTitle: '更新')]);
+    expect(
+      db.select('SELECT revision FROM history_state').single['revision'],
+      5,
+    );
+  });
+
+  test('未选中版本的附件在多个会话间按内容去重，删除最后一个引用后回收', () async {
+    final directory = await setupDirectory();
+    final store = LocalChatStore();
+    Conversation copy(String id) => Conversation(
+      id: id,
+      messages: [
+        ChatMessage.fromVersions([
+          ChatMessage(
+            MessageRole.user,
+            '',
+            attachments: [
+              ChatAttachment(
+                name: '图片.jpg',
+                mimeType: 'image/jpeg',
+                bytes: Uint8List.fromList([1, 2, 3]),
+              ),
+              const ChatAttachment(name: '遗失.txt', mimeType: 'text/plain'),
+            ],
+          ),
+          const ChatMessage(MessageRole.user, '原文'),
+        ], 1),
+      ],
+    );
+    await store.writeConversations([copy('a'), copy('b')]);
+    final db = sqlite3.open('${directory.path}/conversations.sqlite');
+    addTearDown(db.close);
+    expect(db.select('SELECT bytes FROM attachments').single['bytes'], [
+      1,
+      2,
+      3,
+    ]);
+    final saved = await store.readConversations();
+    final message = saved.first.messages.single;
+    expect(message.selectedIndex, 1);
+    expect(message.text, '原文');
+    final version = message.versions.first;
+    expect(version.attachments.first.bytes, [1, 2, 3]);
+    expect(version.attachments.first.mimeType, 'image/jpeg');
+    expect(version.attachments.last.bytes, isNull);
+    expect(version.attachments.last.name, '遗失.txt');
+    await store.writeConversations([saved.last]);
+    expect(db.select('SELECT bytes FROM attachments'), hasLength(1));
+    await store.writeConversations([
+      saved.last.withMessages([message.versions.last]),
+    ]);
+    expect(db.select('SELECT bytes FROM attachments'), isEmpty);
   });
 
   test('增量写入保留导入元数据和排序，事务失败可安全重试', () async {

@@ -6,6 +6,7 @@ import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import '../domain/reply_content.dart';
 import 'chat_engine.dart';
+import 'history_import.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController(this._store, this._engine);
@@ -94,25 +95,31 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<int> importConversations(List<Conversation> incoming) async {
+  Future<int> importConversations(List<Conversation> incoming) async =>
+      (await importHistory(incoming)).added;
+
+  Future<HistoryImport> importHistory(List<Conversation> incoming) async {
     if (busy || loading || loadFailed) throw StateError('当前无法导入对话。');
-    final ids = _conversations.map((item) => item.id).toSet();
-    final added = incoming.where((item) => ids.add(item.id)).toList();
-    if (added.isEmpty) return 0;
-    final next = List<Conversation>.unmodifiable([..._conversations, ...added]);
+    final result = mergeHistory(_conversations, incoming);
+    if (result.added + result.updated == 0) return result;
     _writing = true;
     _notify();
     try {
-      await _store.writeConversations(next);
-      _conversations = next;
-      return added.length;
+      await _store.writeConversations(result.history);
+      _conversations = result.history;
+      return result;
     } finally {
       _writing = false;
       _notify();
     }
   }
 
-  Future<int> importProfiles(List<ApiProfile> incoming) async {
+  Future<int> importProfiles(List<ApiProfile> incoming) async =>
+      (await importModels(incoming)).added;
+
+  Future<({int added, int updated})> importModels(
+    List<ApiProfile> incoming,
+  ) async {
     if (busy || loading || loadFailed) throw StateError('当前无法导入配置。');
     (ApiFormat, Uri, String) identity(
       ApiFormat format,
@@ -130,12 +137,21 @@ class ChatController extends ChangeNotifier {
       return (format, Uri.parse(endpoint), model.trim());
     }
 
-    final known = {
-      if (_settings.isConfigured)
-        identity(_settings.format, _settings.baseUrl, _settings.model),
-      for (final item in _settings.profiles)
-        identity(item.format, item.baseUrl, item.model),
+    final current = _settings.isConfigured
+        ? identity(_settings.format, _settings.baseUrl, _settings.model)
+        : null;
+    final profiles = _settings.profiles.toList();
+    final existing = {
+      for (final (i, item) in profiles.indexed)
+        identity(item.format, item.baseUrl, item.model): i,
     };
+    final providers = {
+      for (final item in profiles)
+        (item.name, item.format, item.baseUrl, item.apiKey): item,
+    };
+    final seen = <(ApiFormat, Uri, String)>{};
+    var capabilities = _settings.capabilities;
+    var updated = 0;
     final added = <ApiProfile>[];
     for (final item in incoming) {
       if (!ApiSettings.isValidBaseUrl(item.baseUrl) ||
@@ -143,26 +159,52 @@ class ChatController extends ChangeNotifier {
           RegExp(r'[^!-~]').hasMatch(item.apiKey)) {
         continue;
       }
-      if (known.add(identity(item.format, item.baseUrl, item.model))) {
-        added.add(item);
+      final key = identity(item.format, item.baseUrl, item.model);
+      if (!seen.add(key)) continue;
+      final index = existing[key];
+      if (index != null || key == current) {
+        // Upgrade only entries saved before capability flags existed. Never
+        // overwrite user choices, credentials, or provider permissions.
+        var changed = false;
+        if (index != null && profiles[index].capabilities.legacy) {
+          profiles[index] = profiles[index].copyWith(
+            capabilities: item.capabilities,
+          );
+          changed = true;
+        }
+        if (key == current && capabilities.legacy) {
+          capabilities = item.capabilities;
+          changed = true;
+        }
+        if (changed) updated++;
+        continue;
       }
+      final provider =
+          providers[(item.name, item.format, item.baseUrl, item.apiKey)];
+      added.add(
+        provider == null
+            ? item
+            : item.copyWith(
+                enabled: provider.enabled,
+                toolsEnabled: provider.toolsEnabled,
+              ),
+      );
     }
-    if (added.isEmpty) return 0;
+    if (added.isEmpty && updated == 0) return (added: 0, updated: 0);
     final active = _settings.isConfigured
         ? null
         : added.where((item) => item.enabled).firstOrNull;
     final next = _settings.copyWith(
       format: active?.format,
-      toolsEnabled: active != null && active.format != ApiFormat.chatCompletions
-          ? false
-          : _settings.toolsEnabled,
-      profiles: List.unmodifiable([..._settings.profiles, ...added]),
+      toolsEnabled: active?.toolsEnabled,
+      capabilities: active?.capabilities ?? capabilities,
+      profiles: List.unmodifiable([...profiles, ...added]),
       baseUrl: active?.baseUrl,
       model: active?.model,
       apiKey: active?.apiKey,
     );
     if (!await saveSettings(next)) throw StateError('无法将配置写入系统安全存储。');
-    return added.length;
+    return (added: added.length, updated: updated);
   }
 
   Future<bool> rename(String id, String title) async {
@@ -175,6 +217,55 @@ class ChatController extends ChangeNotifier {
       _edit(id, (item) => item.copyWith(pinned: !item.pinned));
 
   Future<bool> delete(String id) => _edit(id, (_) => null);
+
+  Future<bool> selectVersion(String id, int index, int version) async {
+    final item = selected;
+    if (busy || item == null || item.id != id || index < 0) return false;
+    final message = item.messages.elementAtOrNull(index);
+    if (message == null || version < 0 || version >= message.versions.length) {
+      return false;
+    }
+    final changed = item.messages.toList();
+    changed[index] = ChatMessage.fromVersions(message.versions, version);
+    final saved = await _edit(id, (item) => item.withMessages(changed));
+    if (saved && _errors.remove(id) != null) _notify();
+    return saved;
+  }
+
+  // A branch owns its selection and all further turns independently. Return
+  // its id so the page can switch drafts only after storage succeeds.
+  Future<String?> duplicate(String id, {int? through}) async {
+    final item = selected;
+    if (busy ||
+        item == null ||
+        item.id != id ||
+        through != null && (through < 0 || through >= item.messages.length)) {
+      return null;
+    }
+    final now = DateTime.now();
+    final copy = Conversation(
+      id: now.microsecondsSinceEpoch.toString(),
+      messages: through == null
+          ? item.messages
+          : item.messages.take(through + 1),
+      customTitle: '${through == null ? '副本' : '分支'} · ${item.title}',
+      createdAtMs: now.millisecondsSinceEpoch,
+      updatedAtMs: now.millisecondsSinceEpoch,
+    );
+    _writing = true;
+    _notify();
+    try {
+      final next = List<Conversation>.unmodifiable([copy, ..._conversations]);
+      await _store.writeConversations(next);
+      _conversations = next;
+      return copy.id;
+    } catch (_) {
+      return null;
+    } finally {
+      _writing = false;
+      _notify();
+    }
+  }
 
   Future<bool> _edit(
     String id,
@@ -208,13 +299,15 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  bool send(String input) => _send(
-    ChatMessage(
-      MessageRole.user,
-      input.trim(),
-      createdAt: DateTime.now().toUtc().toIso8601String(),
-    ),
-  );
+  bool send(String input, {List<ChatAttachment> attachments = const []}) =>
+      _send(
+        ChatMessage(
+          MessageRole.user,
+          input.trim(),
+          attachments: List.unmodifiable(attachments),
+          createdAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
 
   bool submitChoices(ChatMessage source, int block, List<Set<int>> choices) {
     if (selected?.messages.lastOrNull != source ||
@@ -249,7 +342,11 @@ class ChatController extends ChangeNotifier {
   }
 
   bool _send(ChatMessage message) {
-    if (busy || !_settings.isConfigured || message.text.isEmpty) return false;
+    if (busy ||
+        !_settings.isConfigured ||
+        message.text.isEmpty && message.attachments.isEmpty) {
+      return false;
+    }
     final current = selected;
     final now = DateTime.now();
     final conversation = current == null
@@ -264,11 +361,11 @@ class ChatController extends ChangeNotifier {
             updatedAtMs: now.millisecondsSinceEpoch,
           );
     _selectedId = conversation.id;
-    unawaited(_generate(conversation));
+    unawaited(_generate(conversation, attachments: message.attachments));
     return true;
   }
 
-  void retry() {
+  void retry({bool includeAttachments = false}) {
     final conversation = selected;
     if (busy || !_settings.isConfigured || conversation == null) return;
     final messages = conversation.messages;
@@ -277,9 +374,14 @@ class ChatController extends ChangeNotifier {
     final history = replaceReply
         ? messages.take(messages.length - 1)
         : messages;
+    final prompt = history.lastOrNull;
+    final attachments = includeAttachments && prompt?.role == MessageRole.user
+        ? prompt!.attachments
+        : const <ChatAttachment>[];
     unawaited(
       _generate(
         conversation.withMessages(history),
+        attachments: attachments,
         previous: replaceReply ? conversation : null,
       ),
     );
@@ -292,6 +394,7 @@ class ChatController extends ChangeNotifier {
 
   Future<void> _generate(
     Conversation conversation, {
+    required List<ChatAttachment> attachments,
     Conversation? previous,
   }) async {
     final request = ChatCancellation();
@@ -309,6 +412,7 @@ class ChatController extends ChangeNotifier {
       await _engine.generate(
         settings: _settings,
         history: conversation.messages,
+        attachments: attachments,
         cancellation: request,
         onText: (text) {
           _reply.write(text);
@@ -332,18 +436,22 @@ class ChatController extends ChangeNotifier {
         _putFirst(previous);
       } else if (text.trim().isNotEmpty) {
         final now = DateTime.now().toUtc();
+        final reply = ChatMessage(
+          MessageRole.assistant,
+          text,
+          createdAt: now.toIso8601String(),
+          modelId: _settings.model,
+          interrupted: request.isStopped || _errors.containsKey(id),
+        );
+        final prior = previous?.messages.last.versions;
         _putFirst(
           conversation.copyWith(
             updatedAtMs: now.millisecondsSinceEpoch,
             messages: [
               ...conversation.messages,
-              ChatMessage(
-                MessageRole.assistant,
-                text,
-                createdAt: now.toIso8601String(),
-                modelId: _settings.model,
-                interrupted: request.isStopped || _errors.containsKey(id),
-              ),
+              prior == null
+                  ? reply
+                  : ChatMessage.fromVersions([...prior, reply], prior.length),
             ],
           ),
         );

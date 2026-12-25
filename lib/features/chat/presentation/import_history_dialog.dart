@@ -60,8 +60,29 @@ class _ImportHistoryDialogState extends State<ImportHistoryDialog> {
       final errors = <String>[];
       if (history.isNotEmpty) {
         try {
-          final added = await widget.chat.importConversations(history);
-          outcomes.add('对话新增 $added 个，跳过重复 ${history.length - added} 个。');
+          final result = await widget.chat.importHistory(history);
+          final skipped = history.length - result.added - result.updated;
+          outcomes.add('对话新增 ${result.added} 个，跳过重复 $skipped 个。');
+          if (result.updated > 0) {
+            outcomes.add('已为 ${result.updated} 个已有对话补充版本或附件。');
+          }
+          var extraVersions = 0;
+          var files = 0;
+          var missing = 0;
+          for (final node in history.expand((item) => item.messages)) {
+            extraVersions += node.versions.length - 1;
+            for (final file in node.versions.expand((v) => v.attachments)) {
+              if (file.bytes == null) {
+                missing++;
+              } else {
+                files++;
+              }
+            }
+          }
+          if (extraVersions + files + missing > 0) {
+            outcomes.add('备份中有 $extraVersions 个备选版本、$files 处可用附件。');
+            if (missing > 0) outcomes.add('$missing 处附件缺失或不受支持，仅保留占位。');
+          }
         } catch (_) {
           errors.add('对话未保存，请检查本机空间。');
         }
@@ -70,10 +91,10 @@ class _ImportHistoryDialogState extends State<ImportHistoryDialog> {
       }
       if (profiles.isNotEmpty) {
         try {
-          final added = await widget.chat.importProfiles(profiles);
-          outcomes.add(
-            'API 配置新增 $added 个，跳过重复 ${profiles.length - added} 个。可在模型设置中切换。',
-          );
+          final (:added, :updated) = await widget.chat.importModels(profiles);
+          final skipped = profiles.length - added - updated;
+          outcomes.add('API 配置新增 $added 个，跳过重复 $skipped 个。可在聊天页顶部切换模型。');
+          if (updated > 0) outcomes.add('已补充 $updated 个旧模型的能力信息。');
         } catch (_) {
           errors.add('API 配置未保存，请检查系统安全存储。');
         }
@@ -127,7 +148,7 @@ class _ImportHistoryDialogState extends State<ImportHistoryDialog> {
                   const SizedBox(height: 8),
                 ],
                 const Text(
-                  '请选择可信的 RikkaHub ZIP 备份。只导入你与助手的对话文字，跳过重复对话。多次生成的回复只保留选中的版本，图片和文档以文字占位。',
+                  '请选择可信的 RikkaHub ZIP 备份。对话、消息版本和可用附件将保存在本机。再次导入可为旧版记录补回版本和附件，保留本地改名与续聊。',
                 ),
                 const SizedBox(height: 12),
                 CheckboxListTile(

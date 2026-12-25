@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -15,8 +16,10 @@ const _maxNodeBytes = 16 * 1024 * 1024;
 const _maxConversations = 20000;
 const _maxNodes = 200000;
 const _maxCharacters = 48 * 1024 * 1024;
+const _maxFileBytes = 32 * 1024 * 1024;
+const _maxAttachmentBytes = 128 * 1024 * 1024;
 
-/// Reads the selected message branches. Neither the original ZIP nor the
+/// Reads all message versions and their attachments. Neither the ZIP nor the
 /// application's own database is opened for writing.
 Future<ImportedBackup> readRikkaHubBackup(
   String path, {
@@ -26,9 +29,12 @@ Future<ImportedBackup> readRikkaHubBackup(
 ImportedBackup _readBackup(String path, bool includeProfiles) {
   try {
     final temp = Directory.systemTemp.createTempSync('qingxu-rikka-');
+    InputFileStream? input;
     try {
+      input = InputFileStream(path);
+      final attachments = _Attachments();
       final file = File.fromUri(temp.uri.resolve(_databaseName));
-      final profiles = _extract(path, file, includeProfiles);
+      final profiles = _extract(input, file, includeProfiles, attachments);
       if (!file.existsSync()) {
         return ImportedBackup(conversations: const [], profiles: profiles);
       }
@@ -41,13 +47,14 @@ ImportedBackup _readBackup(String path, bool includeProfiles) {
         db.execute('PRAGMA trusted_schema = OFF');
         db.execute('PRAGMA query_only = ON');
         return ImportedBackup(
-          conversations: _readHistory(db),
+          conversations: _readHistory(db, attachments),
           profiles: profiles,
         );
       } finally {
         db.close();
       }
     } finally {
+      input?.closeSync();
       temp.deleteSync(recursive: true);
     }
   } catch (_) {
@@ -56,55 +63,69 @@ ImportedBackup _readBackup(String path, bool includeProfiles) {
   }
 }
 
-List<ApiProfile> _extract(String path, File destination, bool includeProfiles) {
-  final input = InputFileStream(path);
-  try {
-    if (input.totalLength > 2 * 1024 * 1024 * 1024) {
+List<ApiProfile> _extract(
+  InputFileStream input,
+  File destination,
+  bool includeProfiles,
+  _Attachments attachments,
+) {
+  if (input.totalLength > 2 * 1024 * 1024 * 1024) {
+    throw const FormatException();
+  }
+  // Only the database is extracted to disk, under our own fixed name.
+  // Uploads stay lazy until a message references the exact archive entry.
+  final entries = <String, ZipFileHeader>{};
+  var foundSettings = false;
+  var count = 0;
+  for (final header in ZipDirectory().headers(input, verify: true)) {
+    if (++count > 50000) throw const FormatException();
+    final name = header.filename;
+    final upload = name.startsWith('upload/') && _safeName(name.substring(7));
+    if (name != _databaseName && name != _settingsName && !upload) continue;
+    if (name == _settingsName) {
+      foundSettings = true;
+      if (!includeProfiles) continue;
+    }
+    final database = name == _databaseName;
+    final unsafe =
+        header.externalFileAttributes >> 16 & 0xf000 == 0xa000 ||
+        header.generalPurposeBitFlag & 1 != 0 ||
+        header.compressionMethod != 0 && header.compressionMethod != 8;
+    if (upload) {
+      if (!unsafe &&
+          header.uncompressedSize >= 0 &&
+          header.uncompressedSize <= _maxFileBytes) {
+        if (attachments.uploads.containsKey(name)) {
+          throw const FormatException();
+        }
+        attachments.uploads[name] = header;
+      }
+      continue;
+    }
+    if (entries.containsKey(name) ||
+        unsafe ||
+        header.uncompressedSize < (database ? 512 : 2) ||
+        header.uncompressedSize >
+            (database ? _maxDatabaseBytes : _maxSettingsBytes)) {
       throw const FormatException();
     }
-    // The directory reads local entries lazily. Only open the exact root files,
-    // never an attachment, a symbolic link or a path chosen by the archive.
-    final entries = <String, ZipFileHeader>{};
-    var foundSettings = false;
-    var count = 0;
-    for (final header in ZipDirectory().headers(input, verify: true)) {
-      if (++count > 50000) throw const FormatException();
-      final name = header.filename;
-      if (name != _databaseName && name != _settingsName) continue;
-      if (name == _settingsName) {
-        foundSettings = true;
-        if (!includeProfiles) continue;
-      }
-      final database = name == _databaseName;
-      if (entries.containsKey(name) ||
-          header.externalFileAttributes >> 16 & 0xf000 == 0xa000 ||
-          header.generalPurposeBitFlag & 1 != 0 ||
-          header.compressionMethod != 0 && header.compressionMethod != 8 ||
-          header.uncompressedSize < (database ? 512 : 2) ||
-          header.uncompressedSize >
-              (database ? _maxDatabaseBytes : _maxSettingsBytes)) {
-        throw const FormatException();
-      }
-      entries[name] = header;
-    }
-    if (entries.isEmpty && !foundSettings) throw const FormatException();
-    if (entries[_databaseName] case final header?) {
-      final output = OutputFileStream(destination.path);
-      try {
-        _decodeEntry(header, output);
-      } finally {
-        output.closeSync();
-      }
-    }
-    // Settings may contain credentials. Never extract them to a file.
-    final settings = entries[_settingsName];
-    if (settings == null) return const [];
-    final memory = OutputMemoryStream();
-    _decodeEntry(settings, memory);
-    return _readProfiles(jsonDecode(utf8.decode(memory.getBytes())) as Map);
-  } finally {
-    input.closeSync();
+    entries[name] = header;
   }
+  if (entries.isEmpty && !foundSettings) throw const FormatException();
+  if (entries[_databaseName] case final header?) {
+    final output = OutputFileStream(destination.path);
+    try {
+      _decodeEntry(header, output);
+    } finally {
+      output.closeSync();
+    }
+  }
+  // Settings may contain credentials. Never extract them to a file.
+  final settings = entries[_settingsName];
+  if (settings == null) return const [];
+  final memory = OutputMemoryStream();
+  _decodeEntry(settings, memory);
+  return _readProfiles(jsonDecode(utf8.decode(memory.getBytes())) as Map);
 }
 
 void _decodeEntry(ZipFileHeader header, OutputStream output) {
@@ -198,6 +219,8 @@ List<ApiProfile> _readProfiles(Map settings) {
           : id != null && id == global
           ? 1
           : 2;
+      final inputs = model['inputModalities'];
+      final abilities = model['abilities'];
       final profile = ApiProfile(
         name: name.isEmpty || name.length > 256 || name.contains(key)
             ? uri.host
@@ -207,6 +230,11 @@ List<ApiProfile> _readProfiles(Map settings) {
         apiKey: key,
         format: format,
         enabled: enabled,
+        capabilities: ModelCapabilities(
+          vision: inputs is List && inputs.contains('IMAGE'),
+          reasoning: abilities is List && abilities.contains('REASONING'),
+          tools: abilities is List && abilities.contains('TOOL'),
+        ),
       );
       if (candidates.length >= 2000) throw const FormatException();
       candidates.add((
@@ -231,13 +259,17 @@ List<ApiProfile> _readProfiles(Map settings) {
 
 typedef _Node = ({int index, ChatMessage message});
 
-List<Conversation> _readHistory(Database db) {
+List<Conversation> _readHistory(Database db, _Attachments attachments) {
   // Reject views and virtual tables before querying untrusted objects.
   final tables = db.select('''
     SELECT name FROM sqlite_schema WHERE type = 'table' AND rootpage > 0
-      AND name IN ('ConversationEntity', 'message_node')
+      AND name IN ('ConversationEntity', 'message_node', 'managed_files')
   ''');
-  if (tables.length != 2) throw const FormatException();
+  final names = tables.map((row) => row['name']).toSet();
+  if (!names.containsAll(['ConversationEntity', 'message_node'])) {
+    throw const FormatException();
+  }
+  if (names.contains('managed_files')) attachments.readNames(db);
   final groups = <String, List<_Node>>{};
   var chars = 0;
   var count = 0;
@@ -254,16 +286,29 @@ List<Conversation> _readHistory(Database db) {
   try {
     final cursor = statement.selectCursor();
     while (cursor.moveNext()) {
-      if (++count > _maxNodes) throw const FormatException();
       final row = cursor.current;
-      final message = _readMessage(row);
-      if (message == null) continue;
-      chars +=
-          message.text.length +
-          (message.id?.length ?? 0) +
-          (message.modelId?.length ?? 0) +
-          (message.createdAt?.length ?? 0);
-      if (chars > _maxCharacters) throw const FormatException();
+      final messages = jsonDecode(row['messages'] as String) as List;
+      count += messages.length;
+      final selected = row['select_index'] as int;
+      if (count > _maxNodes || selected < 0 || selected >= messages.length) {
+        throw const FormatException();
+      }
+      final versions = <ChatMessage>[];
+      var selectedIndex = 0;
+      for (final (index, value) in messages.indexed) {
+        final version = _readMessage(value as Map, row, attachments);
+        if (version == null) continue;
+        if (index == selected) selectedIndex = versions.length;
+        versions.add(version);
+        chars +=
+            version.text.length +
+            (version.id?.length ?? 0) +
+            (version.modelId?.length ?? 0) +
+            (version.createdAt?.length ?? 0);
+        if (chars > _maxCharacters) throw const FormatException();
+      }
+      if (versions.isEmpty) continue;
+      final message = ChatMessage.fromVersions(versions, selectedIndex);
       final id = row['conversation_id'] as String;
       final group = groups.putIfAbsent(id, () => []);
       group.add((index: row['node_index'] as int, message: message));
@@ -281,8 +326,7 @@ List<Conversation> _readHistory(Database db) {
   if (rows.length > _maxConversations) throw const FormatException();
   for (final row in rows) {
     final id = row['id'] as String;
-    final nodes = groups.remove(id);
-    if (nodes == null) continue;
+    final nodes = groups.remove(id) ?? <_Node>[];
     nodes.sort((a, b) => a.index.compareTo(b.index));
     conversations.add(
       Conversation(
@@ -299,9 +343,7 @@ List<Conversation> _readHistory(Database db) {
   return conversations;
 }
 
-ChatMessage? _readMessage(Row row) {
-  final messages = jsonDecode(row['messages'] as String) as List;
-  final message = messages[row['select_index'] as int] as Map;
+ChatMessage? _readMessage(Map message, Row row, _Attachments attachments) {
   final role = switch (message['role']) {
     'user' => MessageRole.user,
     'assistant' => MessageRole.assistant,
@@ -309,35 +351,158 @@ ChatMessage? _readMessage(Row row) {
   };
   if (role == null) return null;
   final text = <String>[];
+  final files = <ChatAttachment>[];
   for (final part in message['parts'] as List) {
     switch (part) {
       case {'type': 'text', 'text': String value}:
-        text.add(value.replaceAll(_inlineImage, '[图片]'));
-      case {'type': 'image'}:
-        text.add('[图片]');
-      case {'type': 'document'}:
-        text.add('[文档]');
-      case {'type': 'audio'}:
-        text.add('[音频]');
-      case {'type': 'video'}:
-        text.add('[视频]');
+        text.add(
+          value.replaceAllMapped(_inlineImage, (match) {
+            final data = match[1] ?? match[2]!;
+            files.add(attachments.read({'url': data}, 'image'));
+            return '[图片]';
+          }),
+        );
+      case {'type': 'image' || 'document' || 'audio' || 'video'}:
+        final type = part['type'] as String;
+        final file = attachments.read(part, type);
+        files.add(file);
+        if (file.bytes == null) text.add('[${_labels[type]}]');
     }
   }
   final content = text.join('\n');
-  if (content.trim().isEmpty) return null;
   return ChatMessage(
     role,
     content,
+    interrupted: content.trim().isEmpty && files.isEmpty,
+    attachments: List.unmodifiable(files),
     id: message['id'] as String? ?? row['id'] as String,
     modelId: message['modelId'] as String?,
     createdAt: message['createdAt'] as String?,
   );
 }
 
-// Drop both Markdown image targets and standalone data URLs. Embedded images
-// can dwarf the actual conversation and must not enter future model requests.
-const _imageData = r'data:image/[-+.\w]+;base64,[\w+/=-]+';
+const _imageData = r'(data:image/[-+.\w]+;base64,[\w+/=-]+)';
 final _inlineImage = RegExp(
   r'!\[[^\]\r\n]{0,1024}\]\(' + _imageData + r'\)|' + _imageData,
+  caseSensitive: false,
+);
+const _labels = {'image': '图片', 'document': '文档', 'audio': '音频', 'video': '视频'};
+
+bool _safeName(String name) =>
+    name.isNotEmpty &&
+    name.length <= 256 &&
+    name != '.' &&
+    name != '..' &&
+    !RegExp(r'[/\\:\u0000-\u001f]').hasMatch(name);
+
+// Use only the basename of a RikkaHub upload. Never dereference URIs or
+// resolve user-supplied paths against the local filesystem.
+String? _uploadKey(String value) {
+  if (value.length > 4096 || value.contains(r'\') || value.contains('..')) {
+    return null;
+  }
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      uri.host.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.scheme.isNotEmpty && uri.scheme != 'file') {
+    return null;
+  }
+  final parts = uri.pathSegments;
+  if (parts.length < 2 ||
+      parts[parts.length - 2] != 'upload' ||
+      !_safeName(parts.last)) {
+    return null;
+  }
+  return 'upload/${parts.last}';
+}
+
+class _Attachments {
+  final uploads = <String, ZipFileHeader>{};
+  final _files = <String, Uint8List>{};
+  final _details = <String, ({String name, String mime})>{};
+  var _total = 0;
+  var _count = 0;
+
+  void readNames(Database db) {
+    final columns = db
+        .select('PRAGMA table_info(managed_files)')
+        .map((row) => row['name'])
+        .toSet();
+    if (!columns.containsAll(['relative_path', 'display_name', 'mime_type'])) {
+      return;
+    }
+    for (final row in db.select('''
+      SELECT relative_path, display_name, mime_type FROM managed_files
+        WHERE length(relative_path) <= 263 AND length(display_name) <= 256
+          AND length(mime_type) <= 128 LIMIT 50000
+    ''')) {
+      final key = _string(row['relative_path']);
+      if (uploads.containsKey(key)) {
+        _details[key] = (
+          name: _string(row['display_name']),
+          mime: _string(row['mime_type']),
+        );
+      }
+    }
+  }
+
+  ChatAttachment read(Map part, String type) {
+    if (++_count > 50000) throw const FormatException();
+    final url = _string(part['url']);
+    final key = _uploadKey(url);
+    final info = _details[key];
+    final supplied = _string(part['fileName']);
+    final name = _safeName(supplied)
+        ? supplied
+        : _safeName(info?.name ?? '')
+        ? info!.name
+        : key?.substring(7) ?? _labels[type]!;
+    final embedded = _dataUrl.firstMatch(url);
+    final mime =
+        [embedded?[1], _string(part['mime']), info?.mime]
+            .whereType<String>()
+            .where((s) => s.length <= 128 && _mimeType.hasMatch(s))
+            .firstOrNull
+            ?.toLowerCase() ??
+        switch (name.split('.').last.toLowerCase()) {
+          'png' => 'image/png',
+          'webp' => 'image/webp',
+          'gif' => 'image/gif',
+          'jpg' || 'jpeg' => 'image/jpeg',
+          'pdf' => 'application/pdf',
+          'txt' || 'md' || 'py' => 'text/plain',
+          _ => type == 'image' ? 'image/unknown' : 'application/octet-stream',
+        };
+    Uint8List? bytes;
+    if (embedded != null) {
+      try {
+        bytes = base64.decode(url.substring(embedded.end));
+      } on FormatException {
+        // A malformed data URL can still be represented as a missing file.
+      }
+      if (bytes != null) _reserve(bytes.length);
+    } else if (key != null && uploads.containsKey(key)) {
+      bytes = _files.putIfAbsent(key, () {
+        final header = uploads[key]!;
+        _reserve(header.uncompressedSize);
+        final output = OutputMemoryStream(size: header.uncompressedSize);
+        _decodeEntry(header, output);
+        return output.getBytes();
+      });
+    }
+    return ChatAttachment(name: name, mimeType: mime, bytes: bytes);
+  }
+
+  void _reserve(int length) {
+    _total += length;
+    if (_total > _maxAttachmentBytes) throw const FormatException();
+  }
+}
+
+final _mimeType = RegExp(r'^[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+$');
+final _dataUrl = RegExp(
+  r'^data:([a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+);base64,',
   caseSensitive: false,
 );

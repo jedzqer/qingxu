@@ -82,45 +82,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final settings = widget.chat.settings;
-    final model = Card.filled(
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.secondaryContainer,
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-        leading: const Icon(Icons.tune_rounded),
-        title: const Text('模型设置'),
-        subtitle: Text(
-          settings.isConfigured ? settings.model : '连接模型或试用离线聊天',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: _openModel,
-      ),
-    );
-    final left = [model, _appearance()];
-    final right = [
-      _chat(),
-      _reply(),
-      _section(Icons.folder_outlined, '本地数据', [
-        ListTile(
-          title: const Text('导入对话历史'),
-          subtitle: Text(
-            widget.pickBackup == null ? '请在轻叙客户端中导入' : '从 RikkaHub 的 ZIP 备份导入',
-          ),
-          trailing: const Icon(Icons.file_download_outlined),
-          enabled: widget.pickBackup != null,
-          onTap: widget.pickBackup == null ? null : _openImport,
-        ),
-      ]),
-      const SizedBox(height: 14),
-      TextButton.icon(
-        icon: const Icon(Icons.restore_rounded),
-        label: const Text('恢复默认偏好'),
-        onPressed: _reset,
-      ),
-    ];
+    final scheme = theme.colorScheme;
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
@@ -128,33 +90,58 @@ class _SettingsPageState extends State<SettingsPage> {
         body: SafeArea(
           child: IgnorePointer(
             ignoring: _saving,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final wide = constraints.maxWidth >= 800;
-                return SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    wide ? 32 : 16,
-                    8,
-                    wide ? 32 : 16,
-                    32,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Column(
+                    children: [
+                      _card(
+                        ListTile(
+                          leading: const Icon(Icons.hub_outlined),
+                          title: const Text('模型设置'),
+                          subtitle: Text(
+                            settings.isConfigured
+                                ? settings.model
+                                : '管理供应商和可用模型',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: _openModel,
+                        ),
+                        color: scheme.secondaryContainer,
+                      ),
+                      _appearance(),
+                      _chat(),
+                      _reply(),
+                      _card(
+                        ListTile(
+                          leading: Icon(
+                            Icons.folder_outlined,
+                            color: scheme.primary,
+                          ),
+                          title: const Text('导入对话历史'),
+                          subtitle: Text(
+                            widget.pickBackup == null
+                                ? '请在轻叙客户端中导入'
+                                : '从 RikkaHub 的 ZIP 备份导入',
+                          ),
+                          trailing: const Icon(Icons.file_download_outlined),
+                          enabled: widget.pickBackup != null,
+                          onTap: widget.pickBackup == null ? null : _openImport,
+                        ),
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.restore_rounded),
+                        label: const Text('恢复默认偏好'),
+                        onPressed: _reset,
+                      ),
+                    ],
                   ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: wide ? 1040 : 600),
-                      child: wide
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(child: Column(children: left)),
-                                const SizedBox(width: 24),
-                                Expanded(child: Column(children: right)),
-                              ],
-                            )
-                          : Column(children: [...left, ...right]),
-                    ),
-                  ),
-                );
-              },
+                ),
+              ),
             ),
           ),
         ),
@@ -162,42 +149,41 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _section(IconData icon, String title, List<Widget> children) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(6, 20, 6, 10),
-          child: Row(
-            children: [
-              Icon(icon, color: primary, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Card.filled(
-          margin: EdgeInsets.zero,
-          color: theme.colorScheme.surfaceContainerLow,
-          clipBehavior: Clip.antiAlias,
-          child: Column(children: children),
-        ),
-      ],
+  Widget _card(Widget child, {Color? color}) => Card.filled(
+    margin: const EdgeInsets.only(bottom: 12),
+    color: color ?? Theme.of(context).colorScheme.surfaceContainerLow,
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
+  Widget _section(
+    IconData icon,
+    String title,
+    String description,
+    List<Widget> children,
+  ) {
+    return _card(
+      ExpansionTile(
+        leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
+        title: Text(title),
+        subtitle: Text(description),
+        shape: const Border(),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        children: [
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          ...children,
+        ],
+      ),
     );
   }
 
   Widget _appearance() {
     final scheme = Theme.of(context).colorScheme;
     final prefs = _prefs;
-    return _section(Icons.palette_outlined, '外观', [
+    return _section(Icons.palette_outlined, '外观设置', '主题、字号与动画', [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
         child: Column(
@@ -291,7 +277,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _chat() {
     final prefs = _prefs;
-    return _section(Icons.chat_bubble_outline_rounded, '聊天', [
+    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '快捷建议与发送方式', [
       SwitchListTile(
         title: const Text('快捷建议'),
         subtitle: const Text('在新对话显示常用提问'),
@@ -313,7 +299,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _reply() {
     final prefs = _prefs;
-    return _section(Icons.auto_awesome_outlined, '回复', [
+    return _section(Icons.auto_awesome_outlined, '回复设置', '自定义指令、上下文与温度', [
       ListTile(
         title: const Text('自定义指令'),
         subtitle: Text(
