@@ -389,7 +389,7 @@ Future<ModelReply> _demo(
   void Function(String) onText,
   String? prompt,
 ) async {
-  final sample = switch (prompt) {
+  final sample = switch (prompt?.split('\n\n[消息时间：').first) {
     '阅读示例' => readingSample,
     '流程示例' => processSample,
     _ => null,

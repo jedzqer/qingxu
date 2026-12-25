@@ -107,6 +107,8 @@ void main() {
           textScale: 1.25,
           reduceMotion: true,
           enterToSend: true,
+          timeAwareness: false,
+          timeIntervalMinutes: 17,
           showSuggestions: false,
           showBubbles: false,
           useInAppBrowser: true,
@@ -145,6 +147,8 @@ void main() {
     expect(preferences.textScale, 1.25);
     expect(preferences.reduceMotion, isTrue);
     expect(preferences.enterToSend, isTrue);
+    expect(preferences.timeAwareness, isFalse);
+    expect(preferences.timeIntervalMinutes, 17);
     expect(preferences.showSuggestions, isFalse);
     expect(preferences.showBubbles, isFalse);
     expect(preferences.useInAppBrowser, isTrue);
@@ -187,6 +191,29 @@ void main() {
     expect((await getApplicationSupportDirectory()).path, directory.path);
     return directory;
   }
+
+  test('重启后保留时间偏移，旧消息不自动补时间', () async {
+    await setupDirectory();
+    await LocalChatStore().writeConversations([
+      Conversation(
+        id: 'time',
+        messages: const [
+          ChatMessage(MessageRole.user, '旧消息'),
+          ChatMessage(
+            MessageRole.user,
+            '新消息',
+            createdAt: '2026-12-25T01:00:00Z',
+            timeContextOffsetMinutes: 345,
+          ),
+        ],
+      ),
+    ]);
+    final messages =
+        (await LocalChatStore().readConversations()).single.messages;
+    expect(messages.first.timeContextOffsetMinutes, isNull);
+    expect(messages.last.timeContextOffsetMinutes, 345);
+    expect(messages.last.createdAt, '2026-12-25T01:00:00Z');
+  });
 
   test('不同版本的用量独立保存，原始推理和工具上下文不落盘', () async {
     final directory = await setupDirectory();

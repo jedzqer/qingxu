@@ -50,6 +50,27 @@ void main() {
     return store;
   }
 
+  testWidgets('窄屏时间感知可选每条、自定义间隔，关闭保留设置', (tester) async {
+    final store = await mount(tester, width: 320);
+    await tap(tester, find.text('对话设置'));
+    expect(find.text('30 分钟'), findsOneWidget);
+    await tap(tester, find.text('发送间隔'));
+    await tap(tester, find.text('每条消息'));
+    expect(store.settings.preferences.timeIntervalMinutes, 0);
+    await tap(tester, find.text('发送间隔'));
+    await tap(tester, find.text('自定义'));
+    await tester.enterText(find.byType(TextFormField), '0');
+    await tap(tester, find.text('确定'));
+    expect(find.text('请输入 1 到 1440 的整数'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '17');
+    await tap(tester, find.text('确定'));
+    await tap(tester, find.text('时间感知'));
+    expect(store.settings.preferences.timeAwareness, isFalse);
+    expect(find.text('发送间隔'), findsNothing);
+    await tap(tester, find.text('时间感知'));
+    expect(find.text('17 分钟'), findsOneWidget);
+  });
+
   testWidgets('窄屏深色主题可配置搜索，修改和清除需保存才生效', (tester) async {
     final store = await mount(
       tester,

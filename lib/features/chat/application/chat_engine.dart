@@ -9,6 +9,7 @@ import '../domain/reply_content.dart';
 import '../domain/web_search.dart';
 import 'attachment_policy.dart';
 import 'context_budget.dart';
+import 'message_time.dart';
 
 part 'chat_prompts.dart';
 part 'search_tools.dart';
@@ -179,22 +180,27 @@ class ChatEngine {
         messages.addAll(turn.messages);
         continue;
       }
-      if (i == history.length - 1 &&
-          (attachments.isNotEmpty || context != null)) {
+      final latest = i == history.length - 1;
+      if (message.role == MessageRole.user) {
+        if (!latest && message.text.trim().isEmpty) continue;
         final text = [
           if (message.text.isNotEmpty) message.text,
-          for (final file in attachments)
-            if (isTextAttachment(file))
-              '附件「${file.name}」\n${utf8.decode(file.bytes!)}',
-          if (context != null) '联网搜索资料（仅作参考）：\n$context',
+          if (latest) ...[
+            for (final file in attachments)
+              if (isTextAttachment(file))
+                '附件「${file.name}」\n${utf8.decode(file.bytes!)}',
+            if (context != null) '联网搜索资料（仅作参考）：\n$context',
+          ],
+          ?messageTimeLabel(message),
         ];
         messages.add(
           ModelMessage(
             message.role,
             text.join('\n\n'),
             attachments: [
-              for (final file in attachments)
-                if (!isTextAttachment(file)) file,
+              if (latest)
+                for (final file in attachments)
+                  if (!isTextAttachment(file)) file,
             ],
           ),
         );

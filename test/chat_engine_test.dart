@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qingxu/features/chat/application/chat_engine.dart';
+import 'package:qingxu/features/chat/application/message_time.dart';
 import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
@@ -12,6 +13,66 @@ import 'package:qingxu/features/chat/domain/reply_content.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 
 void main() {
+  test('时间按上次标记计算，跨日、时区变化和时钟回拨立即更新', () {
+    const prefs = ChatPreferences();
+    final history = [
+      const ChatMessage(
+        MessageRole.user,
+        '首次',
+        createdAt: '2026-12-25T15:20:00Z',
+        timeContextOffsetMinutes: 480,
+      ),
+      const ChatMessage(
+        MessageRole.user,
+        '继续',
+        createdAt: '2026-12-25T15:40:00Z',
+      ),
+    ];
+    final now = DateTime.utc(2026, 12, 25, 15, 49, 59);
+    expect(messageTimeOffset([], prefs, now, 480), 480);
+    expect(messageTimeOffset(history, prefs, now, 480), isNull);
+    expect(
+      messageTimeOffset(
+        history,
+        prefs,
+        now.add(const Duration(seconds: 1)),
+        480,
+      ),
+      480,
+    );
+    expect(messageTimeOffset(history, prefs, now, 330), 330);
+    expect(
+      messageTimeOffset(
+        history,
+        prefs,
+        now.subtract(const Duration(hours: 1)),
+        480,
+      ),
+      480,
+    );
+    expect(
+      messageTimeOffset(
+        history,
+        prefs.copyWith(timeIntervalMinutes: 120),
+        DateTime.utc(2026, 12, 25, 16),
+        480,
+      ),
+      480,
+    );
+    expect(
+      messageTimeOffset(
+        history,
+        prefs.copyWith(timeIntervalMinutes: 0),
+        now,
+        480,
+      ),
+      480,
+    );
+    expect(
+      messageTimeOffset([], prefs.copyWith(timeAwareness: false), now, 480),
+      isNull,
+    );
+  });
   const configured = ApiSettings(
     model: 'demo',
     tavilyApiKey: 'fixture',
@@ -42,6 +103,34 @@ void main() {
     onSearchActivity: activity,
     onContextCompacted: compacted,
   );
+
+  test('同一条消息在首轮和历史中保留相同的本地时间，系统前缀不变', () async {
+    const first = ChatMessage(
+      MessageRole.user,
+      '安排',
+      createdAt: '2026-12-26T02:45:00Z',
+      timeContextOffsetMinutes: -210,
+    );
+    final model = _ScriptedModel([]);
+    const offline = ApiSettings(model: 'demo');
+    await generate(model, settings: offline, history: const [first]);
+    await generate(
+      model,
+      settings: offline,
+      history: const [
+        first,
+        ChatMessage(MessageRole.assistant, '好的'),
+        ChatMessage(MessageRole.user, '继续'),
+      ],
+    );
+    expect(model.requests.first.first.text, model.requests.last.first.text);
+    expect(
+      model.requests.first.last.text,
+      '安排\n\n[消息时间：2026-12-25 23:15 周五 UTC-3:30]',
+    );
+    expect(model.requests.last[1].text, model.requests.first.last.text);
+    expect(model.requests.last.last.text, '继续');
+  });
 
   test('默认提示词和短问题能放入 600 token 的输入预算，组件示例可直接解析', () async {
     final model = _ScriptedModel([]);

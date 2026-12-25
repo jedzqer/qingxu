@@ -19,6 +19,8 @@ class ChatPreferences {
     this.textScale = 1,
     this.reduceMotion = false,
     this.enterToSend = false,
+    this.timeAwareness = true,
+    this.timeIntervalMinutes = 30,
     this.showSuggestions = true,
     this.showBubbles = true,
     this.useInAppBrowser = false,
@@ -36,6 +38,8 @@ class ChatPreferences {
   final double textScale;
   final bool reduceMotion;
   final bool enterToSend;
+  final bool timeAwareness;
+  final int timeIntervalMinutes;
   final bool showSuggestions;
   final bool showBubbles;
   final bool useInAppBrowser;
@@ -54,6 +58,8 @@ class ChatPreferences {
     double? textScale,
     bool? reduceMotion,
     bool? enterToSend,
+    bool? timeAwareness,
+    int? timeIntervalMinutes,
     bool? showSuggestions,
     bool? showBubbles,
     bool? useInAppBrowser,
@@ -69,6 +75,8 @@ class ChatPreferences {
     textScale: textScale ?? this.textScale,
     reduceMotion: reduceMotion ?? this.reduceMotion,
     enterToSend: enterToSend ?? this.enterToSend,
+    timeAwareness: timeAwareness ?? this.timeAwareness,
+    timeIntervalMinutes: timeIntervalMinutes ?? this.timeIntervalMinutes,
     showSuggestions: showSuggestions ?? this.showSuggestions,
     showBubbles: showBubbles ?? this.showBubbles,
     useInAppBrowser: useInAppBrowser ?? this.useInAppBrowser,
@@ -403,6 +411,7 @@ class ChatMessage {
     this.id,
     this.modelId,
     this.createdAt,
+    this.timeContextOffsetMinutes,
     this.attachments = const [],
   }) : _versions = null,
        versionExtras = const {},
@@ -442,6 +451,7 @@ class ChatMessage {
       id = active.id,
       modelId = active.modelId,
       createdAt = active.createdAt,
+      timeContextOffsetMinutes = active.timeContextOffsetMinutes,
       attachments = active.attachments;
 
   final List<ChatAttachment> attachments;
@@ -460,6 +470,7 @@ class ChatMessage {
   final String? id;
   final String? modelId;
   final String? createdAt;
+  final int? timeContextOffsetMinutes;
   final SearchResults? search;
   // Only the user's readable text is sent to the model. The indices let the
   // preceding questionnaire show the submitted choices after reopening it.

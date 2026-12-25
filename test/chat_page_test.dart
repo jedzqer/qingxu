@@ -44,6 +44,27 @@ void main() {
     return (chat, store);
   }
 
+  testWidgets('时间标记每个会话独立，重试复用且界面只显示原文', (tester) async {
+    final model = _Model();
+    final (chat, store) = await mount(tester, model: model);
+    chat.send('第一条');
+    await tester.pumpAndSettle();
+    final first = model.lastPrompt;
+    expect(first, contains('[消息时间：'));
+    expect(store.history.single.messages.first.text, '第一条');
+    expect(find.textContaining('[消息时间：'), findsNothing);
+    chat.retry();
+    await tester.pumpAndSettle();
+    expect(model.lastPrompt, first);
+    chat.send('继续');
+    await tester.pumpAndSettle();
+    expect(model.lastPrompt, '继续');
+    chat.select(null);
+    chat.send('新会话');
+    await tester.pumpAndSettle();
+    expect(model.lastPrompt, contains('[消息时间：'));
+  });
+
   for (final width in [320.0, 960.0]) {
     testWidgets('输入框按当前模型显示思考档位并保存选择 $width', (tester) async {
       final (chat, store) = await mount(tester, width: width);
@@ -2105,6 +2126,7 @@ class _RetryModel implements ModelClient {
 }
 
 class _Model implements ModelClient {
+  String? lastPrompt;
   @override
   Future<ModelReply> complete({
     required ApiSettings settings,
@@ -2113,6 +2135,7 @@ class _Model implements ModelClient {
     required ChatCancellation cancellation,
     required void Function(String delta) onText,
   }) async {
+    lastPrompt = messages.last.text;
     const text = '**你好！**';
     onText(text);
     return const ModelReply(text, []);

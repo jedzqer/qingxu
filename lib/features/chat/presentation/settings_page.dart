@@ -279,34 +279,129 @@ class _SettingsPageState extends State<SettingsPage> {
     ]);
   }
 
+  String _intervalLabel(int minutes) => switch (minutes) {
+    0 => '每条消息',
+    60 => '1 小时',
+    120 => '2 小时',
+    _ => '$minutes 分钟',
+  };
+
+  Future<void> _editInterval() async {
+    final selected = await showDialog<int>(
+      context: context,
+      useRootNavigator: false,
+      builder: (context) => SimpleDialog(
+        title: const Text('发送间隔'),
+        children: [
+          for (final minutes in [0, 5, 15, 30, 60, 120])
+            ListTile(
+              title: Text(_intervalLabel(minutes)),
+              trailing: minutes == _prefs.timeIntervalMinutes
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.pop(context, minutes),
+            ),
+          ListTile(
+            title: const Text('自定义'),
+            onTap: () => Navigator.pop(context, -1),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || selected == null) return;
+    var minutes = selected;
+    if (selected == -1) {
+      final field = GlobalKey<FormFieldState<String>>();
+      final custom = await showDialog<int>(
+        context: context,
+        useRootNavigator: false,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('自定义发送间隔'),
+          content: TextFormField(
+            key: field,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: '分钟',
+              hintText: '1–1440',
+            ),
+            validator: (value) {
+              final n = int.tryParse(value ?? '', radix: 10);
+              return n != null && n >= 1 && n <= 1440
+                  ? null
+                  : '请输入 1 到 1440 的整数';
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final state = field.currentState!;
+                if (state.validate()) {
+                  Navigator.pop(context, int.parse(state.value!));
+                }
+              },
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || custom == null) return;
+      minutes = custom;
+    }
+    await _save(_prefs.copyWith(timeIntervalMinutes: minutes));
+  }
+
   Widget _chat() {
     final prefs = _prefs;
-    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '快捷建议、发送方式与链接', [
-      SwitchListTile(
-        title: const Text('快捷建议'),
-        subtitle: const Text('在新对话显示常用提问'),
-        value: prefs.showSuggestions,
-        onChanged: (v) => _save(prefs.copyWith(showSuggestions: v)),
-      ),
-      SwitchListTile(
-        title: const Text('Enter 发送'),
-        subtitle: Text(
-          prefs.enterToSend
-              ? '实体键盘用 Shift + Enter 换行'
-              : '实体键盘用 Ctrl + Enter 发送',
+    return _section(
+      Icons.chat_bubble_outline_rounded,
+      '对话设置',
+      '快捷建议、发送方式、链接与时间感知',
+      [
+        SwitchListTile(
+          title: const Text('快捷建议'),
+          subtitle: const Text('在新对话显示常用提问'),
+          value: prefs.showSuggestions,
+          onChanged: (v) => _save(prefs.copyWith(showSuggestions: v)),
         ),
-        value: prefs.enterToSend,
-        onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
-      ),
-      SwitchListTile(
-        title: const Text('使用内置浏览器'),
-        subtitle: Text(
-          prefs.useInAppBrowser ? '在轻叙内打开回复链接和搜索来源' : '用系统默认浏览器打开回复链接和搜索来源',
+        SwitchListTile(
+          title: const Text('Enter 发送'),
+          subtitle: Text(
+            prefs.enterToSend
+                ? '实体键盘用 Shift + Enter 换行'
+                : '实体键盘用 Ctrl + Enter 发送',
+          ),
+          value: prefs.enterToSend,
+          onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
         ),
-        value: prefs.useInAppBrowser,
-        onChanged: (v) => _save(prefs.copyWith(useInAppBrowser: v)),
-      ),
-    ]);
+        SwitchListTile(
+          title: const Text('使用内置浏览器'),
+          subtitle: Text(
+            prefs.useInAppBrowser ? '在轻叙内打开回复链接和搜索来源' : '用系统默认浏览器打开回复链接和搜索来源',
+          ),
+          value: prefs.useInAppBrowser,
+          onChanged: (v) => _save(prefs.copyWith(useInAppBrowser: v)),
+        ),
+        SwitchListTile(
+          title: const Text('时间感知'),
+          subtitle: const Text('向模型附加本地日期、时间和时区。关闭后不再标记新消息，历史标记保留。'),
+          value: prefs.timeAwareness,
+          onChanged: (v) => _save(prefs.copyWith(timeAwareness: v)),
+        ),
+        if (prefs.timeAwareness)
+          ListTile(
+            title: const Text('发送间隔'),
+            subtitle: Text(_intervalLabel(prefs.timeIntervalMinutes)),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: _editInterval,
+          ),
+      ],
+    );
   }
 
   Widget _reply() {

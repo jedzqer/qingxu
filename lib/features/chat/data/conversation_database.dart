@@ -288,7 +288,9 @@ class ConversationDatabase {
           'answer',
           'compactedTurns',
           'tokenUsage',
+          'timeContextOffsetMinutes',
         }),
+        timeContextOffsetMinutes: message['timeContextOffsetMinutes'] as int?,
         usage: _readUsage(message['tokenUsage']),
         compactedTurns: switch (message['compactedTurns']) {
           int value when value > 0 => value,
@@ -395,6 +397,7 @@ class ConversationDatabase {
     'text': message.text,
     'modelId': ?message.modelId,
     'createdAt': ?message.createdAt,
+    'timeContextOffsetMinutes': ?message.timeContextOffsetMinutes,
     if (message.interrupted) 'interrupted': true,
     if (message.search case final search?)
       'search': {

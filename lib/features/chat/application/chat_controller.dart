@@ -8,6 +8,7 @@ import '../domain/reply_content.dart';
 import '../domain/web_search.dart';
 import 'chat_engine.dart';
 import 'history_import.dart';
+import 'message_time.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController(
@@ -347,14 +348,7 @@ class ChatController extends ChangeNotifier {
   }
 
   bool send(String input, {List<ChatAttachment> attachments = const []}) =>
-      _send(
-        ChatMessage(
-          MessageRole.user,
-          input.trim(),
-          attachments: List.unmodifiable(attachments),
-          createdAt: DateTime.now().toUtc().toIso8601String(),
-        ),
-      );
+      _send(input.trim(), attachments: attachments);
 
   bool submitChoices(ChatMessage source, int block, List<Set<int>> choices) {
     if (selected?.messages.lastOrNull != source ||
@@ -379,23 +373,36 @@ class ChatController extends ChangeNotifier {
       lines.add('${question.title} ${labels.join('、')}');
     }
     return _send(
-      ChatMessage(
-        MessageRole.user,
-        lines.join('\n'),
-        createdAt: DateTime.now().toUtc().toIso8601String(),
-        answer: (block: block, selections: selections),
-      ),
+      lines.join('\n'),
+      answer: (block: block, selections: selections),
     );
   }
 
-  bool _send(ChatMessage message) {
+  bool _send(
+    String text, {
+    List<ChatAttachment> attachments = const [],
+    ({int block, List<List<int>> selections})? answer,
+  }) {
     if (busy ||
         !_settings.isConfigured ||
-        message.text.isEmpty && message.attachments.isEmpty) {
+        text.isEmpty && attachments.isEmpty) {
       return false;
     }
     final current = selected;
     final now = DateTime.now();
+    final message = ChatMessage(
+      MessageRole.user,
+      text,
+      attachments: List.unmodifiable(attachments),
+      answer: answer,
+      createdAt: now.toUtc().toIso8601String(),
+      timeContextOffsetMinutes: messageTimeOffset(
+        current?.messages ?? const [],
+        _settings.preferences,
+        now,
+        now.timeZoneOffset.inMinutes,
+      ),
+    );
     final conversation = current == null
         ? Conversation(
             id: now.microsecondsSinceEpoch.toString(),
