@@ -29,12 +29,15 @@ class SearchSource {
     required this.title,
     required this.url,
     this.content = '',
+    this.favicon,
   });
 
   final String title;
   final String url;
   // Excerpts are request context only. History retains the citation metadata.
   final String content;
+  // Only available for fresh results, never sent to the model or persisted.
+  final String? favicon;
 }
 
 class SearchImage {

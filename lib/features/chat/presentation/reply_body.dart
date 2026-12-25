@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' as md;
 
 import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
@@ -42,14 +43,31 @@ class ReplyBody extends StatefulWidget {
 class _ReplyBodyState extends State<ReplyBody> {
   late List<ReplyBlock> _blocks = _parse();
 
-  List<ReplyBlock> _parse() =>
-      parseReply(widget.message.text, streaming: widget.streaming);
+  bool _loadIcons = false;
+
+  List<ReplyBlock> _parse() {
+    final search = widget.message.search;
+    _loadIcons = false;
+    if (!widget.streaming &&
+        widget.autoLoadImages &&
+        search != null &&
+        search.sources.any((source) => source.favicon != null)) {
+      final citations = CitationSyntax(search.sources);
+      md.Document(
+        extensionSet: readingTableExtensions,
+        inlineSyntaxes: [citations],
+      ).parseLines(widget.message.text.split('\n'));
+      _loadIcons = citations.hosts.length <= 3;
+    }
+    return parseReply(widget.message.text, streaming: widget.streaming);
+  }
 
   @override
   void didUpdateWidget(ReplyBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.message != widget.message ||
-        oldWidget.streaming != widget.streaming) {
+        oldWidget.streaming != widget.streaming ||
+        oldWidget.autoLoadImages != widget.autoLoadImages) {
       _blocks = _parse();
     }
   }
@@ -105,14 +123,19 @@ class _ReplyBodyState extends State<ReplyBody> {
     );
     final search = widget.message.search;
     Widget markdown(String text) => MarkdownBody(
-      key: ObjectKey(search?.sources),
+      key: ValueKey((search, _loadIcons)),
       data: text,
       selectable: true,
       forceStrutHeight: false,
       styleSheet: sheet,
       extensionSet: readingTableExtensions,
       inlineSyntaxes: search == null ? null : [CitationSyntax(search.sources)],
-      builders: {...readingTableBuilders, 'pre': ReplyCodeBuilder()},
+      builders: {
+        ...readingTableBuilders,
+        'pre': ReplyCodeBuilder(),
+        if (search != null)
+          'citation': CitationBuilder(search, widget.onOpenLink, _loadIcons),
+      },
       // Never resolve model-provided image URLs or paths during rendering.
       imageBuilder: (uri, title, alt) =>
           Text(alt?.isNotEmpty == true ? '[图片：$alt]' : '[图片]'),
@@ -180,7 +203,7 @@ class _ReplyBodyState extends State<ReplyBody> {
           ),
         ],
         if (!widget.streaming && search != null) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           SearchReferences(
             results: search,
             onOpenLink: widget.onOpenLink,

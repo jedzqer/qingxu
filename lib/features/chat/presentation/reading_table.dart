@@ -62,6 +62,23 @@ class _TableNode extends md.Element {
       return TextSpan(text: alt.isEmpty ? '[图片]' : '[图片：$alt]');
     }
     if (node.tag == 'br') return const TextSpan(text: '\n');
+    if (node.tag == 'citation') {
+      final digits = node.attributes['id']!
+          .split('')
+          .map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[int.parse(d)])
+          .join();
+      return TextSpan(
+        text: '⁽$digits⁾',
+        style: TextStyle(
+          color: Theme.of(builder.delegate.context).colorScheme.outline,
+        ),
+        recognizer: builder.delegate.createLink(
+          node.textContent,
+          node.attributes['href'],
+          '',
+        ),
+      );
+    }
     if (node.tag == 'a') {
       return TextSpan(
         text: node.textContent,

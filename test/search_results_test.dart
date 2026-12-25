@@ -87,13 +87,78 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('相邻引用独立跳转，同站图标只下载一次，默认不联网', (tester) async {
+    const icon = 'https://example.org/favicon.png';
+    results = const SearchResults(
+      sources: [
+        SearchSource(
+          title: '湖',
+          url: 'https://example.org/lake',
+          favicon: icon,
+        ),
+        SearchSource(
+          title: '桥',
+          url: 'https://example.org/bridge',
+          favicon: icon,
+        ),
+      ],
+    );
+    const text = '湖和桥。[1][2]';
+    await tester.pumpWidget(sample(text: text));
+    final numberTop = tester.getTopLeft(find.text('[1]')).dy;
+    expect(network.requests, isEmpty);
+    await tester.tap(find.text('[1]'));
+    await tester.tap(find.text('[2]'));
+    expect(opened, results.sources.map((s) => s.url));
+    network.response = _Png();
+    await tester.pumpWidget(sample(text: text, auto: true));
+    final icons = find.descendant(
+      of: find.byType(Image),
+      matching: find.byType(RawImage),
+    );
+    for (var i = 0; i < 100 && icons.evaluate().length < 2; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(network.requests, [icon]);
+    expect(find.byType(Image), findsNWidgets(2));
+    expect(tester.getSize(icons.first), const Size.square(11));
+    expect(tester.getTopLeft(icons.first).dy, closeTo(numberTop, 1));
+    await tester.tap(find.byType(Image).last);
+    expect(opened, hasLength(3));
+    expect(opened.last, results.sources.last.url);
+  });
+
+  testWidgets('引用超过三个站点或图标重定向时保留数字', (tester) async {
+    results = SearchResults(
+      sources: [
+        for (var i = 1; i <= 4; i++)
+          SearchSource(
+            title: '湖',
+            url: 'https://s$i.org/lake',
+            favicon: 'https://s$i.org/icon.png',
+          ),
+      ],
+    );
+    await tester.pumpWidget(sample(text: '湖。[1][2][3][4]', auto: true));
+    expect(network.requests, isEmpty);
+    await tester.pumpWidget(sample(text: '湖。[1] `[4]`', auto: true));
+    await tester.pumpAndSettle();
+    expect(network.requests, ['https://s1.org/icon.png']);
+    expect(network.last.followRedirects, isFalse);
+    expect(find.text('[1]'), findsOneWidget);
+  });
+
   test('有效引用连接至本轮来源，保留行内代码、普通链接和未知编号', () {
     final doc = md.Document(inlineSyntaxes: [CitationSyntax(results.sources)]);
     final nodes = doc.parseInline(
       '来源[1] [2] `[1]` [1](https://example.org/other)',
     );
     final links = nodes.whereType<md.Element>().where(
-      (node) => node.tag == 'a',
+      (node) => node.tag == 'a' || node.tag == 'citation',
     );
     expect(links.map((link) => link.attributes['href']), [
       _source.url,

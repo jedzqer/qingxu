@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../data/search_image_loader.dart';
@@ -13,6 +14,7 @@ class CitationSyntax extends md.InlineSyntax {
     : super(r'(?<!!)\[([1-9]\d?)\](?!\()', startCharacter: 91);
 
   final List<SearchSource> sources;
+  final hosts = <String>{};
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
@@ -21,11 +23,106 @@ class CitationSyntax extends md.InlineSyntax {
     if (source == null || !isSafeSearchUrl(source.url)) {
       parser.addNode(md.Text(text));
     } else {
+      hosts.add(Uri.parse(source.url).host);
       parser.addNode(
-        md.Element.text('a', text)..attributes['href'] = source.url,
+        md.Element.text('citation', text)
+          ..attributes['href'] = source.url
+          ..attributes['id'] = match[1]!,
       );
     }
     return true;
+  }
+}
+
+class CitationBuilder extends MarkdownElementBuilder {
+  CitationBuilder(this.results, this.open, this.loadIcons);
+
+  final SearchResults results;
+  final ValueChanged<String> open;
+  final bool loadIcons;
+
+  // Share a single attempt across repeated references and rebuilt rows.
+  static final _icons = Expando<Map<String, Future<MemoryImage?>>>();
+
+  static Future<MemoryImage?> _fetch(String url) async {
+    try {
+      return MemoryImage(
+        await loadSearchImage(url, ChatCancellation(), favicon: true),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final id = element.attributes['id']!;
+    final source = results.sources[int.parse(id) - 1];
+    final host = Uri.parse(source.url).host;
+    final url = source.favicon;
+    final number = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        element.textContent,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 10.5,
+          height: 1.15,
+          letterSpacing: 0,
+          color: Theme.of(context).colorScheme.onSurfaceVariant
+              .withValues(alpha: .78),
+        ),
+      ),
+    );
+    Widget mark = number;
+    if (loadIcons && url != null) {
+      final cache = _icons[results] ??= {};
+      mark = FutureBuilder<MemoryImage?>(
+        future: cache[host] ??= _fetch(url),
+        builder: (context, snapshot) {
+          final image = snapshot.data;
+          if (image == null) return number;
+          return Image(
+            image: ResizeImage(image, width: 40, height: 40),
+            width: 11,
+            height: 11,
+            opacity: const AlwaysStoppedAnimation(.68),
+            frameBuilder: (_, child, frame, _) =>
+                frame == null ? number : child,
+            errorBuilder: (_, _, _) => number,
+          );
+        },
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.top,
+            child: Tooltip(
+              message: '[$id] ${source.title} · $host',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => open(source.url),
+                  child: SizedBox(
+                    width: id.length == 1 ? 18 : 24,
+                    height: 22,
+                    child: Align(alignment: Alignment.topCenter, child: mark),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -73,31 +170,50 @@ class SearchReferences extends StatelessWidget {
           : const SizedBox.shrink();
     }
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(10),
     );
     return ExpansionTile(
+      dense: true,
+      minTileHeight: 36,
+      iconColor: scheme.outline,
+      collapsedIconColor: scheme.outline,
       expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : null,
       leading: Icon(
         Icons.travel_explore_rounded,
-        size: 20,
-        color: scheme.primary,
+        size: 16,
+        color: scheme.outline,
       ),
       tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-      title: Text(title.join(' · '), style: theme.textTheme.labelLarge),
-      subtitle: activity.isEmpty
-          ? null
-          : Text(activity, style: theme.textTheme.bodySmall),
+      title: Wrap(
+        spacing: 10,
+        children: [
+          Text(
+            title.join(' · '),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (activity.isNotEmpty)
+            Text(
+              activity,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.outline),
+            ),
+        ],
+      ),
       shape: shape,
       collapsedShape: shape,
       clipBehavior: Clip.antiAlias,
       backgroundColor: scheme.surfaceContainerLow,
-      collapsedBackgroundColor: scheme.surfaceContainerLow,
+      collapsedBackgroundColor: scheme.surfaceContainerLow.withValues(
+        alpha: .55,
+      ),
       childrenPadding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
       children: [
         for (final (index, source) in sources)
           ListTile(
+            dense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 10),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),

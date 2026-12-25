@@ -7,8 +7,9 @@ import '../domain/web_search.dart';
 // Each permitted fetch gets a fresh client. No redirects or shared cookies.
 Future<Uint8List> loadSearchImage(
   String url,
-  ChatCancellation cancellation,
-) async {
+  ChatCancellation cancellation, {
+  bool favicon = false,
+}) async {
   cancellation.check();
   if (!isSafeSearchUrl(url)) throw const FormatException();
   final client = HttpClient();
@@ -17,15 +18,21 @@ Future<Uint8List> loadSearchImage(
     return await _download(
       client,
       Uri.parse(url),
-    ).timeout(const Duration(seconds: 15));
+      favicon,
+    ).timeout(Duration(seconds: favicon ? 5 : 15));
   } finally {
     client.close(force: true);
   }
 }
 
-Future<Uint8List> _download(HttpClient client, Uri uri) async {
-  const maxBytes = 5 * 1024 * 1024;
-  const types = {'image/jpeg', 'image/png', 'image/webp'};
+Future<Uint8List> _download(HttpClient client, Uri uri, bool favicon) async {
+  final maxBytes = favicon ? 128 * 1024 : 5 * 1024 * 1024;
+  final types = {
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    if (favicon) ...['image/x-icon', 'image/vnd.microsoft.icon'],
+  };
   final request = await client.getUrl(uri);
   request.followRedirects = false;
   request.headers.set(HttpHeaders.acceptHeader, types.join(', '));

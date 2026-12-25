@@ -1021,6 +1021,8 @@ https://example.org/news
     chat.select('links');
     await tester.pumpAndSettle();
     expect(opened, isEmpty);
+    expect(tester.getSize(find.byType(ExpansionTile)).height, 36);
+    expect(tester.widget<Text>(find.text('[1]')).style!.fontSize, lessThan(12));
     for (final label in ['文档', 'https://example.org/news', '地图', '[1]', '本地']) {
       // A table cell spans its entire column, only the glyphs are a link.
       await tester.tapAt(

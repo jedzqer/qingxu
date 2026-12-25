@@ -61,6 +61,7 @@ class TavilySearchClient implements WebSearchClient {
           'search_depth': 'basic',
           'max_results': _maxSources,
           'include_images': includeImages,
+          'include_favicon': includeImages,
           'include_image_descriptions': includeImages,
           'safe_search': true,
         }),
@@ -100,11 +101,19 @@ class TavilySearchClient implements WebSearchClient {
       final url = item['url'];
       if (url is! String || !isSafeSearchUrl(url) || !seen.add(url)) continue;
       final title = _clip(item['title'], 160);
+      final favicon = item['favicon'];
       sources.add(
         SearchSource(
           title: title.isEmpty ? Uri.parse(url).host : title,
           url: url,
           content: _clip(item['content'], 1200),
+          favicon:
+              includeImages &&
+                  favicon is String &&
+                  isSafeSearchUrl(favicon) &&
+                  Uri.parse(favicon).host == Uri.parse(url).host
+              ? favicon
+              : null,
         ),
       );
       if (sources.length == _maxSources) break;

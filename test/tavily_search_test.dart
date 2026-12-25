@@ -39,6 +39,7 @@ void main() {
         'search_depth': 'basic',
         'max_results': 5,
         'include_images': true,
+        'include_favicon': true,
         'include_image_descriptions': true,
         'safe_search': true,
       });
@@ -51,10 +52,15 @@ void main() {
               {
                 'url': 'https://example.org',
                 'title': '山景',
+                'favicon': 'https://example.org/favicon.ico',
                 'content': '远山' * 800,
               },
               {'url': 'https://example.org', 'title': '重复'},
-              for (var i = 1; i <= 6; i++) {'url': 'https://example.org/$i'},
+              for (var i = 1; i <= 6; i++)
+                {
+                  'url': 'https://example.org/$i',
+                  'favicon': 'https://other.org/icon.png',
+                },
             ],
             'images': [
               'file:///local.jpg',
@@ -70,6 +76,8 @@ void main() {
     }, query: query);
     expect(results.sources, hasLength(5));
     expect(results.sources.first.title, '山景');
+    expect(results.sources.first.favicon, 'https://example.org/favicon.ico');
+    expect(results.sources[1].favicon, isNull);
     expect(results.sources.first.content.length, 1200);
     expect(results.sources[1].title, 'example.org');
     expect(results.images, hasLength(6));
@@ -81,6 +89,7 @@ void main() {
     final results = await run((request) async {
       final body = jsonDecode(await utf8.decoder.bind(request).join());
       expect(body['include_images'], isFalse);
+      expect(body['include_favicon'], isFalse);
       expect(body['include_image_descriptions'], isFalse);
       request.response.write(
         jsonEncode({
