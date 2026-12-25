@@ -55,6 +55,25 @@ class _ModelChooserState extends State<_ModelChooser> {
   Widget build(BuildContext context) {
     final results = _results;
     final theme = Theme.of(context);
+    void addSelected() => Navigator.pop(context, <String, ModelCapabilities>{
+      for (final id in results!.keys)
+        if (_selected.contains(id)) id: results[id]!,
+    });
+    return UnsavedChangesScope(
+      dirty: _selected.isNotEmpty,
+      title: '添加所选模型？',
+      message: '已选择 ${_selected.length} 个模型。添加后还需保存供应商设置。',
+      confirmLabel: '添加所选',
+      onSave: addSelected,
+      child: _dialog(theme, results, addSelected),
+    );
+  }
+
+  Widget _dialog(
+    ThemeData theme,
+    Map<String, ModelCapabilities>? results,
+    VoidCallback addSelected,
+  ) {
     return Dialog(
       insetPadding: const EdgeInsets.all(12),
       child: SizedBox(
@@ -94,15 +113,7 @@ class _ModelChooserState extends State<_ModelChooser> {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () => Navigator.pop(
-                            context,
-                            <String, ModelCapabilities>{
-                              for (final id in results.keys)
-                                if (_selected.contains(id)) id: results[id]!,
-                            },
-                          ),
+                    onPressed: _selected.isEmpty ? null : addSelected,
                     child: Text('添加所选（${_selected.length}）'),
                   ),
                 ),

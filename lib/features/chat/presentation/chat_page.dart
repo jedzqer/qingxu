@@ -140,6 +140,7 @@ class _ChatPageState extends State<ChatPage> {
     var enabled = settings.useThinking;
     var index = levels.indexOf(settings.preferredLevel ?? ThinkingEffort.none);
     final capabilities = await showDialog<ModelCapabilities>(
+      barrierDismissible: false,
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
@@ -340,6 +341,7 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _rename(Conversation conversation) async {
     var title = conversation.title;
     final name = await showDialog<String>(
+      barrierDismissible: false,
       useRootNavigator: false,
       context: context,
       builder: (context) => StatefulBuilder(

@@ -26,6 +26,7 @@ Future<ModelCapabilities?> _editLimits(
   ];
   const labels = ['上下文窗口', '输入上限', '输出上限'];
   return showDialog<ModelCapabilities>(
+    barrierDismissible: false,
     context: context,
     useRootNavigator: false,
     builder: (context) => AlertDialog(

@@ -40,6 +40,41 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   bool _saving = false;
   String? _error;
 
+  late final _fields = Listenable.merge([_name, _url, _key, _model]);
+
+  bool get _dirty {
+    final original = _original;
+    final preset = widget.preset;
+    final format =
+        original?.format ?? preset?.format ?? ApiFormat.chatCompletions;
+    if (_format != format ||
+        _name.text.trim() != (original?.name ?? preset?.name ?? '') ||
+        _url.text.trim() !=
+            (original?.baseUrl ?? preset?.baseUrl ?? format.defaultUrl) ||
+        _key.text.trim() != (original?.apiKey ?? '') ||
+        _tools != (original?.toolsEnabled ?? false) ||
+        _enabled != (original?.enabled ?? true) ||
+        _model.text.trim().isNotEmpty) {
+      return true;
+    }
+    final models = original?.models ?? const <String, ModelCapabilities>{};
+    if (_capabilities.length != models.length) return true;
+    final ids = models.keys.iterator;
+    for (final entry in _capabilities.entries) {
+      if (!ids.moveNext() || ids.current != entry.key) return true;
+      final before = models[entry.key]!;
+      final after = entry.value;
+      if (identical(before, after)) continue;
+      if (before.metadata != after.metadata ||
+          before.thinkingEnabled != after.thinkingEnabled ||
+          before.manualEfforts != after.manualEfforts ||
+          before.effort != after.effort) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void _changeFormat(ApiFormat? format) {
     if (format == null || format == _format) return;
     setState(() {
@@ -132,6 +167,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       apiKey: _key.text.trim(),
     );
     final added = await showDialog<Map<String, ModelCapabilities>>(
+      barrierDismissible: false,
       context: context,
       useRootNavigator: false,
       builder: (_) => _ModelChooser(
@@ -648,38 +684,27 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _fields,
+    builder: (context, child) => UnsavedChangesScope(
+      dirty: _dirty,
+      saving: _saving,
+      title: '保存供应商设置？',
+      onSave: _save,
+      child: child!,
+    ),
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) {
     final theme = Theme.of(context);
     final ids = _capabilities.keys.toList();
     return Scaffold(
       appBar: AppBar(title: Text(_original == null ? '添加供应商' : '编辑供应商')),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_error != null)
-                    Text(
-                      _error!,
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                  FilledButton.icon(
-                    onPressed: _saving ? null : _save,
-                    icon: const Icon(Icons.check_rounded),
-                    label: Text(_saving ? '正在保存…' : '保存设置'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      bottomNavigationBar: SettingsSaveBar(
+        onSave: _save,
+        saving: _saving,
+        error: _error,
       ),
       body: SafeArea(
         bottom: false,
@@ -690,7 +715,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
               ignoring: _saving,
               child: Form(
                 key: _form,
-                canPop: !_saving,
                 child: CustomScrollView(
                   slivers: [
                     SliverPadding(

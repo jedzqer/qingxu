@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../settings_controls.dart';
 import 'sync_config.dart';
 import 'sync_controller.dart';
 
@@ -91,7 +92,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _submit({bool test = false}) async {
+  Future<void> _submit({bool test = false, bool leaveAfterSave = false}) async {
     FocusScope.of(context).unfocus();
     final draft = _draft;
     if (draft.enabled) {
@@ -128,6 +129,9 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       _hidden = true;
     });
     _feedback(ok ? '已保存同步设置' : _sync.status);
+    if (ok && leaveAfterSave && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.pop(context);
+    }
   }
 
   Future<bool?> _confirmTarget(SyncConfig draft) {
@@ -271,15 +275,21 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _sync,
-    builder: (context, _) => Scaffold(
+    builder: (context, _) => UnsavedChangesScope(
+      dirty: _dirty,
+      title: '保存同步设置？',
+      onSave: () {
+        if (_sync.busy) return _feedback('同步操作进行中，请稍后再试。');
+        _submit(leaveAfterSave: true);
+      },
+      child: _page(),
+    ),
+  );
+
+  Widget _page() {
+    return Scaffold(
       appBar: AppBar(
         title: const Text('WebDAV 同步'),
-        actions: [
-          TextButton(
-            onPressed: _sync.busy || !_dirty ? null : _submit,
-            child: const Text('保存'),
-          ),
-        ],
         bottom: _sync.busy
             ? const PreferredSize(
                 preferredSize: Size.fromHeight(2),
@@ -287,7 +297,11 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
               )
             : null,
       ),
+      bottomNavigationBar: SettingsSaveBar(
+        onSave: _sync.busy || !_dirty ? null : _submit,
+      ),
       body: SafeArea(
+        bottom: false,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           child: Center(
@@ -360,8 +374,8 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _field(
     TextEditingController controller,

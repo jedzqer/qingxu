@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../settings_controls.dart';
 import '../application/chat_controller.dart';
 import 'motion_swap.dart';
 
@@ -168,8 +169,15 @@ class _SearchDialogState extends State<_SearchDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return PopScope(
-      canPop: !_saving,
+    return UnsavedChangesScope(
+      dirty:
+          _key.text.trim() != _original.tavilyApiKey ||
+          _enabled != (!_original.hasSearchKey || _original.searchEnabled) ||
+          _imageSearch != _original.imageSearchEnabled ||
+          _autoLoadImages != _original.autoLoadSearchImages,
+      saving: _saving,
+      title: '保存搜索设置？',
+      onSave: _save,
       child: AlertDialog(
         scrollable: true,
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -292,7 +300,7 @@ class _SearchDialogState extends State<_SearchDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context),
+            onPressed: _saving ? null : () => Navigator.maybePop(context),
             child: const Text('取消'),
           ),
           FilledButton(

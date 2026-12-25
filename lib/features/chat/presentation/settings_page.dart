@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../../settings_controls.dart';
 import '../../sync/sync_settings_page.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
@@ -340,6 +341,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (selected == -1) {
       final field = GlobalKey<FormFieldState<String>>();
       final custom = await showDialog<int>(
+        barrierDismissible: false,
         context: context,
         useRootNavigator: false,
         builder: (context) => AlertDialog(
@@ -588,8 +590,11 @@ class _PromptDialogState extends State<_PromptDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: !_saving,
+    return UnsavedChangesScope(
+      dirty: _draft.trim() != widget.chat.settings.preferences.customPrompt,
+      saving: _saving,
+      title: '保存人设提示词？',
+      onSave: _save,
       child: AlertDialog(
         title: const Text('人设提示词'),
         scrollable: true,
@@ -606,7 +611,7 @@ class _PromptDialogState extends State<_PromptDialog> {
                 autofocus: true,
                 enabled: !_saving,
                 initialValue: _draft,
-                onChanged: (v) => _draft = v,
+                onChanged: (v) => setState(() => _draft = v),
                 minLines: 3,
                 maxLines: 6,
                 maxLength: ChatPreferences.maxPromptLength,
@@ -621,7 +626,7 @@ class _PromptDialogState extends State<_PromptDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context),
+            onPressed: _saving ? null : () => Navigator.maybePop(context),
             child: const Text('取消'),
           ),
           FilledButton(

@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qingxu/app/qingxu_app.dart';
 import 'package:qingxu/features/chat/application/chat_controller.dart';
@@ -50,6 +51,81 @@ void main() {
     return store;
   }
 
+  Future<void> back(WidgetTester tester) async {
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('供应商返回时保留未添加的模型名，写入失败可重试，能力恢复原值不再提示', (tester) async {
+    final store = await mount(tester, width: 320);
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    await tester.enterText(find.byType(TextFormField).last, 'sample');
+    await tester.pumpAndSettle();
+    await back(tester);
+    await tap(tester, find.text('继续编辑'));
+    expect(find.text('sample'), findsOneWidget);
+    await tap(tester, find.byType(BackButton));
+    store.fail = true;
+    await tap(tester, find.text('保存并返回'));
+    expect(find.textContaining('无法保存到系统安全存储'), findsOneWidget);
+    expect(find.text('sample'), findsOneWidget);
+    store.fail = false;
+    await back(tester);
+    await tap(tester, find.text('保存并返回'));
+    expect(store.settings.model, 'sample');
+    await tap(tester, find.text('sample'));
+    await tester.ensureVisible(find.byTooltip('添加模型'));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('sample'));
+    await tap(tester, find.widgetWithText(FilterChip, '视觉'));
+    await back(tester);
+    await tap(tester, find.text('继续编辑'));
+    await tap(tester, find.widgetWithText(FilterChip, '视觉'));
+    await back(tester);
+    expect(find.text('添加供应商'), findsOneWidget);
+    expect(find.text('保存供应商设置？'), findsNothing);
+  });
+
+  testWidgets('Windows 人设 Esc 保护草稿，取消时可放弃，恢复原值直接关闭', (tester) async {
+    final store = await mount(tester);
+    await tap(tester, find.text('回复设置'));
+    await tap(tester, find.text('人设提示词'));
+    await tester.enterText(find.byType(TextFormField), '简要回答');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('继续编辑'));
+    expect(find.text('简要回答'), findsOneWidget);
+    await tap(tester, find.text('取消'));
+    await tap(tester, find.text('放弃更改'));
+    expect(store.settings.preferences.customPrompt, isEmpty);
+    await tap(tester, find.text('人设提示词'));
+    await tester.enterText(find.byType(TextFormField), '临时输入');
+    await tester.enterText(find.byType(TextFormField), '');
+    await tester.pumpAndSettle();
+    await back(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('搜索开关恢复原值直接退出，退出时保存仍校验密钥', (tester) async {
+    final store = await mount(tester);
+    await tap(tester, find.text('搜索工具'));
+    await tap(tester, find.text('图片搜索'));
+    await back(tester);
+    await tap(tester, find.text('保存并返回'));
+    expect(find.text('请输入 Tavily API Key。'), findsOneWidget);
+    await tap(tester, find.text('图片搜索'));
+    await back(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tap(tester, find.text('搜索工具'));
+    await tester.enterText(find.byType(TextFormField), 'search-placeholder');
+    await tester.pumpAndSettle();
+    await back(tester);
+    await tap(tester, find.text('保存并返回'));
+    expect(store.settings.hasSearchKey, isTrue);
+  });
+
   testWidgets('窄屏时间感知可选每条、自定义间隔，关闭保留设置', (tester) async {
     final store = await mount(tester, width: 320);
     await tap(tester, find.text('对话设置'));
@@ -63,6 +139,9 @@ void main() {
     await tap(tester, find.text('确定'));
     expect(find.text('请输入 1 到 1440 的整数'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), '17');
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
     await tap(tester, find.text('确定'));
     await tap(tester, find.text('时间感知'));
     expect(store.settings.preferences.timeAwareness, isFalse);
@@ -125,6 +204,7 @@ void main() {
     await tap(tester, card);
     await tap(tester, find.text('清除密钥'));
     await tap(tester, find.text('取消'));
+    await tap(tester, find.text('放弃更改'));
     expect(store.settings.hasSearchKey, isTrue);
     await tap(tester, card);
     await tap(tester, find.text('清除密钥'));
@@ -348,6 +428,9 @@ void main() {
       matching: find.byType(TextFormField),
     );
     await tester.enterText(fields.at(1), '9999');
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
     await tap(tester, find.text('应用'));
     expect(find.text('不能超过上下文窗口。'), findsOneWidget);
     await tester.enterText(fields.at(1), '6400');
@@ -440,6 +523,7 @@ void main() {
     expect(find.text('已添加'), findsOneWidget);
     await tap(tester, find.text('全选当前结果'));
     await tap(tester, find.byType(CloseButton));
+    await tap(tester, find.text('放弃更改'));
     expect(find.text('对话模型（1）'), findsOneWidget);
     await tap(tester, find.text('获取模型列表'));
     final search = find.descendant(
@@ -452,7 +536,11 @@ void main() {
     await tester.enterText(search, 'reason');
     await tester.pumpAndSettle();
     await tap(tester, find.text('mock-reasoning'));
-    await tap(tester, find.text('添加所选（2）'));
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(find.text('添加所选（2）'), findsOneWidget);
+    await back(tester);
+    await tap(tester, find.text('添加所选'));
     expect(find.text('对话模型（3）'), findsOneWidget);
     expect(store.settings.profiles, isEmpty);
     await tap(tester, find.text('保存设置'));

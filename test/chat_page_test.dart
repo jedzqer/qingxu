@@ -77,6 +77,95 @@ void main() {
     });
   }
 
+  for (final theme in [AppTheme.light, AppTheme.dark]) {
+    testWidgets('WebDAV 底部固定保存，返回时保护草稿，保存后只返回上一级 $theme', (tester) async {
+      final sync = _Sync()..config = const SyncConfig();
+      final narrow = theme == AppTheme.light;
+      await mount(
+        tester,
+        width: narrow ? 320 : 800,
+        sync: sync,
+        preferences: ChatPreferences(theme: theme),
+      );
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      if (narrow) await tap(find.byTooltip('打开侧边栏'));
+      await tap(find.text('设置'));
+      await tap(find.text('WebDAV 同步'));
+      void checkSave(bool enabled) {
+        final button = find.widgetWithText(FilledButton, '保存设置');
+        expect(button.hitTestable(), findsOneWidget);
+        expect(
+          find.descendant(
+            of: button,
+            matching: find.byIcon(Icons.save_outlined),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.widget<FilledButton>(button).enabled, enabled);
+        final material = find.descendant(
+          of: button,
+          matching: find.byType(Material),
+        );
+        final background = tester.widget<Material>(material).color!;
+        final foreground = DefaultTextStyle.of(
+          tester.element(find.text('保存设置')),
+        ).style.color!;
+        final a = Color.alphaBlend(foreground, background).computeLuminance();
+        final b = background.computeLuminance();
+        expect(
+          (a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05)),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+
+      checkSave(false);
+      await tap(find.text('启用 WebDAV 同步'));
+      checkSave(true);
+      final save = find.text('保存设置');
+      final position = tester.getCenter(save);
+      expect(position.dy, greaterThan(780));
+      await tester.ensureVisible(find.text('端到端加密'));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(save), position);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(save).dy, lessThan(544));
+      expect(save.hitTestable(), findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(find.text('继续编辑'));
+      await tap(find.byType(BackButton));
+      await tap(find.text('保存并返回'));
+      expect(sync.config.enabled, isFalse);
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), 'https://dav.example.invalid');
+      await tester.enterText(fields.at(1), 'demo');
+      await tester.enterText(fields.at(2), 'example');
+      await tap(find.byType(BackButton));
+      await tap(find.text('保存并返回'));
+      await tap(find.text('取消'));
+      expect(sync.config.enabled, isFalse);
+      await tap(find.byType(BackButton));
+      await tap(find.text('保存并返回'));
+      await tap(find.text('启用并拉取'));
+      expect(sync.config.enabled, isTrue);
+      expect(find.text('模型设置'), findsOneWidget);
+      await tap(find.text('WebDAV 同步'));
+      checkSave(false);
+      await tap(find.text('启用 WebDAV 同步'));
+      await tap(find.byType(BackButton));
+      await tap(find.text('放弃更改'));
+      expect(sync.config.enabled, isTrue);
+      expect(find.text('模型设置'), findsOneWidget);
+    });
+  }
+
   testWidgets('WebDAV 首次接入先确认，图片和其他附件可独立关闭，更换地址清除授权码', (tester) async {
     final sync = _Sync()..config = const SyncConfig();
     await mount(tester, width: 800, sync: sync);
@@ -103,7 +192,7 @@ void main() {
     expect(sync.tests, 1);
     expect(sync.config.enabled, isFalse);
     await tap('同步图片');
-    await tap('保存');
+    await tap('保存设置');
     expect(sync.config.enabled, isFalse);
     await tap('启用并拉取');
     expect(sync.config.enabled, isTrue);
@@ -111,7 +200,7 @@ void main() {
     expect(sync.config.files, isTrue);
     await tap('同步图片');
     await tap('同步其他附件');
-    await tap('保存');
+    await tap('保存设置');
     expect(sync.config.images, isTrue);
     expect(sync.config.files, isFalse);
     await tester.enterText(fields.at(0), 'https://another.example.invalid');
@@ -148,7 +237,7 @@ void main() {
     await tap('生成密钥');
     await tap('取消');
     expect(tester.widget<TextField>(field).controller!.text, key);
-    await tap('保存');
+    await tap('保存设置');
     final button = find.widgetWithText(FilledButton, '启用并拉取');
     expect(tester.widget<FilledButton>(button).onPressed, isNull);
     await tap('我已备份同步密钥');
@@ -157,11 +246,11 @@ void main() {
     expect(sync.config.wifiOnly, isTrue);
     expect(sync.config.pullOnResume, isTrue);
     await tap('端到端加密');
-    await tap('保存');
+    await tap('保存设置');
     expect(find.textContaining('服务器可以读取'), findsOneWidget);
     await tap('取消');
     await tap('启用 WebDAV 同步');
-    await tap('保存');
+    await tap('保存设置');
     expect(sync.config.enabled, isFalse);
     expect(sync.config.encryptionKey, key);
     expect(tester.takeException(), isNull);
@@ -227,6 +316,9 @@ void main() {
       expect(tester.widget<Slider>(find.byType(Slider)).divisions, 2);
       expect(find.text('Medium'), findsNothing);
       await tester.drag(find.byType(Slider), const Offset(200, 0));
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
       await tester.pumpAndSettle();
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
@@ -995,6 +1087,9 @@ void main() {
       isNull,
     );
     await tester.enterText(find.byType(TextFormField), '  骑行计划  ');
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
     await tester.pump();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
