@@ -11,6 +11,7 @@ import '../features/chat/presentation/accent_palette.dart';
 import '../features/chat/presentation/chat_page.dart';
 import '../features/chat/presentation/import_history_dialog.dart';
 import '../features/chat/presentation/onboarding_dialog.dart';
+import 'updates.dart';
 
 class QingxuApp extends StatefulWidget {
   const QingxuApp({
@@ -181,7 +182,10 @@ class _QingxuAppState extends State<QingxuApp> {
                     ),
               },
             },
-            child: Listener(onPointerDown: _history.handle, child: child!),
+            child: UpdateHost(
+              navigator: _navigator,
+              child: Listener(onPointerDown: _history.handle, child: child!),
+            ),
           ),
         );
       },

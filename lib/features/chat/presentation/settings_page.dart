@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../../../app/updates.dart';
 import '../../settings_controls.dart';
 import '../../sync/sync_settings_page.dart';
 import '../application/chat_controller.dart';
@@ -195,6 +196,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           onTap: widget.pickBackup == null ? null : _openImport,
                         ),
                       ),
+                      _card(const UpdateSettings()),
                       _card(
                         ListTile(
                           leading: Icon(
