@@ -582,7 +582,7 @@ class _ChatPageState extends State<ChatPage> {
           ),
           titleSpacing: 4,
           title: Text(
-            conversation?.title ?? (wide ? '新对话' : '轻叙'),
+            conversation?.title ?? '新对话',
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
             maxLines: 1,
@@ -766,7 +766,7 @@ class _ChatPageState extends State<ChatPage> {
                       keyboardType: TextInputType.multiline,
                       textInputAction: TextInputAction.newline,
                       decoration: const InputDecoration(
-                        hintText: '给轻叙发消息',
+                        hintText: '输入消息',
                         filled: false,
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,

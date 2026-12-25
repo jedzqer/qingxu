@@ -60,6 +60,8 @@ void main() {
   testWidgets('首页和侧边栏显示相同的问候语与启动图标', (tester) async {
     await mount(tester, width: 960);
     expect(find.text(greetingForHour(DateTime.now().hour)), findsNWidgets(2));
+    expect(find.text('我的对话'), findsOneWidget);
+    expect(find.textContaining('轻叙'), findsNothing);
     expect(
       find.image(
         const AssetImage(
@@ -72,6 +74,8 @@ void main() {
 
   testWidgets('新对话显示问候语且没有模板按钮', (tester) async {
     await mount(tester);
+    expect(find.text('新对话'), findsOneWidget);
+    expect(find.text('输入消息'), findsOneWidget);
     expect(find.text(greetingForHour(DateTime.now().hour)), findsOneWidget);
     expect(find.text('帮我梳理思路'), findsNothing);
     expect(find.text('帮我润色文字'), findsNothing);
