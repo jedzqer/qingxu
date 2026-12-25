@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
+import '../domain/reply_content.dart';
 import 'chat_engine.dart';
 
 class ChatController extends ChangeNotifier {
@@ -100,13 +101,45 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  bool send(String input) {
-    final text = input.trim();
-    if (busy || !_settings.isConfigured || text.isEmpty) return false;
+  bool send(String input) => _send(ChatMessage(MessageRole.user, input.trim()));
+
+  bool submitChoices(ChatMessage source, int block, List<Set<int>> choices) {
+    if (selected?.messages.lastOrNull != source ||
+        source.interrupted ||
+        block < 0) {
+      return false;
+    }
+    final form = parseReply(source.text).elementAtOrNull(block);
+    if (form is! QuestionBlock || choices.length != form.questions.length) {
+      return false;
+    }
+    final lines = <String>[];
+    final selections = [for (final row in choices) row.toList()..sort()];
+    for (final (i, indices) in selections.indexed) {
+      if (indices.isEmpty) continue;
+      final question = form.questions[i];
+      if (!question.multiple && indices.length > 1) return false;
+      if (indices.first < 0 || indices.last >= question.options.length) {
+        return false;
+      }
+      final labels = indices.map((index) => question.options[index]);
+      lines.add('${question.title} ${labels.join('、')}');
+    }
+    return _send(
+      ChatMessage(
+        MessageRole.user,
+        lines.join('\n'),
+        answer: (block: block, selections: selections),
+      ),
+    );
+  }
+
+  bool _send(ChatMessage message) {
+    if (busy || !_settings.isConfigured || message.text.isEmpty) return false;
     final current = selected;
     final conversation = Conversation(
       id: current?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
-      messages: [...?current?.messages, ChatMessage(MessageRole.user, text)],
+      messages: [...?current?.messages, message],
     );
     _selectedId = conversation.id;
     unawaited(_generate(conversation));

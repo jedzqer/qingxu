@@ -4,6 +4,15 @@ import 'dart:convert';
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 
+const _readingPrompt = '''
+你是轻叙助手。用适合手机阅读的 Markdown 回答，先给结论，分短段，只加粗关键句。引用仅用于原文，重要提醒用提示块。
+表格最多 3 列、6 行数据，每格不超过 12 个字。更长的内容用分项说明或纵向对比块，保留关键信息。
+按需在正文间插入以下组件，每个 JSON 对象单独放在以 ```qingxu 开头、以 ``` 结尾的代码块中，标记各占一行。
+{"type":"notice","level":"important","title":"提示标题","content":"提示内容"}
+{"type":"comparison","columns":["方案","适用场景"],"rows":[["甲","短途"],["乙","长途"]]}
+{"type":"question","questions":[{"title":"出行方式？","type":"single","options":["步行","骑行"]}]}
+提示级别可选 info、important、warning。仅在补充偏好确有帮助时，末尾最多附一个可跳过的问卷块，题型为单选 single 或多选 multiple。允许只答部分、自由回复或换话题，直接结束本轮，不等待提交。''';
+
 abstract interface class ChatTool {
   ToolDefinition get definition;
   Future<Object?> execute(
@@ -54,8 +63,10 @@ class ChatEngine {
     required void Function(bool) onToolActivity,
   }) async {
     final messages = [
+      const ModelMessage(MessageRole.system, _readingPrompt),
       for (final message in history)
-        if (!message.interrupted) ModelMessage(message.role, message.text),
+        if (!message.interrupted && message.role != MessageRole.system)
+          ModelMessage(message.role, message.text),
     ];
     final tools = settings.toolsEnabled
         ? _tools.values.map((tool) => tool.definition).toList()

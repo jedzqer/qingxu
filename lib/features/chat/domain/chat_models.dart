@@ -27,14 +27,22 @@ class ApiSettings {
   }
 }
 
-enum MessageRole { user, assistant, tool }
+enum MessageRole { user, assistant, tool, system }
 
 class ChatMessage {
-  const ChatMessage(this.role, this.text, {this.interrupted = false});
+  const ChatMessage(
+    this.role,
+    this.text, {
+    this.interrupted = false,
+    this.answer,
+  });
 
   final MessageRole role;
   final String text;
   final bool interrupted;
+  // Only the user's readable text is sent to the model. The indices let the
+  // preceding questionnaire show the submitted choices after reopening it.
+  final ({int block, List<List<int>> selections})? answer;
 }
 
 class Conversation {

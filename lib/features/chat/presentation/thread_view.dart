@@ -1,13 +1,13 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
+import '../domain/reply_content.dart';
 import 'conversation_sidebar.dart';
 import 'motion_swap.dart';
-import 'streaming_text.dart';
+import 'reply_body.dart';
 
 class ThreadView extends StatelessWidget {
   const ThreadView({
@@ -39,17 +39,15 @@ class ThreadView extends StatelessWidget {
     final messages = conversation.messages;
     final partial = chat.partialReply;
     final tail = <Widget>[
-      if (!chat.generatingHere && messages.isNotEmpty)
+      if (!chat.generatingHere && messages.lastOrNull?.role == MessageRole.user)
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
             onPressed: chat.busy || !chat.settings.isConfigured
                 ? null
                 : onRetry,
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: Text(
-              messages.last.role == MessageRole.assistant ? '重新生成' : '重试',
-            ),
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('重试'),
           ),
         ),
       if (chat.responseError case final error?)
@@ -90,6 +88,20 @@ class ThreadView extends StatelessWidget {
                   ? ChatMessage(MessageRole.assistant, partial)
                   : messages[index],
               streaming: streaming,
+              nextMessage: messages.elementAtOrNull(index + 1),
+              onRetry:
+                  index == messages.length - 1 &&
+                      !chat.busy &&
+                      chat.settings.isConfigured
+                  ? onRetry
+                  : null,
+              onSubmit:
+                  index == messages.length - 1 &&
+                      !chat.busy &&
+                      chat.settings.isConfigured
+                  ? (block, choices) =>
+                        chat.submitChoices(messages[index], block, choices)
+                  : null,
             ),
           );
         },
@@ -200,119 +212,100 @@ class _Activity extends StatelessWidget {
 }
 
 class _MessageCard extends StatelessWidget {
-  const _MessageCard({required this.message, this.streaming = false});
+  const _MessageCard({
+    required this.message,
+    required this.streaming,
+    required this.nextMessage,
+    required this.onRetry,
+    required this.onSubmit,
+  });
 
   final ChatMessage message;
+  final ChatMessage? nextMessage;
   final bool streaming;
+  final VoidCallback? onRetry;
+  final void Function(int block, List<Set<int>> choices)? onSubmit;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     final user = message.role == MessageRole.user;
-    final style = theme.textTheme.bodyMedium?.copyWith(height: 1.55);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Align(
-          alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: user
-                  ? constraints.maxWidth * .88
-                  : constraints.maxWidth,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: Column(
-                crossAxisAlignment: user
-                    ? CrossAxisAlignment.end
-                    : CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    user ? '你' : 'AI 助手',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
+    return Semantics(
+      container: true,
+      label: user ? '你' : 'AI 助手',
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          crossAxisAlignment: user
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          children: [
+            if (user)
+              LayoutBuilder(
+                builder: (context, constraints) => Container(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * .88,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: SelectableText(
+                    message.text,
+                    style: TextStyle(
+                      fontSize: 16,
+                      height: 1.55,
+                      color: scheme.onSecondaryContainer,
                     ),
                   ),
-                  const SizedBox(height: 5),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: user
-                          ? scheme.secondaryContainer
-                          : scheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 15,
-                        vertical: 12,
-                      ),
-                      child: user
-                          ? SelectableText(
-                              message.text,
-                              style: style?.copyWith(
-                                color: scheme.onSecondaryContainer,
-                              ),
-                            )
-                          : StreamingText(
-                              message.text,
-                              key: ValueKey(message.interrupted),
-                              style: style,
-                              finished: streaming
-                                  ? null
-                                  : MarkdownBody(
-                                      data: message.text,
-                                      selectable: true,
-                                      forceStrutHeight: false,
-                                      styleSheet: MarkdownStyleSheet.fromTheme(
-                                        theme,
-                                      ).copyWith(p: style),
-                                      // Rendering a reply must not trigger outbound requests or read local files.
-                                      imageBuilder: (uri, title, alt) => Text(
-                                        alt?.isNotEmpty == true
-                                            ? '[图片：$alt]'
-                                            : '[图片]',
-                                      ),
-                                      onTapLink: (_, href, _) {
-                                        final uri = Uri.tryParse(href ?? '');
-                                        if (uri != null &&
-                                            (uri.scheme == 'https' ||
-                                                uri.scheme == 'http') &&
-                                            uri.host.isNotEmpty) {
-                                          _copy(context, href!, '已复制链接');
-                                        }
-                                      },
-                                    ),
-                            ),
-                    ),
-                  ),
-                  if (!streaming)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (message.interrupted)
-                          Text(
-                            '回复未完成',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        IconButton(
-                          tooltip: '复制消息',
-                          iconSize: 15,
-                          onPressed: () =>
-                              _copy(context, message.text, '已复制消息'),
-                          icon: const Icon(Icons.content_copy_rounded),
-                        ),
-                      ],
-                    ),
-                ],
+                ),
+              )
+            else
+              ReplyBody(
+                message: message,
+                streaming: streaming,
+                nextMessage: nextMessage,
+                onSubmit: onSubmit,
+                onCopyLink: (href) => _copy(context, href, '已复制链接'),
               ),
-            ),
-          ),
-        );
-      },
+            if (!streaming)
+              IconTheme(
+                data: IconThemeData(size: 18, color: scheme.onSurfaceVariant),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (message.interrupted)
+                      Text(
+                        '回复未完成',
+                        style: Theme.of(context).textTheme.labelSmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    IconButton(
+                      tooltip: '复制消息',
+                      onPressed: () => _copy(
+                        context,
+                        user ? message.text : readableReply(message.text),
+                        '已复制消息',
+                      ),
+                      icon: const Icon(Icons.content_copy_rounded),
+                    ),
+                    if (!user && onRetry != null)
+                      IconButton(
+                        tooltip: '重新生成',
+                        onPressed: onRetry,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 

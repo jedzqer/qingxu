@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
+import 'reading_sample.dart';
 
 class OpenAiChatClient implements ModelClient {
   const OpenAiChatClient();
@@ -23,7 +24,7 @@ class OpenAiChatClient implements ModelClient {
     final base = settings.baseUrl.replaceFirst(RegExp(r'/+$'), '');
     if (base == ApiSettings.demoUrl ||
         base == '${ApiSettings.demoUrl}/chat/completions') {
-      return _demo(cancellation, onText);
+      return _demo(cancellation, onText, messages.lastOrNull?.text == '阅读示例');
     }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
@@ -259,7 +260,21 @@ class _ToolCallParts {
 Future<ModelReply> _demo(
   ChatCancellation cancellation,
   void Function(String) onText,
+  bool sample,
 ) async {
+  if (sample) {
+    for (var start = 0; start < readingSample.length; start += 8) {
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+      cancellation.check();
+      onText(
+        readingSample.substring(
+          start,
+          (start + 8).clamp(0, readingSample.length),
+        ),
+      );
+    }
+    return const ModelReply(readingSample, []);
+  }
   const phrases = [
     '薄荷色的钟摆把星期三折成纸船，窗台上的雨滴开始练习倒数。',
     '第七颗纽扣打开一扇小门，里面住着三公里长的午后。',

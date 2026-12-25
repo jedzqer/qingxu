@@ -4,6 +4,7 @@ import 'package:flutter/widget_previews.dart';
 import '../app/qingxu_app.dart';
 import '../features/chat/application/chat_controller.dart';
 import '../features/chat/application/chat_engine.dart';
+import '../features/chat/data/reading_sample.dart';
 import '../features/chat/domain/chat_models.dart';
 import '../features/chat/domain/model_client.dart';
 
@@ -48,10 +49,7 @@ class _PreviewStore implements ChatStore {
     id: 'sample',
     messages: const [
       ChatMessage(MessageRole.user, '周末想去湖边散步，带些什么好？'),
-      ChatMessage(
-        MessageRole.assistant,
-        '如果只去半天，可以轻装出门。\n\n- **水和零食**，路上补充体力\n- **遮阳帽**，湖边树荫少\n- **薄外套**，傍晚风大时穿',
-      ),
+      ChatMessage(MessageRole.assistant, readingSample),
     ],
   );
   var _history = [sample];

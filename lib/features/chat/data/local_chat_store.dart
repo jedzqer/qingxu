@@ -55,6 +55,15 @@ class LocalChatStore implements ChatStore {
                 MessageRole.values.byName(message['role'] as String),
                 message['text'] as String,
                 interrupted: message['interrupted'] as bool? ?? false,
+                answer: switch (message['answer']) {
+                  {'block': int block, 'selections': List choices} => (
+                    block: block,
+                    selections: [
+                      for (final row in choices) (row as List).cast<int>(),
+                    ],
+                  ),
+                  _ => null,
+                },
               ),
           ],
         ),
@@ -83,6 +92,11 @@ class LocalChatStore implements ChatStore {
                       'role': message.role.name,
                       'text': message.text,
                       if (message.interrupted) 'interrupted': true,
+                      if (message.answer case final answer?)
+                        'answer': {
+                          'block': answer.block,
+                          'selections': answer.selections,
+                        },
                     },
                 ],
               },

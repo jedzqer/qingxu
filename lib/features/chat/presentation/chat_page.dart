@@ -159,6 +159,9 @@ class _ChatPageState extends State<ChatPage> {
         automaticallyImplyLeading: !wide,
         title: Text(
           conversation?.title ?? (wide ? '新对话' : '轻叙'),
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
@@ -196,7 +199,7 @@ class _ChatPageState extends State<ChatPage> {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 850),
+            constraints: const BoxConstraints(maxWidth: 760),
             child: Column(
               children: [
                 Expanded(
@@ -228,17 +231,28 @@ class _ChatPageState extends State<ChatPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 8, wide ? 28 : 14, 8),
+      padding: EdgeInsets.fromLTRB(wide ? 20 : 14, 8, wide ? 20 : 14, 12),
       child: Column(
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: scheme.outlineVariant),
+              color: theme.brightness == Brightness.dark
+                  ? scheme.surfaceContainer
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: .55),
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x090C2219),
+                  blurRadius: 14,
+                  offset: Offset(0, 3),
+                ),
+              ],
             ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+              padding: const EdgeInsets.fromLTRB(20, 2, 5, 2),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -259,8 +273,7 @@ class _ChatPageState extends State<ChatPage> {
                         keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.newline,
                         decoration: const InputDecoration(
-                          labelText: '发消息',
-                          floatingLabelBehavior: FloatingLabelBehavior.never,
+                          hintText: '给轻叙发消息',
                           filled: false,
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
@@ -297,17 +310,18 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            _chat.generating && !_chat.generatingHere
-                ? '另一段对话正在生成'
-                : wide
-                ? 'Ctrl + Enter 发送 · Enter 换行'
-                : 'AI 回复可能有误，请核对重要信息。',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
+          if (wide || _chat.generating && !_chat.generatingHere)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _chat.generating && !_chat.generatingHere
+                    ? '另一段对话正在生成'
+                    : 'Ctrl + Enter 发送 · Enter 换行',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );

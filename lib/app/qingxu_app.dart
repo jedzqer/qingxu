@@ -13,15 +13,25 @@ class QingxuApp extends StatelessWidget {
   final ChatController chat;
 
   ThemeData _theme(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF38675D),
       brightness: brightness,
+      surface: dark ? const Color(0xFF191B1A) : const Color(0xFFFAFAF8),
+      onSurface: dark ? const Color(0xFFF1F1ED) : const Color(0xFF20211F),
+      surfaceContainerLow: dark
+          ? const Color(0xFF222523)
+          : const Color(0xFFF3F4F0),
+      secondaryContainer: dark
+          ? const Color(0xFF293E38)
+          : const Color(0xFFE5F0EB),
     );
     return ThemeData(
       colorScheme: scheme,
       appBarTheme: AppBarTheme(
         backgroundColor: scheme.surface,
         surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
