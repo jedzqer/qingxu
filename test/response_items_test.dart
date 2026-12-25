@@ -139,51 +139,57 @@ void main() {
     });
   }
 
-  test('Responses 在网关仅发送函数参数增量时仍能构建工具调用', () async {
-    server.listen((request) async {
-      await request.drain<void>();
-      final response = request.response;
-      response.headers.contentType = ContentType('text', 'event-stream');
-      for (final event in [
-        {
-          'type': 'response.output_item.added',
-          'output_index': 0,
-          'item': {...call, 'arguments': ''},
-        },
-        for (final delta in ['{', '}'])
+  for (final gateway in [false, true]) {
+    test('Responses 处理函数参数增量和缓存统计，网关混合字段 $gateway', () async {
+      server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        response.headers.contentType = ContentType('text', 'event-stream');
+        for (final event in [
           {
-            'type': 'response.function_call_arguments.delta',
+            'type': 'response.output_item.added',
             'output_index': 0,
-            'delta': delta,
+            'item': {...call, 'arguments': ''},
           },
-        {
-          'type': 'response.completed',
-          'response': {
-            'status': 'completed',
-            'usage': {
-              'input_tokens': 1280,
-              'input_tokens_details': {'cached_tokens': 1024},
-              'output_tokens': 80,
-              'output_tokens_details': {'reasoning_tokens': 20},
+          for (final delta in ['{', '}'])
+            {
+              'type': 'response.function_call_arguments.delta',
+              'output_index': 0,
+              'delta': delta,
+            },
+          {
+            'type': 'response.completed',
+            if (gateway)
+              'usage': {
+                'prompt_tokens_details': {'cached_tokens': 1024},
+              },
+            'response': {
+              'status': 'completed',
+              'usage': {
+                'input_tokens': 1280,
+                'input_tokens_details': {'cached_tokens': gateway ? 0 : 1024},
+                'output_tokens': 80,
+                'output_tokens_details': {'reasoning_tokens': 20},
+              },
             },
           },
-        },
-      ]) {
-        response.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
-      }
-      await response.close();
+        ]) {
+          response.add(utf8.encode('data: ${jsonEncode(event)}\n\n'));
+        }
+        await response.close();
+      });
+      final result = await const OpenAiChatClient().complete(
+        settings: settings,
+        messages: const [ModelMessage(MessageRole.user, '测试')],
+        tools: [const CurrentTimeTool().definition],
+        cancellation: ChatCancellation(),
+        onText: (_) => fail('工具调用不应产生正文'),
+      );
+      expect(result.toolCalls.single.arguments, '{}');
+      expect(result.native, [call]);
+      expect(result.usage?.inputTokens, 1280);
+      expect(result.usage?.cachedTokens, 1024);
+      expect(result.usage?.outputTokens, 80);
     });
-    final result = await const OpenAiChatClient().complete(
-      settings: settings,
-      messages: const [ModelMessage(MessageRole.user, '测试')],
-      tools: [const CurrentTimeTool().definition],
-      cancellation: ChatCancellation(),
-      onText: (_) => fail('工具调用不应产生正文'),
-    );
-    expect(result.toolCalls.single.arguments, '{}');
-    expect(result.native, [call]);
-    expect(result.usage?.inputTokens, 1280);
-    expect(result.usage?.cachedTokens, 1024);
-    expect(result.usage?.outputTokens, 80);
-  });
+  }
 }

@@ -5,6 +5,7 @@ part of 'openai_chat_client.dart';
 class _UsageReader {
   final _counts = <String, int>{};
   ApiFormat? _format;
+  int? _responseCacheHits;
 
   void add(ApiFormat format, Map<String, dynamic> data) {
     _format = format;
@@ -25,6 +26,31 @@ class _UsageReader {
       }
     }
 
+    if (format == ApiFormat.responses) {
+      // Gateways can report the same cumulative hits in both schemas,
+      // leaving zero placeholders in unused fields. Never sum aliases.
+      for (final snapshot in [
+        data['usage'],
+        if (envelope is Map) envelope['usage'],
+      ]) {
+        if (snapshot is! Map) continue;
+        read(snapshot);
+        final input = snapshot['input_tokens_details'];
+        final prompt = snapshot['prompt_tokens_details'];
+        for (final hits in [
+          if (input is Map) input['cached_tokens'],
+          if (prompt is Map) prompt['cached_tokens'],
+          snapshot['cached_tokens'],
+          snapshot['prompt_cache_hit_tokens'],
+          snapshot['cache_read_input_tokens'],
+        ]) {
+          if (hits is int && hits > (_responseCacheHits ?? -1)) {
+            _responseCacheHits = hits;
+          }
+        }
+      }
+      return;
+    }
     read(usage);
     final details =
         usage['prompt_tokens_details'] ?? usage['input_tokens_details'];
@@ -42,9 +68,9 @@ class _UsageReader {
         if (cached != null && miss != null) input ??= cached + miss;
         output = c['completion_tokens'];
       case ApiFormat.responses:
-        input = c['input_tokens'];
-        output = c['output_tokens'];
-        cached = c['cached_tokens'];
+        input = c['input_tokens'] ?? c['prompt_tokens'];
+        output = c['output_tokens'] ?? c['completion_tokens'];
+        cached = _responseCacheHits;
       case ApiFormat.anthropic:
         cached = c['cache_read_input_tokens'];
         if (c['input_tokens'] case final normal?) {

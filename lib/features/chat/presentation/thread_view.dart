@@ -481,15 +481,11 @@ class _UsageFooter extends StatelessWidget {
         ? _compact(speed)
         : speed?.toStringAsFixed(1) ?? '—';
 
-    // Keep each pair together when wrapping, even at phone widths.
-    Widget pair(String first, String second) =>
-        Wrap(spacing: 8, runSpacing: 2, children: [Text(first), Text(second)]);
-
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Tooltip(
         message:
-            '输出 ${exact(output)} Token，输入 ${exact(input)} Token，缓存 ${exact(cached)} Token。\n'
+            '输出 ${exact(output)} Token，输入 ${exact(input)} Token，缓存 $rate。\n'
             '汇总本条回复的所有模型请求。缓存率为缓存命中量占输入量的比例。'
             '平均输出速度包含网络和首字等待时间，不含工具执行时间。“—” 表示数据不可用。',
         child: DefaultTextStyle(
@@ -498,11 +494,13 @@ class _UsageFooter extends StatelessWidget {
             letterSpacing: 0,
           ),
           child: Wrap(
-            spacing: 16,
+            spacing: 6,
             runSpacing: 2,
             children: [
-              pair('输出 ${_compact(output)} Token', '$speedLabel Token/s'),
-              pair('输入 ${_compact(input)}', '缓存 ${_compact(cached)}（$rate）'),
+              Text('输入 ${_compact(input)}'),
+              Text('缓存 $rate'),
+              Text('输出 ${_compact(output)}'),
+              Text('$speedLabel tok/s'),
             ],
           ),
         ),

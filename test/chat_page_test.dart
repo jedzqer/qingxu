@@ -623,16 +623,21 @@ void main() {
       );
       chat.select('compact-usage');
       await tester.pumpAndSettle();
-      expect(find.text('输出 1k Token'), findsOneWidget);
-      expect(find.text('1.3k Token/s'), findsOneWidget);
+      expect(find.text('输出 1k'), findsOneWidget);
+      expect(find.text('1.3k tok/s'), findsOneWidget);
       final input = tester.getRect(find.text('输入 16k'));
-      final cache = tester.getRect(find.text('缓存 12.3k（77.2%）'));
+      final cache = tester.getRect(find.text('缓存 77.2%'));
       expect(cache.top, input.top);
-      expect(find.text('输出 999 Token'), findsOneWidget);
-      expect(find.text('输入 1.3M'), findsOneWidget);
-      expect(find.text('缓存 1M（80.0%）'), findsOneWidget);
+      final speed = tester.getRect(find.text('1.3k tok/s'));
       expect(
-        find.byTooltip(RegExp('输入 16,000 Token，缓存 12,345 Token')),
+        speed.top,
+        width == 960 ? equals(input.top) : greaterThan(input.top),
+      );
+      expect(find.text('输出 999'), findsOneWidget);
+      expect(find.text('输入 1.3M'), findsOneWidget);
+      expect(find.text('缓存 80.0%'), findsOneWidget);
+      expect(
+        find.byTooltip(RegExp('输入 16,000 Token，缓存 77.2%')),
         findsOneWidget,
       );
     });
@@ -672,20 +677,20 @@ void main() {
       );
       chat.select('usage');
       await tester.pumpAndSettle();
-      expect(find.text('缓存 —（—）'), findsOneWidget);
-      expect(find.text('输出 125 Token'), findsOneWidget);
-      expect(find.text('21.4 Token/s'), findsOneWidget);
+      expect(find.text('缓存 —'), findsOneWidget);
+      expect(find.text('输出 125'), findsOneWidget);
+      expect(find.text('21.4 tok/s'), findsOneWidget);
       final input = tester.getRect(find.text('输入 960'));
-      final cache = tester.getRect(find.text('缓存 320（33.3%）'));
+      final cache = tester.getRect(find.text('缓存 33.3%'));
       expect(cache.top, input.top);
       expect(cache.left, greaterThan(input.right));
       await tester.tap(find.byTooltip('上一个版本'));
       await tester.pumpAndSettle();
       expect(find.text('回复未完成'), findsOneWidget);
-      expect(find.text('缓存 0（0.0%）'), findsOneWidget);
-      expect(find.text('输出 — Token'), findsNWidgets(2));
-      expect(find.text('— Token/s'), findsNWidgets(2));
-      expect(find.text('输出 125 Token'), findsNothing);
+      expect(find.text('缓存 0.0%'), findsOneWidget);
+      expect(find.text('输出 —'), findsNWidgets(2));
+      expect(find.text('— tok/s'), findsNWidgets(2));
+      expect(find.text('输出 125'), findsNothing);
     });
   }
 
