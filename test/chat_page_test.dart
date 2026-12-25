@@ -75,6 +75,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.wb_incandescent_rounded), findsOneWidget);
       await tester.tap(find.byTooltip('思考设置'));
       await tester.pumpAndSettle();
       expect(tester.widget<Slider>(find.byType(Slider)).divisions, 2);
@@ -91,6 +92,7 @@ void main() {
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
       expect(store.settings.useThinking, isFalse);
+      expect(find.byIcon(Icons.lightbulb_outline_rounded), findsOneWidget);
       expect(store.settings.preferredLevel, ThinkingEffort.max);
       expect(
         store.settings.profiles.first.capabilities.effort,
@@ -119,6 +121,47 @@ void main() {
       ],
     ),
   ];
+
+  for (final width in [320.0, 800.0]) {
+    testWidgets('顶部菜单右侧可开始新对话并保留原会话草稿 $width', (tester) async {
+      final (chat, _) = await mount(tester, width: width, history: examples());
+      chat.select('b');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '旅行草稿');
+      final menu = find.byTooltip(width < 800 ? '打开侧边栏' : '收起侧边栏');
+      final create = find.byTooltip('新对话');
+      expect(
+        tester.getCenter(create).dx,
+        greaterThan(tester.getCenter(menu).dx),
+      );
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      expect(chat.selected, isNull);
+      expect(find.text('旅行草稿'), findsNothing);
+      if (width < 800) {
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.widgetWithText(ListTile, '旅行'));
+      await tester.pumpAndSettle();
+      expect(find.text('旅行草稿'), findsOneWidget);
+    });
+  }
+
+  testWidgets('从选择模型弹窗直达模型设置，返回聊天页时保留当前模型', (tester) async {
+    final (chat, _) = await mount(tester, width: 320);
+    final settings = chat.settings;
+    await tester.tap(find.byTooltip('选择对话模型'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('前往模型设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加供应商'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byTooltip('选择对话模型'), findsOneWidget);
+    expect(chat.settings, same(settings));
+  });
 
   testWidgets('从侧栏操作其他对话时保留当前会话', (tester) async {
     final (chat, store) = await mount(tester, width: 960, history: examples());

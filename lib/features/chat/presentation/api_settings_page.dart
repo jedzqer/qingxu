@@ -6,6 +6,7 @@ import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import '../domain/model_providers.dart';
+import 'thinking_icon.dart';
 
 part 'provider_editor.dart';
 part 'provider_models.dart';
@@ -256,38 +257,47 @@ class _CapabilityIcons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget icon(IconData icon, String label) => Tooltip(
+    Widget icon(Widget icon, String label) => Tooltip(
       message: label,
-      child: Padding(
-        padding: const EdgeInsets.only(left: 4),
-        child: Icon(
-          icon,
-          size: 16,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-      ),
+      child: Padding(padding: const EdgeInsets.only(left: 4), child: icon),
     );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (capabilities.vision) icon(Icons.image_outlined, '支持视觉'),
-        if (capabilities.reasoning)
-          icon(
-            Icons.psychology_outlined,
-            capabilities.thinkingEnabled ? '已启用思考' : '支持思考',
-          ),
-        if (capabilities.tools) icon(Icons.extension_outlined, '支持工具调用'),
-      ],
+    return IconTheme.merge(
+      data: IconThemeData(
+        size: 16,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (capabilities.vision)
+            icon(const Icon(Icons.image_outlined), '支持视觉'),
+          if (capabilities.reasoning)
+            icon(
+              ThinkingIcon(enabled: capabilities.thinkingEnabled),
+              capabilities.thinkingEnabled ? '已启用思考' : '支持思考',
+            ),
+          if (capabilities.tools)
+            icon(const Icon(Icons.extension_outlined), '支持工具调用'),
+        ],
+      ),
     );
   }
 }
 
 Future<void> showModelPicker(BuildContext context, ChatController chat) async {
   if (chat.busy) return;
+  void openSettings() {
+    Navigator.of(context)
+      ..pop()
+      ..push(
+        MaterialPageRoute<void>(builder: (_) => ApiSettingsPage(chat: chat)),
+      );
+  }
+
   final catalog = ModelCatalog(chat.settings);
   final enabled = catalog.providers.where((p) => p.enabled).toList();
   if (enabled.isEmpty) {
-    final open = await showDialog<bool>(
+    await showDialog<void>(
       useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
@@ -298,18 +308,10 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
             onPressed: () => Navigator.pop(context),
             child: const Text('取消'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('前往模型设置'),
-          ),
+          FilledButton(onPressed: openSettings, child: const Text('前往模型设置')),
         ],
       ),
     );
-    if (open == true && context.mounted) {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => ApiSettingsPage(chat: chat)),
-      );
-    }
     return;
   }
   var query = '';
@@ -340,7 +342,17 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
               children: [
                 ListTile(
                   title: Text('选择模型', style: theme.textTheme.titleLarge),
-                  trailing: const CloseButton(),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: '前往模型设置',
+                        onPressed: openSettings,
+                        icon: const Icon(Icons.settings_outlined),
+                      ),
+                      const CloseButton(),
+                    ],
+                  ),
                 ),
                 if (search)
                   Padding(

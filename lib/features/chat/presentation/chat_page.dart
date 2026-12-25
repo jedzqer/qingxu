@@ -13,6 +13,7 @@ import 'import_history_dialog.dart';
 import 'motion_swap.dart';
 import 'search_settings.dart';
 import 'settings_page.dart';
+import 'thinking_icon.dart';
 import 'thread_view.dart';
 
 class ChatPage extends StatefulWidget {
@@ -483,15 +484,35 @@ class _ChatPageState extends State<ChatPage> {
               child: sidebar,
             ),
       appBar: AppBar(
-        leading: wide
-            ? IconButton(
-                tooltip: _sidebarOpen ? '收起侧边栏' : '展开侧边栏',
-                onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
-                icon: Icon(
-                  _sidebarOpen ? Icons.menu_open_rounded : Icons.menu_rounded,
+        leadingWidth: 100,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Row(
+            children: [
+              if (wide)
+                IconButton(
+                  tooltip: _sidebarOpen ? '收起侧边栏' : '展开侧边栏',
+                  onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+                  icon: Icon(
+                    _sidebarOpen ? Icons.menu_open_rounded : Icons.menu_rounded,
+                  ),
+                )
+              else
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: '打开侧边栏',
+                    onPressed: Scaffold.of(context).openDrawer,
+                    icon: const Icon(Icons.menu_rounded),
+                  ),
                 ),
-              )
-            : null,
+              IconButton(
+                tooltip: '新对话',
+                onPressed: () => _select(null),
+                icon: const Icon(Icons.add_comment_outlined, size: 22),
+              ),
+            ],
+          ),
+        ),
         titleSpacing: 4,
         title: Text(
           conversation?.title ?? (wide ? '新对话' : '轻叙'),
@@ -622,11 +643,7 @@ class _ChatPageState extends State<ChatPage> {
                       child: IconButton(
                         tooltip: '思考设置',
                         isSelected: _chat.settings.useThinking,
-                        selectedIcon: Icon(
-                          Icons.psychology,
-                          color: scheme.primary,
-                        ),
-                        icon: const Icon(Icons.psychology_outlined),
+                        icon: ThinkingIcon(enabled: _chat.settings.useThinking),
                         onPressed: _chat.busy || _picking
                             ? null
                             : _editThinking,
