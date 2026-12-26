@@ -10,7 +10,12 @@ import 'package:qingxu/features/chat/presentation/reply_html.dart';
 
 void main() {
   testWidgets('内嵌卡片背景铺满宽度，只保留 HTML 指定的内边距', (tester) async {
-    for (final property in ['background-color', 'background']) {
+    for (final property in [
+      'background-color',
+      'background',
+      'border:1px solid red;border-radius:4px;background',
+    ]) {
+      final bordered = property.startsWith('border:');
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -43,6 +48,18 @@ void main() {
         );
         final w = image.width, h = image.height;
         image.dispose();
+        for (final x in [1, w - 2]) {
+          for (final y in [1, h - 2]) {
+            final pixel = pixels!.getUint32(4 * (y * w + x));
+            if (bordered) {
+              expect(pixel >> 24, greaterThan(200));
+              expect(pixel & 255, greaterThan(150));
+            } else {
+              expect(pixel, 0);
+            }
+          }
+        }
+        if (bordered) return;
         for (final (x, y) in [
           (0, h ~/ 2),
           (w - 1, h ~/ 2),
@@ -53,7 +70,10 @@ void main() {
         }
       });
       final title = tester.getTopLeft(find.text('指标', findRichText: true));
-      expect(title - card.topLeft, const Offset(12, 12));
+      expect(
+        title - card.topLeft,
+        bordered ? const Offset(13, 13) : const Offset(12, 12),
+      );
     }
   });
 

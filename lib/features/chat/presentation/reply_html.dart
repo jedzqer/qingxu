@@ -153,11 +153,10 @@ class ReplyHtml extends StatelessWidget {
         ),
       );
     }
-    final content = buildOfflineHtml(doc, page: false);
+    buildOfflineHtml(doc, page: false);
     if (doc.body!.text.trim().isEmpty) {
       return ReplyCodeBlock(text: block.source, language: 'html');
     }
-    final child = HtmlWidget(content);
     final roots = doc.body!.nodes.where(
       (node) => node is dom.Element || (node.text ?? '').trim().isNotEmpty,
     );
@@ -167,12 +166,20 @@ class ReplyHtml extends StatelessWidget {
           r'(?:^|;)\s*background(?:-color)?\s*:',
           caseSensitive: false,
         ).hasMatch(root.attributes['style'] ?? '')) {
-      return ClipRRect(borderRadius: BorderRadius.circular(12), child: child);
+      // Let the renderer paint the border and background with the same radius.
+      final style = root.attributes['style']!;
+      if (!style.toLowerCase().contains('radius')) {
+        root.attributes['style'] = 'border-radius:12px;$style';
+      }
+      return HtmlWidget(doc.body!.innerHtml);
     }
     return Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: Padding(padding: const EdgeInsets.all(16), child: child),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: HtmlWidget(doc.body!.innerHtml),
+      ),
     );
   }
 }
