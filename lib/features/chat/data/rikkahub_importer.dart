@@ -234,7 +234,6 @@ List<ApiProfile> _readProfiles(Map settings) {
           contextLength: ModelCapabilities.tokenLimit(model['contextLength']),
           vision: inputs is List && inputs.contains('IMAGE'),
           reasoning: abilities is List && abilities.contains('REASONING'),
-          tools: abilities is List && abilities.contains('TOOL'),
         ),
       );
       if (candidates.length >= 2000) throw const FormatException();

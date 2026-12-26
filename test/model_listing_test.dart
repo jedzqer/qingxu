@@ -19,7 +19,6 @@ void main() {
     const settings = ApiSettings(baseUrl: ApiSettings.demoUrl);
     final models = await fetchProviderModels(settings, ChatCancellation());
     expect(models.keys, ['mock', 'mock-vision', 'mock-reasoning']);
-    expect(models['mock']!.tools, isTrue);
     expect(models['mock-vision']!.vision, isTrue);
     expect(models['mock-reasoning']!.reasoning, isTrue);
     await expectLater(
@@ -107,11 +106,10 @@ void main() {
         );
         expect(models.keys, ['vision-thinking-tools', 'a', 'b']);
         final unknown = models.values.first;
-        expect(unknown.vision || unknown.tools || unknown.reasoning, isFalse);
+        expect(unknown.vision || unknown.reasoning, isFalse);
         expect(models['a']!.vision, isTrue);
         expect(models['a']!.reasoning, isTrue);
         expect(models['a']!.thinkingEnabled, isTrue);
-        expect(models['a']!.tools, !gemini && !anthropic);
         expect(models['a']!.maxOutputTokens, 1024);
         expect(models['a']!.maxInputTokens, gemini || anthropic ? 8192 : null);
         expect(models['a']!.contextLength, gemini || anthropic ? null : 16384);

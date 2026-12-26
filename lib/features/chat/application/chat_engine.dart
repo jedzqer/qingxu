@@ -61,11 +61,10 @@ class ChatEngine {
       throw const ChatException('附件只能随本轮提问发送。');
     }
     var searches = 0;
-    final active = <String, ChatTool>{if (settings.canUseTools) ..._tools};
+    final active = <String, ChatTool>{..._tools};
     final index = ConversationImages(history);
     final start = _firstTurn(history, settings.preferences.contextTurns);
     String? searchInstructions;
-    String? context;
     if (shouldSearch(settings, history.lastOrNull)) {
       final error = settings.validateTavilyKey(settings.tavilyApiKey);
       if (error != null) throw ChatException(error);
@@ -77,72 +76,28 @@ class ChatEngine {
           : index.offset;
       final limits = settings.capabilities;
       final window = limits.maxInputTokens ?? limits.contextLength;
-      final excerpt = window == null
-          ? 1200
-          : (window ~/ (settings.canUseTools ? 48 : 24)).clamp(40, 1200);
-      if (settings.canUseTools) {
-        final batch = _SearchBatch(
-          search,
-          settings.tavilyApiKey,
-          excerpt,
-          imageOffset,
-          onSearchActivity,
-          (results) {
-            searches = results.requestCount;
-            onSearchResults?.call(results);
-          },
-        );
-        active['web_search'] = _SearchTool(
-          batch,
-          images: false,
-          allowCombined: images,
-        );
-        if (images) active['image_search'] = _SearchTool(batch, images: true);
-        searchInstructions = _searchPrompt(
-          images: images,
-          cards: settings.preferences.renderHtml,
-        );
-      } else {
-        // Providers without function calls keep their direct search. Do not
-        // send history, attachments or prompt instructions to the search API.
-        onSearchActivity?.call(true);
-        try {
-          final found = await search.search(
-            apiKey: settings.tavilyApiKey,
-            query: history.last.text.trim(),
-            includeImages: images,
-            cancellation: cancellation,
-          );
-          cancellation.check();
-          final results = images
-              ? found
-              : SearchResults(sources: found.sources);
-          final indexed = imageOffset == 0
-              ? results
-              : SearchResults(
-                  sources: results.sources,
-                  images: results.images,
-                  requestCount: results.requestCount,
-                  failedCount: results.failedCount,
-                  imageOffset: imageOffset,
-                );
-          // Result-dependent facts belong at the tail, outside the shared prefix.
-          searchInstructions = _searchPrompt(
-            images: images,
-            cards: settings.preferences.renderHtml,
-            useTools: false,
-          );
-          context = [
-            if (results.sources.isEmpty) '本轮未找到可用网页。',
-            if (images && results.images.isEmpty) '本轮没有可用图片。',
-            _searchContext(indexed, excerpt),
-          ].join('\n');
-          onSearchResults?.call(indexed);
-          onToolRound?.call(indexed.requestCount, 0);
-        } finally {
-          onSearchActivity?.call(false);
-        }
-      }
+      final excerpt = window == null ? 1200 : (window ~/ 48).clamp(40, 1200);
+      final batch = _SearchBatch(
+        search,
+        settings.tavilyApiKey,
+        excerpt,
+        imageOffset,
+        onSearchActivity,
+        (results) {
+          searches = results.requestCount;
+          onSearchResults?.call(results);
+        },
+      );
+      active['web_search'] = _SearchTool(
+        batch,
+        images: false,
+        allowCombined: images,
+      );
+      if (images) active['image_search'] = _SearchTool(batch, images: true);
+      searchInstructions = _searchPrompt(
+        images: images,
+        cards: settings.preferences.renderHtml,
+      );
     }
     final preferences = settings.preferences;
     // Only local digests are persisted. Neither is a provider cache key.
@@ -207,7 +162,7 @@ class ChatEngine {
       final latest = i == history.length - 1;
       if (message.role == MessageRole.user) {
         var files = attachments;
-        var searchData = context;
+        String? searchData;
         if (!latest) {
           final reply = history[i + 1];
           final prior =
@@ -342,13 +297,14 @@ class ChatEngine {
             scope,
             List.unmodifiable(messages.skip(turnStart)),
             account: account,
-            directSearch: context,
             sentAttachments: attachments.isNotEmpty,
           ),
         );
         return;
       }
-      if (tools.isEmpty) throw const ChatException('当前设置未启用工具调用。');
+      if (reply.toolCalls.any((call) => !active.containsKey(call.name))) {
+        throw const ChatException('模型请求了本轮未提供的工具。');
+      }
       totalCalls += reply.toolCalls.length;
       if (round == _toolRoundLimit || totalCalls > _toolCallLimit) {
         throw const ChatException('工具调用次数已达上限。');
@@ -360,7 +316,7 @@ class ChatEngine {
         // Preserve tool-call order even when a later query finishes first.
         final results = await Future.wait([
           for (final call in reply.toolCalls)
-            _execute(active[call.name], call, cancellation),
+            _execute(active[call.name]!, call, cancellation),
         ], eagerError: true);
         cancellation.check();
         final otherCalls = reply.toolCalls.where((call) {
@@ -396,11 +352,10 @@ class ChatEngine {
   }
 
   Future<String> _execute(
-    ChatTool? tool,
+    ChatTool tool,
     ToolCall call,
     ChatCancellation cancellation,
   ) async {
-    if (tool == null) return '{"error":"Unknown tool"}';
     try {
       if (call.arguments.length > 16000) throw const FormatException();
       final arguments = jsonDecode(call.arguments);

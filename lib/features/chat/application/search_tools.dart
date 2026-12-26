@@ -13,18 +13,6 @@ Map<String, Object?> _image(int id, SearchImage image) => {
   'description': image.description,
 };
 
-String _searchContext(SearchResults results, int excerpt) => jsonEncode({
-  'sources': [
-    for (final (i, source) in results.sources.indexed)
-      _source(i + 1, source, excerpt),
-  ],
-  if (results.images.isNotEmpty)
-    'images': [
-      for (final (i, image) in results.images.indexed)
-        _image(results.imageOffset + i + 1, image),
-    ],
-});
-
 class _SearchTool implements ChatTool {
   const _SearchTool(
     this.batch, {

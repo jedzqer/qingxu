@@ -165,10 +165,9 @@ extension CapabilityLookup on CapabilityCatalog {
 }
 
 extension PublicModelMetadata on ModelCapabilities {
-  (bool, bool, bool, int?, int?, int?, String) get metadata => (
+  (bool, bool, int?, int?, int?, String) get metadata => (
     vision,
     reasoning,
-    tools,
     contextLength,
     maxInputTokens,
     maxOutputTokens,
@@ -181,7 +180,6 @@ extension PublicModelMetadata on ModelCapabilities {
     vision: vision || metadata.vision,
     reasoning: reasoning || metadata.reasoning,
     efforts: metadata.reasoning && !manualEfforts ? metadata.efforts : efforts,
-    tools: tools || metadata.tools,
     contextLength: contextLength ?? metadata.contextLength,
     maxInputTokens: maxInputTokens ?? metadata.maxInputTokens,
     maxOutputTokens: maxOutputTokens ?? metadata.maxOutputTokens,
@@ -198,7 +196,6 @@ class ModelProvider {
     required this.apiKey,
     required this.models,
     required this.enabled,
-    required this.toolsEnabled,
   });
 
   final String name;
@@ -207,7 +204,6 @@ class ModelProvider {
   final String apiKey;
   final Map<String, ModelCapabilities> models;
   final bool enabled;
-  final bool toolsEnabled;
 
   ModelProvider withEnabled(bool value) => ModelProvider(
     name: name,
@@ -216,7 +212,6 @@ class ModelProvider {
     apiKey: apiKey,
     models: models,
     enabled: value,
-    toolsEnabled: toolsEnabled,
   );
 
   Iterable<ApiProfile> get profiles => models.entries.map(
@@ -228,7 +223,6 @@ class ModelProvider {
       capabilities: entry.value,
       apiKey: apiKey,
       enabled: enabled,
-      toolsEnabled: toolsEnabled,
     ),
   );
 }
@@ -268,7 +262,6 @@ class ModelCatalog {
                 : item.capabilities,
         }),
         enabled: selected || first.enabled,
-        toolsEnabled: selected ? settings.toolsEnabled : first.toolsEnabled,
       );
       providers.add(provider);
       if (selected) current = provider;
@@ -284,7 +277,6 @@ class ModelCatalog {
         models: {settings.model: settings.capabilities},
         apiKey: settings.apiKey,
         enabled: true,
-        toolsEnabled: settings.toolsEnabled,
       );
       providers.insert(0, legacy);
       current = legacy;
@@ -352,7 +344,6 @@ class ModelCatalog {
       model: modelId,
       capabilities: active?.models[modelId] ?? const ModelCapabilities(),
       apiKey: active?.apiKey ?? '',
-      toolsEnabled: active?.toolsEnabled ?? false,
     );
   }
 }

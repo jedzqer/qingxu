@@ -278,8 +278,6 @@ class _CapabilityIcons extends StatelessWidget {
               ThinkingIcon(enabled: capabilities.thinkingEnabled),
               capabilities.thinkingEnabled ? '已启用思考' : '支持思考',
             ),
-          if (capabilities.tools)
-            icon(const Icon(Icons.extension_outlined), '支持工具调用'),
         ],
       ),
     );

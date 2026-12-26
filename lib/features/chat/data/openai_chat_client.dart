@@ -60,7 +60,7 @@ class OpenAiChatClient implements ModelClient {
               if (!settings.useThinking)
                 'temperature': ?settings.preferences.temperature,
               'messages': messages.map(_encodeMessage).toList(),
-              if (settings.canUseTools && tools.isNotEmpty)
+              if (tools.isNotEmpty)
                 'tools': [
                   for (final tool in tools)
                     {
@@ -73,11 +73,7 @@ class OpenAiChatClient implements ModelClient {
                     },
                 ],
             }
-          : _textRequest(
-              settings,
-              messages,
-              settings.canUseTools ? tools : const [],
-            );
+          : _textRequest(settings, messages, tools);
       final key = messages.firstOrNull?.promptCacheKey;
       switch (settings.format) {
         case ApiFormat.chatCompletions:
@@ -211,6 +207,14 @@ class OpenAiChatClient implements ModelClient {
                 caseSensitive: false,
               ).hasMatch(message);
       if (!unsupported) return null;
+      if (error['param'] == 'tools' ||
+          message is String &&
+              RegExp(
+                r'\b(tools?|tool_calls?|function_calling)\b',
+                caseSensitive: false,
+              ).hasMatch(message)) {
+        throw const ChatException('当前模型或服务不支持工具调用，请切换模型或服务。');
+      }
       for (final key in [
         'stream_options',
         'prompt_cache_key',
@@ -262,7 +266,7 @@ class OpenAiChatClient implements ModelClient {
   };
 
   String _statusMessage(int status) => switch (status) {
-    400 || 422 => 'API 拒绝了请求（HTTP $status）。请检查模型名称；模型不支持工具时可在设置中关闭工具调用。',
+    400 || 422 => 'API 拒绝了请求（HTTP $status）。请检查模型名称和请求参数。',
     401 || 403 => 'API 未授权（HTTP $status）。请检查 API Key 和模型权限。',
     404 => '未找到接口或模型（HTTP 404）。请检查 API 地址及模型名称。',
     429 => 'API 请求受限（HTTP 429）。请检查额度或稍后重试。',

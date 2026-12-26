@@ -83,7 +83,7 @@ void main() {
     expect(catalog.keys, unorderedEquals(['openai', 'google']));
     expect(catalog['openai']!.keys, ['sample']);
     final sample = catalog['openai']!['sample']!;
-    expect(sample.vision && sample.reasoning && sample.tools, isTrue);
+    expect(sample.vision && sample.reasoning, isTrue);
     expect(sample.thinkingEnabled, isTrue);
     expect(sample.efforts, [
       ThinkingEffort.low,
@@ -101,7 +101,7 @@ void main() {
     expect(sample.maxInputTokens, 6144);
     expect(sample.maxOutputTokens, 2048);
     final invalid = catalog['google']!['sample']!;
-    expect(invalid.vision || invalid.tools || invalid.reasoning, isFalse);
+    expect(invalid.vision || invalid.reasoning, isFalse);
     expect(invalid.contextLength, isNull);
     expect(invalid.maxInputTokens, isNull);
     expect(invalid.maxOutputTokens, isNull);
@@ -164,7 +164,6 @@ void main() {
           extras: {'futureFlag': true},
         ).supplement(
           const ModelCapabilities(
-            tools: true,
             contextLength: 8192,
             maxInputTokens: 6144,
             maxOutputTokens: 2048,
@@ -177,7 +176,6 @@ void main() {
       apiKey: '',
       models: {'alpha': model, 'beta': const ModelCapabilities()},
       enabled: true,
-      toolsEnabled: false,
     );
     final settings = ModelCatalog(const ApiSettings()).update(null, provider);
     await store.writeSettings(settings);
@@ -186,7 +184,6 @@ void main() {
     final other = ModelCatalog(catalog.choose(catalog.current!, 'beta'));
     expect(other.settings.capabilities.contextLength, isNull);
     final active = other.choose(other.current!, 'alpha');
-    expect(active.canUseTools, isFalse);
     expect(active.useThinking, isTrue);
     expect(active.thinkingLevel, ThinkingEffort.max);
     expect(active.capabilities.manualEfforts, isTrue);

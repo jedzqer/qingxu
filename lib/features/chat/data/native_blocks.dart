@@ -4,7 +4,7 @@ Map<String, Object?> _blockOptions(
   ApiSettings settings,
   List<ToolDefinition> tools,
 ) {
-  final enabled = settings.canUseTools && tools.isNotEmpty;
+  final enabled = tools.isNotEmpty;
   if (settings.format == ApiFormat.anthropic) {
     return {
       if (enabled)

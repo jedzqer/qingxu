@@ -111,7 +111,6 @@ CapabilityCatalog parseModelCatalog(Object? payload) {
         efforts: ThinkingEffort.parse(effort?['values']),
         vision: inputs is List && inputs.contains('image'),
         reasoning: row['reasoning'] == true,
-        tools: row['tool_call'] == true,
         contextLength: tokens('context'),
         maxInputTokens: tokens('input'),
         maxOutputTokens: tokens('output'),

@@ -262,8 +262,7 @@ void main() {
           baseUrl: 'http://127.0.0.1:${server.port}/v1',
           model: 'mock',
           format: format,
-          toolsEnabled: true,
-          capabilities: const ModelCapabilities(tools: true, reasoning: true),
+          capabilities: const ModelCapabilities(reasoning: true),
         );
         const question = ChatMessage(MessageRole.user, '测试');
         Future<void> run(List<ChatMessage> history) =>

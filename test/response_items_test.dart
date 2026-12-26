@@ -19,8 +19,7 @@ void main() {
       baseUrl: 'http://127.0.0.1:${server.port}/v1',
       model: 'mock',
       format: ApiFormat.responses,
-      toolsEnabled: true,
-      capabilities: const ModelCapabilities(reasoning: true, tools: true),
+      capabilities: const ModelCapabilities(reasoning: true),
     );
   });
   tearDown(() => server.close(force: true));

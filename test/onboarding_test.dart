@@ -60,11 +60,7 @@ void main() {
 
   testWidgets('切换协议带入默认地址并清空密钥，也可使用自定义服务地址', (tester) async {
     final store = _Store()
-      ..settings = const ApiSettings(
-        model: 'alpha',
-        apiKey: 'placeholder',
-        toolsEnabled: true,
-      );
+      ..settings = const ApiSettings(model: 'alpha', apiKey: 'placeholder');
     await mount(tester, store, ({required bool includeProfiles}) async => null);
     await tap(tester, '设置');
     await tap(tester, '模型设置');
@@ -83,14 +79,6 @@ void main() {
         tester.widget<TextField>(fields.at(2)).controller!.text.isEmpty,
         isTrue,
       );
-      expect(
-        tester
-            .widget<SwitchListTile>(
-              find.widgetWithText(SwitchListTile, '启用工具调用'),
-            )
-            .value,
-        isFalse,
-      );
       previous = next;
     }
     await tester.enterText(
@@ -102,7 +90,6 @@ void main() {
     await tap(tester, '保存设置');
     expect(store.settings.format, ApiFormat.responses);
     expect(store.settings.baseUrl, 'https://custom.invalid/v1');
-    expect(store.settings.toolsEnabled, isFalse);
   });
 
   testWidgets('首次引导可跳过，两步完成后重新打开不重复', (tester) async {
@@ -132,7 +119,7 @@ void main() {
     await tap(tester, '配置联网搜索');
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
     expect(tester.widget<Switch>(find.byType(Switch).last).value, isTrue);
-    expect(find.textContaining('前 400 字'), findsOneWidget);
+    expect(find.textContaining('模型未调用搜索工具'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'search-placeholder');
     await tap(tester, '保存');
     expect(find.text('Tavily · 网页和图片'), findsOneWidget);
@@ -170,12 +157,6 @@ void main() {
     await tap(tester, '模型设置');
     expect(find.textContaining('OpenAI Responses'), findsOneWidget);
     await tap(tester, 'beta');
-    expect(
-      tester
-          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '启用工具调用'))
-          .value,
-      isFalse,
-    );
     expect(
       tester.widget<TextField>(find.byType(TextField).at(2)).obscureText,
       isTrue,

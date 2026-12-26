@@ -276,19 +276,12 @@ void main() {
       false,
       false,
     ]);
-    expect(profiles.map((p) => p.capabilities.tools), [
-      true,
-      true,
-      false,
-      false,
-    ]);
     expect(
       profiles.every(
         (p) => p.capabilities.thinkingEnabled == p.capabilities.reasoning,
       ),
       isTrue,
     );
-    expect(profiles.every((p) => !p.toolsEnabled), isTrue);
   });
 
   test('仅设置备份支持四种协议，优先当前助手及全局模型，停用项排后，去重并过滤覆盖配置', () async {

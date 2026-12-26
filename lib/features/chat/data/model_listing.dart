@@ -22,7 +22,7 @@ Future<Map<String, ModelCapabilities>> fetchProviderModels(
   final root = uri.replace(path: uri.path.replaceFirst(suffix, ''));
   if (root.toString() == ApiSettings.demoUrl) {
     return const {
-      'mock': ModelCapabilities(tools: true),
+      'mock': ModelCapabilities(),
       'mock-vision': ModelCapabilities(vision: true),
       'mock-reasoning': ModelCapabilities(reasoning: true),
     };
@@ -190,9 +190,5 @@ ModelCapabilities _listedCapabilities(Map row) {
         supports('reasoning_effort') ||
         supports('thinking') ||
         row['thinking'] == true,
-    tools:
-        supports('tools') ||
-        supports('tool_calls') ||
-        supports('function_calling'),
   );
 }

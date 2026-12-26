@@ -117,7 +117,6 @@ class ModelCapabilities {
   const ModelCapabilities({
     this.vision = false,
     this.reasoning = false,
-    this.tools = false,
     bool? thinkingEnabled,
     this.efforts = const [],
     this.manualEfforts = false,
@@ -129,7 +128,7 @@ class ModelCapabilities {
   }) : thinkingEnabled = reasoning && (thinkingEnabled ?? true),
        legacy = false;
 
-  const ModelCapabilities.legacy({required this.tools})
+  const ModelCapabilities.legacy()
     : legacy = true,
       vision = false,
       reasoning = false,
@@ -145,7 +144,6 @@ class ModelCapabilities {
   final bool legacy;
   final bool vision;
   final bool reasoning;
-  final bool tools;
   final bool thinkingEnabled;
   final List<ThinkingEffort> efforts;
   final bool manualEfforts;
@@ -164,7 +162,6 @@ class ModelCapabilities {
   ModelCapabilities copyWith({
     bool? vision,
     bool? reasoning,
-    bool? tools,
     bool? thinkingEnabled,
     List<ThinkingEffort>? efforts,
     bool? manualEfforts,
@@ -176,7 +173,6 @@ class ModelCapabilities {
   }) => ModelCapabilities(
     vision: vision ?? this.vision,
     reasoning: reasoning ?? this.reasoning,
-    tools: tools ?? this.tools,
     thinkingEnabled:
         (reasoning ?? this.reasoning) &&
         (thinkingEnabled ?? (!this.reasoning || this.thinkingEnabled)),
@@ -205,7 +201,6 @@ class ApiProfile {
     required this.apiKey,
     this.enabled = true,
     this.capabilities = const ModelCapabilities(),
-    this.toolsEnabled = false,
     this.format = ApiFormat.chatCompletions,
   });
 
@@ -216,13 +211,11 @@ class ApiProfile {
   final String apiKey;
   final bool enabled;
   final ModelCapabilities capabilities;
-  final bool toolsEnabled;
   final ApiFormat format;
 
   ApiProfile copyWith({
     Map<String, Object?>? extras,
     bool? enabled,
-    bool? toolsEnabled,
     ModelCapabilities? capabilities,
   }) => ApiProfile(
     extras: extras ?? this.extras,
@@ -232,7 +225,6 @@ class ApiProfile {
     apiKey: apiKey,
     format: format,
     enabled: enabled ?? this.enabled,
-    toolsEnabled: toolsEnabled ?? this.toolsEnabled,
     capabilities: capabilities ?? this.capabilities,
   );
 }
@@ -246,7 +238,6 @@ class ApiSettings {
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = '',
     this.apiKey = '',
-    this.toolsEnabled = false,
     this.onboardingCompleted = false,
     this.tavilyApiKey = '',
     this.searchEnabled = true,
@@ -262,7 +253,6 @@ class ApiSettings {
   final String model;
   final String apiKey;
   final ApiFormat format;
-  final bool toolsEnabled;
   final bool onboardingCompleted;
   final String tavilyApiKey;
   final bool searchEnabled;
@@ -289,7 +279,6 @@ class ApiSettings {
     return null;
   }
 
-  bool get canUseTools => toolsEnabled && capabilities.tools;
   bool get useThinking =>
       capabilities.reasoning && capabilities.thinkingEnabled;
 
@@ -334,7 +323,6 @@ class ApiSettings {
     String? baseUrl,
     String? model,
     String? apiKey,
-    bool? toolsEnabled,
     bool? onboardingCompleted,
     String? tavilyApiKey,
     bool? searchEnabled,
@@ -349,7 +337,6 @@ class ApiSettings {
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
     apiKey: apiKey ?? this.apiKey,
-    toolsEnabled: toolsEnabled ?? this.toolsEnabled,
     onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
     tavilyApiKey: tavilyApiKey ?? this.tavilyApiKey,
     searchEnabled: searchEnabled ?? this.searchEnabled,

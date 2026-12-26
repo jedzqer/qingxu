@@ -6,7 +6,7 @@ Map<String, Object?> _responseOptions(
 ) => {
   // Older Responses endpoints need the explicit opt-in with store: false.
   if (settings.useThinking) 'include': ['reasoning.encrypted_content'],
-  if (settings.canUseTools && tools.isNotEmpty)
+  if (tools.isNotEmpty)
     'tools': [
       for (final tool in tools)
         {

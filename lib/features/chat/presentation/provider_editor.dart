@@ -34,7 +34,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format =
       _original?.format ?? widget.preset?.format ?? ApiFormat.chatCompletions;
-  late bool _tools = _original?.toolsEnabled ?? false;
   late bool _enabled = _original?.enabled ?? true;
   bool _hideKey = true;
   bool _saving = false;
@@ -52,7 +51,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         _url.text.trim() !=
             (original?.baseUrl ?? preset?.baseUrl ?? format.defaultUrl) ||
         _key.text.trim() != (original?.apiKey ?? '') ||
-        _tools != (original?.toolsEnabled ?? false) ||
         _enabled != (original?.enabled ?? true) ||
         _model.text.trim().isNotEmpty) {
       return true;
@@ -84,7 +82,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       _model.clear();
       _capabilities.clear();
       _editingModel = null;
-      _tools = false;
       _key.clear();
       _error = null;
     });
@@ -313,7 +310,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       },
       apiKey: _key.text.trim(),
       enabled: _enabled,
-      toolsEnabled: _tools,
     );
     // The active model in legacy settings has no provider ID. Keep its
     // combination of endpoint, protocol, credential and model unambiguous.
@@ -474,15 +470,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                                   reasoning: v,
                                   thinkingEnabled: v,
                                 ),
-                              ),
-                      ),
-                      FilterChip(
-                        label: const Text('工具调用'),
-                        selected: capabilities.tools,
-                        onSelected: _saving
-                            ? null
-                            : (v) => setCapabilities(
-                                capabilities.copyWith(tools: v),
                               ),
                       ),
                     ],
@@ -670,17 +657,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         subtitle: const Text('在聊天页显示此供应商的模型'),
         value: _enabled,
         onChanged: _saving ? null : (value) => setState(() => _enabled = value),
-      ),
-      Card(
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        child: SwitchListTile(
-          title: const Text('启用工具调用'),
-          subtitle: const Text('开启联网搜索后，支持工具调用的模型可按需搜索。'),
-          secondary: const Icon(Icons.extension_outlined),
-          value: _tools,
-          onChanged: _saving ? null : (value) => setState(() => _tools = value),
-        ),
       ),
     ],
   );

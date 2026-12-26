@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:qingxu/features/chat/presentation/search_results.dart';
 import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
@@ -879,7 +881,6 @@ void main() {
     final store = _MemoryStore()
       ..settings = const ApiSettings(
         preferences: ChatPreferences(textScale: 1.1),
-        toolsEnabled: true,
       );
     final chat = ChatController(store, ChatEngine(_Model(), const []));
     addTearDown(chat.dispose);
@@ -932,7 +933,6 @@ void main() {
     expect(await chat.importProfiles([responses, first, duplicate, second]), 3);
     expect(store.settings.profiles, [disabled, responses, first, second]);
     expect(chat.settings.format, ApiFormat.responses);
-    expect(chat.settings.toolsEnabled, isFalse);
     expect(chat.settings.model, 'mock');
     expect(chat.settings.preferences.textScale, 1.1);
     expect(chat.needsOnboarding, isFalse);
@@ -996,7 +996,7 @@ void main() {
   });
 
   test('旧配置重新导入仅补充未记录的能力，不更改旧密钥或启用已停用供应商', () async {
-    const legacy = ModelCapabilities.legacy(tools: false);
+    const legacy = ModelCapabilities.legacy();
     const old = ApiProfile(
       name: '离线',
       baseUrl: ApiSettings.demoUrl,
@@ -1017,7 +1017,7 @@ void main() {
       baseUrl: ApiSettings.demoUrl,
       model: 'c',
       apiKey: '',
-      capabilities: ModelCapabilities(reasoning: true, tools: true),
+      capabilities: ModelCapabilities(reasoning: true),
     );
     final store = _MemoryStore()
       ..settings = const ApiSettings(
@@ -1041,7 +1041,6 @@ void main() {
     );
     expect(store.settings.capabilities.reasoning, isTrue);
     expect(store.settings.useThinking, isTrue);
-    expect(store.settings.canUseTools, isFalse);
     expect(store.settings.apiKey, isEmpty);
     expect((await chat.importModels([old, added, active])).updated, 0);
   });
@@ -2994,6 +2993,26 @@ class _MemoryStore implements ChatStore {
   }
 }
 
+ModelReply? _requestSearch(
+  List<ModelMessage> messages,
+  List<ToolDefinition> tools,
+) {
+  if (messages.last.role != MessageRole.user ||
+      !tools.any((tool) => tool.name == 'web_search')) {
+    return null;
+  }
+  final query = messages.last.text.split('\n').first;
+  return ModelReply('', [
+    ToolCall(
+      'search',
+      'web_search',
+      jsonEncode({
+        'queries': [query],
+      }),
+    ),
+  ]);
+}
+
 class _DelayedSearch implements WebSearchClient {
   bool fail = false;
   int calls = 0;
@@ -3028,6 +3047,8 @@ class _RetryModel implements ModelClient {
     required ChatCancellation cancellation,
     required void Function(String delta) onText,
   }) async {
+    final search = _requestSearch(messages, tools);
+    if (search != null) return search;
     if (++calls == 1) {
       const text = '''今天适合散步。
 ```qingxu
@@ -3054,6 +3075,8 @@ class _Model implements ModelClient {
     required ChatCancellation cancellation,
     required void Function(String delta) onText,
   }) async {
+    final search = _requestSearch(messages, tools);
+    if (search != null) return search;
     lastPrompt = messages.last.text;
     lastMessages = messages;
     const text = '**你好！**';

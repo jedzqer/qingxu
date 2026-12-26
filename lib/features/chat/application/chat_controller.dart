@@ -277,12 +277,7 @@ class ChatController extends ChangeNotifier {
       final provider =
           providers[(item.name, item.format, item.baseUrl, item.apiKey)];
       added.add(
-        provider == null
-            ? item
-            : item.copyWith(
-                enabled: provider.enabled,
-                toolsEnabled: provider.toolsEnabled,
-              ),
+        provider == null ? item : item.copyWith(enabled: provider.enabled),
       );
     }
     if (added.isEmpty && updated == 0) return (added: 0, updated: 0);
@@ -291,7 +286,6 @@ class ChatController extends ChangeNotifier {
         : added.where((item) => item.enabled).firstOrNull;
     final next = _settings.copyWith(
       format: active?.format,
-      toolsEnabled: active?.toolsEnabled,
       capabilities: active?.capabilities ?? capabilities,
       profiles: List.unmodifiable([...profiles, ...added]),
       baseUrl: active?.baseUrl,
@@ -520,9 +514,7 @@ class ChatController extends ChangeNotifier {
     _request = request;
     _generatingId = id;
     _freshImages = null;
-    _searching =
-        !_settings.canUseTools &&
-        shouldSearch(_settings, conversation.messages.lastOrNull);
+    _searching = false;
     _errors.remove(id);
     _reply.clear();
     _putFirst(conversation);

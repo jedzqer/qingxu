@@ -76,12 +76,7 @@ void main() {
       isNull,
     );
   });
-  const configured = ApiSettings(
-    model: 'demo',
-    tavilyApiKey: 'fixture',
-    toolsEnabled: true,
-    capabilities: ModelCapabilities(tools: true),
-  );
+  const configured = ApiSettings(model: 'demo', tavilyApiKey: 'fixture');
   const conversation = [
     ChatMessage(MessageRole.user, '之前的问题'),
     ChatMessage(MessageRole.assistant, '之前的答复'),
@@ -294,11 +289,17 @@ void main() {
         if (settings.canSearch && !settings.canSearchImages)
           const ToolCall('phantom', 'image_search', '{"queries":["山"]}'),
       ]);
-      await generate(
+      final run = generate(
         model,
         search: search,
         settings: settings.copyWith(preferences: prefs),
       );
+      if (settings.canSearch && !settings.canSearchImages) {
+        await expectLater(run, throwsA(isA<ChatException>()));
+        expect(model.requests, hasLength(1));
+      } else {
+        await run;
+      }
       final messages = model.requests.first;
       final prompt = messages.first.text;
       expect(messages.first.role, MessageRole.system);
@@ -329,9 +330,6 @@ void main() {
         if (settings.canSearch) 'web_search',
         if (settings.canSearchImages) 'image_search',
       ]);
-      if (settings.canSearch && !settings.canSearchImages) {
-        expect(model.requests.last.last.text, contains('Unknown tool'));
-      }
     }
     expect(search.queries, isEmpty);
     expect(prefixes[0], prefixes[1]);
@@ -355,7 +353,7 @@ void main() {
     expect(search.queries, isEmpty);
   });
 
-  test('无工具协议关闭图片后不传配图要求，不信任搜索服务多返回的图片', () async {
+  test('关闭图片后不传配图要求，不信任搜索服务多返回的图片', () async {
     final search = _Search()
       ..results = const SearchResults(
         images: [
@@ -365,21 +363,19 @@ void main() {
           ),
         ],
       );
-    final model = _ScriptedModel([]);
+    final model = _ScriptedModel(const [
+      ToolCall('web', 'web_search', '{"queries":["山"]}'),
+    ]);
     await generate(
       model,
-      settings: configured.copyWith(
-        toolsEnabled: false,
-        imageSearchEnabled: false,
-      ),
+      settings: configured.copyWith(imageSearchEnabled: false),
       search: search,
       results: (found) => expect(found.images, isEmpty),
     );
     expect(search.imageRequests, [false]);
-    expect(model.names.single, isEmpty);
     for (final word in ['图片', '配图', 'images', '不应发给模型']) {
       expect(
-        model.requests.single.map((m) => m.text).join(),
+        model.requests.last.map((m) => m.text).join(),
         isNot(contains(word)),
       );
     }
@@ -568,7 +564,7 @@ void main() {
     expect(model.requests, isEmpty);
   });
 
-  test('仅服务端明确拒绝上下文时重试一次，重试不再次搜索', () async {
+  test('仅服务端明确拒绝上下文时重试一次，重试期间不直接搜索', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final requests = <List>[];
@@ -586,7 +582,6 @@ void main() {
         .generate(
           settings: configured.copyWith(
             baseUrl: 'http://127.0.0.1:${server.port}/v1',
-            toolsEnabled: false,
           ),
           history: conversation,
           cancellation: ChatCancellation(),
@@ -596,7 +591,7 @@ void main() {
     await expectLater(run, throwsA(isA<ContextOverflow>()));
     expect(requests.map((r) => r.length), [4, 2]);
     expect(requests.last.last, requests.first.last);
-    expect(search.queries, ['本轮问题']);
+    expect(search.queries, isEmpty);
   });
 
   test('关闭、未配密钥、离线、仅发附件或不是本轮用户输入时跳过联网搜索', () {
@@ -620,169 +615,165 @@ void main() {
     }
   });
 
-  test('空结果明确提示无网页、无配图，搜索失败时终止生成', () async {
-    final model = _RecordingModel();
+  test('服务商拒绝工具调用时直接报错，不重试或搜索', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map>[];
+    server.listen((request) async {
+      requests.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+      request.response.statusCode = 400;
+      request.response.write('{"error":{"message":"tools unsupported"}}');
+      await request.response.close();
+    });
     final search = _Search();
-    final engine = ChatEngine(model, const [], search: search);
-    Future<void> run() => engine.generate(
-      settings: const ApiSettings(model: 'demo', tavilyApiKey: 'fixture'),
-      history: const [ChatMessage(MessageRole.user, '检索测试')],
-      cancellation: ChatCancellation(),
-      onText: (_) {},
-      onToolActivity: (_) {},
+    await expectLater(
+      ChatEngine(const OpenAiChatClient(), const [], search: search).generate(
+        settings: configured.copyWith(
+          baseUrl: 'http://127.0.0.1:${server.port}/v1',
+        ),
+        history: conversation,
+        cancellation: ChatCancellation(),
+        onText: (_) => fail('不应输出'),
+        onToolActivity: (_) {},
+      ),
+      throwsA(
+        isA<ChatException>().having(
+          (e) => e.toString(),
+          '错误',
+          contains('不支持工具调用'),
+        ),
+      ),
     );
-    await run();
-    final prompt = model.requests.single.first.text;
-    final context = model.requests.single.last.text;
-    expect(context, contains('未找到可用网页'));
-    expect(context, contains('没有可用图片'));
-    search.results = const SearchResults(
-      sources: [SearchSource(title: '网页', url: 'https://example.org/')],
-    );
-    await run();
-    expect(model.requests.last.first.text, prompt);
-    expect(model.requests.last.last.text, isNot(contains('未找到可用网页')));
-    search.error = const ChatException('联网搜索超时');
-    await expectLater(run(), throwsA(same(search.error)));
-    expect(model.requests, hasLength(2));
+    expect(requests.single['tools'], isNotEmpty);
+    expect(search.queries, isEmpty);
   });
 
-  for (final useTools in [false, true]) {
-    test('重启后原样续接图文搜索、推理和混合附件，工具模式 $useTools', () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-      final requests = <Map<String, dynamic>>[];
-      server.listen((request) async {
-        requests.add(jsonDecode(await utf8.decoder.bind(request).join()));
-        request.response.headers.contentType = ContentType.json;
-        request.response.write(
-          jsonEncode({
-            'choices': [
-              {
-                'message': {
-                  'reasoning_content': 'reason-${requests.length}',
-                  if (useTools && requests.length == 1)
-                    'tool_calls': [
-                      {
-                        'id': 'lookup',
-                        'type': 'function',
-                        'function': {
-                          'name': 'web_search',
-                          'arguments':
-                              '{"queries":["lake"],"include_images":true}',
-                        },
+  test('重启后原样续接图文搜索、推理和混合附件', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map<String, dynamic>>[];
+    server.listen((request) async {
+      requests.add(jsonDecode(await utf8.decoder.bind(request).join()));
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'reasoning_content': 'reason-${requests.length}',
+                if (requests.length == 1)
+                  'tool_calls': [
+                    {
+                      'id': 'lookup',
+                      'type': 'function',
+                      'function': {
+                        'name': 'web_search',
+                        'arguments':
+                            '{"queries":["lake"],"include_images":true}',
                       },
-                    ]
-                  else
-                    'content': 'done',
-                },
+                    },
+                  ]
+                else
+                  'content': 'done',
               },
-            ],
-          }),
-        );
-        await request.response.close();
-      });
-      final settings = configured.copyWith(
-        baseUrl: 'http://127.0.0.1:${server.port}/v1',
-        toolsEnabled: useTools,
-        capabilities: const ModelCapabilities(tools: true, vision: true),
+            },
+          ],
+        }),
       );
-      final search = _Search()
-        ..results = const SearchResults(
-          sources: [
-            SearchSource(
-              title: '介绍',
-              url: 'https://example.org/page',
-              content: '旧网页摘要',
-            ),
-          ],
-          images: [
-            SearchImage(url: 'https://example.org/a.jpg', description: '湖畔石桥'),
-          ],
-        );
-      final question = ChatMessage(
-        MessageRole.user,
-        '介绍石桥',
-        createdAt: '2026-12-26T02:45:00Z',
-        timeContextOffsetMinutes: 480,
-        attachments: [
-          ChatAttachment(
-            name: 'notes.txt',
-            mimeType: 'text/plain',
-            bytes: utf8.encode('旧文件内容'),
-          ),
-          ChatAttachment(
-            name: 'pic.jpg',
-            mimeType: 'image/jpeg',
-            bytes: Uint8List.fromList([255, 216, 255, 1]),
-          ),
-          ChatAttachment(
-            name: 'map.pdf',
-            mimeType: 'application/pdf',
-            bytes: utf8.encode('%PDF-test'),
+      await request.response.close();
+    });
+    final settings = configured.copyWith(
+      baseUrl: 'http://127.0.0.1:${server.port}/v1',
+      capabilities: const ModelCapabilities(vision: true),
+    );
+    final search = _Search()
+      ..results = const SearchResults(
+        sources: [
+          SearchSource(
+            title: '介绍',
+            url: 'https://example.org/page',
+            content: '旧网页摘要',
           ),
         ],
+        images: [
+          SearchImage(url: 'https://example.org/a.jpg', description: '湖畔石桥'),
+        ],
       );
-      ModelTurn? turn;
-      SearchResults? found;
-      Future<void> run(ApiSettings api, List<ChatMessage> history) =>
-          ChatEngine(
-            const OpenAiChatClient(),
-            const [],
-            search: search,
-          ).generate(
-            settings: api,
-            history: history,
-            conversationId: 'same',
-            attachments: history.last.attachments,
-            cancellation: ChatCancellation(),
-            onText: (_) {},
-            onToolActivity: (_) {},
-            onCompleted: (_, value) => turn = value,
-            onSearchResults: (value) => found = value,
-          );
-      await run(settings, [question]);
-      final first = requests.last;
-      final next = reloadAndContinue([
-        question,
-        ChatMessage(
-          MessageRole.assistant,
-          'done',
-          modelTurn: turn,
-          search: found,
+    final question = ChatMessage(
+      MessageRole.user,
+      '介绍石桥',
+      createdAt: '2026-12-26T02:45:00Z',
+      timeContextOffsetMinutes: 480,
+      attachments: [
+        ChatAttachment(
+          name: 'notes.txt',
+          mimeType: 'text/plain',
+          bytes: utf8.encode('旧文件内容'),
         ),
-      ]);
-      search.results = const SearchResults();
-      await run(settings, next);
-      expect(search.queries, useTools ? ['lake'] : ['介绍石桥', '继续']);
-      final follow = requests.last;
-      expect(follow['tools'], first['tools']);
-      expect(follow['prompt_cache_key'], first['prompt_cache_key']);
-      final input = follow['messages'] as List;
-      expect(input.take(first['messages'].length), first['messages']);
-      expect(
-        input[input.length - 2]['reasoning_content'],
-        useTools ? 'reason-2' : 'reason-1',
-      );
-      final encoded = jsonEncode(input);
-      for (final value in ['旧网页摘要', '湖畔石桥', '旧文件内容', '消息时间：']) {
-        expect(value.allMatches(encoded), hasLength(1));
-      }
-      expect(encoded, isNot(contains('本会话图片复用')));
-      expect(encoded, isNot(contains('a.jpg')));
-      await run(settings.copyWith(apiKey: 'other'), next);
-      final isolated = jsonEncode(requests.last['messages']);
-      for (final value in [
-        '旧网页摘要',
-        '旧文件内容',
-        'reason-1',
-        'tool_calls',
-        'base64,',
-      ]) {
-        expect(isolated, isNot(contains(value)));
-      }
-    });
-  }
+        ChatAttachment(
+          name: 'pic.jpg',
+          mimeType: 'image/jpeg',
+          bytes: Uint8List.fromList([255, 216, 255, 1]),
+        ),
+        ChatAttachment(
+          name: 'map.pdf',
+          mimeType: 'application/pdf',
+          bytes: utf8.encode('%PDF-test'),
+        ),
+      ],
+    );
+    ModelTurn? turn;
+    SearchResults? found;
+    Future<void> run(ApiSettings api, List<ChatMessage> history) =>
+        ChatEngine(const OpenAiChatClient(), const [], search: search).generate(
+          settings: api,
+          history: history,
+          conversationId: 'same',
+          attachments: history.last.attachments,
+          cancellation: ChatCancellation(),
+          onText: (_) {},
+          onToolActivity: (_) {},
+          onCompleted: (_, value) => turn = value,
+          onSearchResults: (value) => found = value,
+        );
+    await run(settings, [question]);
+    final first = requests.last;
+    final next = reloadAndContinue([
+      question,
+      ChatMessage(
+        MessageRole.assistant,
+        'done',
+        modelTurn: turn,
+        search: found,
+      ),
+    ]);
+    search.results = const SearchResults();
+    await run(settings, next);
+    expect(search.queries, ['lake']);
+    final follow = requests.last;
+    expect(follow['tools'], first['tools']);
+    expect(follow['prompt_cache_key'], first['prompt_cache_key']);
+    final input = follow['messages'] as List;
+    expect(input.take(first['messages'].length), first['messages']);
+    expect(input[input.length - 2]['reasoning_content'], 'reason-2');
+    final encoded = jsonEncode(input);
+    for (final value in ['旧网页摘要', '湖畔石桥', '旧文件内容', '消息时间：']) {
+      expect(value.allMatches(encoded), hasLength(1));
+    }
+    expect(encoded, isNot(contains('本会话图片复用')));
+    expect(encoded, isNot(contains('a.jpg')));
+    await run(settings.copyWith(apiKey: 'other'), next);
+    final isolated = jsonEncode(requests.last['messages']);
+    for (final value in [
+      '旧网页摘要',
+      '旧文件内容',
+      'reason-1',
+      'tool_calls',
+      'base64,',
+    ]) {
+      expect(isolated, isNot(contains(value)));
+    }
+  });
 
   test('历史缺失、损坏和不支持的附件不妨碍其余文件，轮数限制仍生效', () async {
     final history = [
@@ -828,71 +819,28 @@ void main() {
   });
 
   for (final format in ApiFormat.values) {
-    test('$format 不开启工具也能检索，仅向搜索服务发送本轮文字，图片按编号引用', () async {
-      const results = SearchResults(
-        sources: [
-          SearchSource(
-            title: '景区',
-            url: 'https://example.org/',
-            content: '开放时间',
-          ),
-        ],
-        images: [
-          SearchImage(url: 'https://example.org/image.jpg', description: '山景'),
-        ],
+    test('$format 模型直接回答时不把提问交给搜索服务', () async {
+      final model = _ScriptedModel([]);
+      final search = _Search();
+      await generate(
+        model,
+        settings: configured.copyWith(format: format),
+        search: search,
+        results: (_) => fail('不应有搜索结果'),
       );
-      final model = _RecordingModel();
-      final search = _Search()..results = results;
-      final events = <Object>[];
-      await ChatEngine(model, const [], search: search).generate(
-        settings: ApiSettings(
-          model: 'demo',
-          format: format,
-          tavilyApiKey: 'fixture',
-        ),
-        history: const [
-          ChatMessage(MessageRole.user, '历史内容'),
-          ChatMessage(
-            MessageRole.assistant,
-            '```qingxu\n{"type":"image","id":1,"caption":"旧图"}\n```',
-            search: results,
-          ),
-          ChatMessage(MessageRole.user, ' 查询景区 '),
-        ],
-        attachments: [
-          ChatAttachment(
-            name: '备注.txt',
-            mimeType: 'text/plain',
-            bytes: utf8.encode('附件内容'),
-          ),
-        ],
-        cancellation: ChatCancellation(),
-        onText: events.add,
-        onSearchResults: events.add,
-        onToolActivity: (_) => fail('联网搜索无需模型调用工具'),
-      );
-      expect(search.queries, ['查询景区']);
-      expect(events, hasLength(2));
-      expect(events.last, '完成');
-      expect(events.first, isA<SearchResults>());
-      expect((events.first as SearchResults).imageOffset, 1);
+      expect(model.names.single, ['web_search', 'image_search']);
+      expect(search.queries, isEmpty);
       final messages = model.requests.single;
       final prompt = messages.first.text;
       expect(prompt, contains('图文混排'));
-      expect(prompt, isNot(contains('web_search')));
-      expect(prompt, isNot(contains('附件内容')));
+      expect(prompt, contains('web_search'));
       expect(prompt, contains('[1]'));
       expect(prompt, contains('![图注](image://1)'));
       expect(prompt, isNot(contains('<img')));
       expect(messages.first.text, isNot(contains('开放时间')));
       expect(messages.last.text, isNot(contains('图文混排')));
-      expect(messages[2].text, contains('旧图'));
+      expect(messages.last.text, '本轮问题');
       expect(messages[2].text, isNot(contains('qingxu')));
-      final turn = messages.last;
-      expect(turn.role, MessageRole.user);
-      expect(turn.text, contains('附件内容'));
-      expect(turn.text, contains('开放时间'));
-      expect(turn.text, contains('山景'));
       for (final message in messages) {
         expect(message.text, isNot(contains('fixture')));
         expect(message.text, isNot(contains('image.jpg')));
@@ -1012,7 +960,7 @@ void main() {
       }
     });
 
-    test('$format 能力和授权同时满足才请求思考与工具，思考不进入正文', () async {
+    test('$format 始终提供已注册工具，按配置请求思考，思考不进入正文', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final bodies = <Map<String, dynamic>>[];
@@ -1045,7 +993,6 @@ void main() {
                 ? 'deepseek-v4-pro'
                 : 'mock',
             format: format,
-            toolsEnabled: enabled,
             capabilities: ModelCapabilities(
               reasoning: supports,
               thinkingEnabled: enabled,
@@ -1053,7 +1000,6 @@ void main() {
                   ? const [ThinkingEffort.low, ThinkingEffort.high]
                   : const [],
               effort: custom ? ThinkingEffort.low : null,
-              tools: supports,
             ),
             preferences: const ChatPreferences(temperature: 0.5),
           ),
@@ -1065,7 +1011,7 @@ void main() {
         final body = bodies.last;
         expect(received.toString(), '你好');
         final active = enabled && supports;
-        expect(body.containsKey('tools'), active);
+        expect(body.containsKey('tools'), isTrue);
         final config = (body['generationConfig'] ?? body) as Map;
         expect(config['temperature'], active ? null : 0.5);
         if (custom) {
@@ -1333,8 +1279,6 @@ void main() {
         settings: ApiSettings(
           baseUrl: 'http://127.0.0.1:${server.port}/v1',
           model: 'mock',
-          toolsEnabled: true,
-          capabilities: const ModelCapabilities(tools: true),
           preferences: const ChatPreferences(
             contextTurns: 1,
             renderHtml: true,
@@ -1382,7 +1326,7 @@ void main() {
     },
   );
 
-  test('DeepSeek 逐轮回传推理与工具结果，跨账户和关闭工具后隔离，仅累计最终用量', () async {
+  test('DeepSeek 逐轮回传推理与工具结果，跨账户和模型隔离，仅累计最终用量', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final requests = <Map>[];
@@ -1424,8 +1368,7 @@ void main() {
     final settings = ApiSettings(
       baseUrl: 'http://127.0.0.1:${server.port}/v1',
       model: 'deepseek-reasoner',
-      toolsEnabled: true,
-      capabilities: const ModelCapabilities(tools: true, reasoning: true),
+      capabilities: const ModelCapabilities(reasoning: true),
     );
     final engine = ChatEngine(const OpenAiChatClient(), const [PingTool()]);
     final history = [const ChatMessage(MessageRole.user, '测试连接')];
@@ -1465,7 +1408,6 @@ void main() {
     for (final other in [
       settings.copyWith(apiKey: 'fixture'),
       settings.copyWith(model: 'other'),
-      settings.copyWith(toolsEnabled: false),
     ]) {
       await run(other);
       final plain = requests.last['messages'] as List;

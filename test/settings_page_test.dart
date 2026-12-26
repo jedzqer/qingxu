@@ -316,8 +316,8 @@ void main() {
     await tap(tester, find.text('填入离线测试地址（无需密钥）'));
     await tester.ensureVisible(find.text('获取模型列表'));
     await tester.pumpAndSettle();
-    await tap(tester, find.text('工具调用'));
-    await tap(tester, find.text('启用工具调用'));
+    expect(find.text('工具调用'), findsNothing);
+    expect(find.text('启用工具调用'), findsNothing);
     await tap(tester, find.text('保存设置'));
     expect(store.settings.preferences.customPrompt, '简明回答');
     expect(find.text('mock'), findsOneWidget);
@@ -330,11 +330,9 @@ void main() {
     expect(store.settings.preferences.customPrompt, isEmpty);
     expect(store.settings.preferences.contextTurns, 0);
     expect(store.settings.baseUrl, ApiSettings.demoUrl);
-    expect(store.settings.toolsEnabled, isTrue);
-    expect(store.settings.canUseTools, isTrue);
   });
 
-  testWidgets('同一供应商内按模型保存视觉、思考和工具能力，切换后仅作用于选中模型', (tester) async {
+  testWidgets('同一供应商内按模型保存视觉和思考能力，切换后仅作用于选中模型', (tester) async {
     final store = await mount(tester, width: 320);
     await tap(tester, find.text('模型设置'));
     expect(find.byType(TextFormField), findsNothing);
@@ -347,8 +345,6 @@ void main() {
     await tap(tester, find.text('视觉'));
     await tap(tester, find.text('beta'));
     await tap(tester, find.text('思考'));
-    await tap(tester, find.text('工具调用'));
-    await tap(tester, find.text('启用工具调用'));
     await tap(tester, find.text('Low'));
     await tap(tester, find.text('High'));
     await tap(tester, find.text('Max'));
@@ -358,7 +354,6 @@ void main() {
     expect(store.settings.profiles, hasLength(2));
     expect(store.settings.model, 'alpha');
     expect(store.settings.capabilities.vision, isTrue);
-    expect(store.settings.canUseTools, isFalse);
     expect(store.settings.useThinking, isFalse);
     await tap(tester, find.byType(BackButton));
     await tap(tester, find.byType(BackButton));
@@ -374,7 +369,6 @@ void main() {
       ThinkingEffort.max,
     ]);
     expect(store.settings.capabilities.vision, isFalse);
-    expect(store.settings.canUseTools, isTrue);
     expect(store.settings.useThinking, isTrue);
   });
 
@@ -423,7 +417,6 @@ void main() {
               contextLength: 12000,
               maxOutputTokens: 4096,
               reasoning: true,
-              tools: true,
             ),
             'other': ModelCapabilities(vision: true),
           },
@@ -464,9 +457,7 @@ void main() {
     expect(model.maxOutputTokens, isNull);
     expect(model.maxInputTokens, 6400);
     expect(model.reasoning, isTrue);
-    expect(model.tools, isTrue);
     expect(store.settings.useThinking, isTrue);
-    expect(store.settings.canUseTools, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -571,7 +562,6 @@ void main() {
       'mock-vision',
       'mock-reasoning',
     ]);
-    expect(models.first.capabilities.tools, isFalse);
     expect(models[1].capabilities.vision, isTrue);
     expect(models.last.capabilities.reasoning, isTrue);
     expect(models.last.capabilities.thinkingEnabled, isTrue);
@@ -703,7 +693,6 @@ void main() {
               capabilities: const ModelCapabilities(
                 vision: true,
                 reasoning: true,
-                tools: true,
               ),
             ),
         ],

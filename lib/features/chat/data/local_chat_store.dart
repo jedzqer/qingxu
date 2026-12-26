@@ -55,7 +55,6 @@ class LocalChatStore implements ChatStore {
       baseUrl: json['baseUrl'] as String,
       model: json['model'] as String,
       apiKey: json['apiKey'] as String,
-      toolsEnabled: json['toolsEnabled'] as bool? ?? false,
       tavilyApiKey: json['tavilyApiKey'] as String? ?? '',
       searchEnabled: json['searchEnabled'] != false,
       imageSearchEnabled: json['imageSearchEnabled'] != false,
@@ -80,7 +79,6 @@ class LocalChatStore implements ChatStore {
             model: profile['model'] as String,
             apiKey: profile['apiKey'] as String,
             enabled: profile['enabled'] != false,
-            toolsEnabled: profile['toolsEnabled'] == true,
             capabilities: _readCapabilities(profile),
             format: _format(profile['format']),
           ),
@@ -99,7 +97,6 @@ class LocalChatStore implements ChatStore {
       'baseUrl': settings.baseUrl,
       'model': settings.model,
       'apiKey': settings.apiKey,
-      'toolsEnabled': settings.toolsEnabled,
       if (settings.hasSearchKey) 'tavilyApiKey': settings.tavilyApiKey,
       'searchEnabled': settings.searchEnabled,
       'imageSearchEnabled': settings.imageSearchEnabled,
@@ -116,7 +113,6 @@ class LocalChatStore implements ChatStore {
             'model': profile.model,
             'apiKey': profile.apiKey,
             'enabled': profile.enabled,
-            'toolsEnabled': profile.toolsEnabled,
             if (!profile.capabilities.legacy)
               'capabilities': _encodeCapabilities(profile.capabilities),
             'format': profile.format.name,
@@ -129,8 +125,7 @@ class LocalChatStore implements ChatStore {
   ModelCapabilities _readCapabilities(Map model) {
     final flags = model['capabilities'];
     if (flags is! Map) {
-      // Older releases only offered a single explicit tool opt-in.
-      return ModelCapabilities.legacy(tools: model['toolsEnabled'] == true);
+      return const ModelCapabilities.legacy();
     }
     return ModelCapabilities(
       contextLength: ModelCapabilities.tokenLimit(flags['contextLength']),
@@ -149,7 +144,6 @@ class LocalChatStore implements ChatStore {
         'effort',
       }),
       vision: flags['vision'] == true,
-      tools: flags['tools'] == true,
       reasoning: flags['reasoning'] == true,
       thinkingEnabled: flags['thinkingEnabled'] != false,
       manualEfforts: flags['manualEfforts'] == true,
@@ -164,7 +158,6 @@ class LocalChatStore implements ChatStore {
     'maxInputTokens': ?value.maxInputTokens,
     'maxOutputTokens': ?value.maxOutputTokens,
     'vision': value.vision,
-    'tools': value.tools,
     'reasoning': value.reasoning,
     'thinkingEnabled': value.thinkingEnabled,
     if (value.manualEfforts) 'manualEfforts': true,

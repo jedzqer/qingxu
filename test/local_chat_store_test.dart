@@ -78,7 +78,6 @@ void main() {
     });
     final store = LocalChatStore();
     final old = await store.readSettings();
-    expect(old.canUseTools, isTrue);
     expect(old.hasSearchKey, isFalse);
     expect(old.searchEnabled, isTrue);
     expect(old.imageSearchEnabled, isTrue);
@@ -109,8 +108,6 @@ void main() {
             model: 'demo',
             apiKey: '',
             format: ApiFormat.gemini,
-            capabilities: ModelCapabilities(tools: true),
-            toolsEnabled: true,
             enabled: false,
           ),
         ],
@@ -145,14 +142,10 @@ void main() {
     expect(saved.profiles.single.enabled, isFalse);
     expect(saved.baseUrl, ApiSettings.demoUrl);
     expect(saved.model, 'mock');
-    expect(saved.toolsEnabled, isTrue);
-    expect(saved.canUseTools, isFalse);
     expect(saved.useThinking, isTrue);
     expect(saved.capabilities.vision, isTrue);
     expect(saved.capabilities.legacy, isFalse);
     expect(saved.profiles.single.capabilities.vision, isFalse);
-    expect(saved.profiles.single.capabilities.tools, isTrue);
-    expect(saved.profiles.single.toolsEnabled, isTrue);
     final preferences = saved.preferences;
     expect(preferences.theme, AppTheme.dark);
     expect(preferences.accent, AppAccent.rose);
