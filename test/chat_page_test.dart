@@ -48,6 +48,42 @@ void main() {
     return (chat, store);
   }
 
+  testWidgets('长短消息混排时回到顶部保留实测滚动范围', (tester) async {
+    final (chat, _) = await mount(
+      tester,
+      width: 960,
+      history: [
+        Conversation(
+          id: 'mixed',
+          messages: [
+            for (var i = 0; i < 12; i++) ...[
+              const ChatMessage(MessageRole.user, '短消息'),
+              ChatMessage(MessageRole.assistant, '长回复' * (i.isEven ? 120 : 40)),
+            ],
+          ],
+        ),
+      ],
+    );
+    chat.select('mixed');
+    await tester.pumpAndSettle();
+    final scroll = tester
+        .widget<ListView>(find.byType(ListView))
+        .controller!
+        .position;
+    for (var i = 0; i < 100 && scroll.extentAfter > 0; i++) {
+      scroll.jumpTo((scroll.pixels + 350).clamp(0, scroll.maxScrollExtent));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(scroll.extentAfter, 0);
+    final measured = scroll.maxScrollExtent;
+    expect(measured, greaterThan(700));
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(scroll.maxScrollExtent, closeTo(measured, 1));
+    expect(scroll.pixels, 0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   for (final width in [390.0, 960.0]) {
     testWidgets('宽度 $width 首帧可输入，加载完成后保留焦点和组词', (tester) async {
       tester.view.devicePixelRatio = 1;

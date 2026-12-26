@@ -84,7 +84,7 @@ class ThreadView extends StatelessWidget {
           textScaler: _MessageScaler(media.textScaler, preferences.textScale),
         ),
         child: _ReplyStartScroll(
-          messageCount: messages.length,
+          messages: messages,
           generating: chat.generatingHere && !chat.stopping,
           count: count,
           itemBuilder: (context, index) {
@@ -146,13 +146,14 @@ class ThreadView extends StatelessWidget {
 // The surrounding conversation key gives each thread its own scroll state.
 class _ReplyStartScroll extends StatefulWidget {
   const _ReplyStartScroll({
-    required this.messageCount,
+    required this.messages,
     required this.generating,
     required this.count,
     required this.itemBuilder,
   });
 
-  final int messageCount;
+  final List<ChatMessage> messages;
+  int get messageCount => messages.length;
   final bool generating;
   final int count;
   final IndexedWidgetBuilder itemBuilder;
@@ -166,6 +167,8 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   GlobalKey? _prompt;
   int? _promptIndex;
   double? _promptHeight;
+  final _heights = <int, double>{};
+  Object? _layout;
 
   @override
   void initState() {
@@ -176,6 +179,14 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   @override
   void didUpdateWidget(_ReplyStartScroll oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.messages != oldWidget.messages) {
+      _heights.removeWhere(
+        (i, _) =>
+            i >= widget.messageCount ||
+            i >= oldWidget.messageCount ||
+            widget.messages[i] != oldWidget.messages[i],
+      );
+    }
     // A retry reuses the existing prompt. Leave its reading position alone.
     if (widget.generating &&
         !oldWidget.generating &&
@@ -236,33 +247,69 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final replyIndex = _promptHeight == null ? null : _promptIndex! + 1;
-      return ListView.builder(
+      final layout = (
+        constraints.biggest,
+        MediaQuery.textScalerOf(context),
+        replyIndex,
+      );
+      if (_layout != layout) {
+        _heights.clear();
+        _layout = layout;
+      }
+      final end = replyIndex ?? widget.count;
+      final height = constraints.maxHeight;
+      final reserved = replyIndex == null
+          ? 0.0
+          : (height - _promptHeight!.clamp(0.0, height * .25) - 24).clamp(
+              0.0,
+              height,
+            );
+      final list = ListView.custom(
         controller: _controller,
         primary: false,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-        itemCount: (replyIndex ?? widget.count) + 1,
-        itemBuilder: (context, index) {
-          if (index == replyIndex) {
-            final height = constraints.maxHeight;
-            final visible = _promptHeight!.clamp(0.0, height * .25);
-            return ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: (height - visible - 24).clamp(0.0, height),
-              ),
-              child: Column(
-                children: [
-                  for (var i = index; i <= widget.count; i++)
-                    widget.itemBuilder(context, i),
-                ],
+        childrenDelegate: _ThreadDelegate(
+          _heights,
+          widget.messages,
+          end,
+          reserved,
+          (context, index) {
+            return _Measure(
+              (height) => _heights[index] = height,
+              child: Builder(
+                builder: (context) {
+                  if (index == replyIndex) {
+                    return ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: reserved),
+                      child: Column(
+                        children: [
+                          for (var i = index; i <= widget.count; i++)
+                            widget.itemBuilder(context, i),
+                        ],
+                      ),
+                    );
+                  }
+                  final item = widget.itemBuilder(context, index);
+                  return index == _promptIndex
+                      ? KeyedSubtree(key: _prompt, child: item)
+                      : item;
+                },
               ),
             );
-          }
-          final item = widget.itemBuilder(context, index);
-          return index == _promptIndex
-              ? KeyedSubtree(key: _prompt, child: item)
-              : item;
-        },
+          },
+        ),
+      );
+      final behavior = ScrollConfiguration.of(context);
+      if (behavior.getPlatform(context) != TargetPlatform.windows) return list;
+      return _ThreadBar(
+        controller: _controller,
+        thumbColor: Theme.of(context).colorScheme.onSurface
+            .withValues(alpha: .42),
+        child: ScrollConfiguration(
+          behavior: behavior.copyWith(scrollbars: false),
+          child: list,
+        ),
       );
     },
   );
@@ -270,6 +317,142 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   @override
   void dispose() {
     _controller.dispose();
+    super.dispose();
+  }
+}
+
+class _ThreadDelegate extends SliverChildBuilderDelegate {
+  _ThreadDelegate(
+    this.heights,
+    this.messages,
+    this.end,
+    this.reserved,
+    IndexedWidgetBuilder builder,
+  ) : super(builder, childCount: end + 1);
+  final Map<int, double> heights;
+  final List<ChatMessage> messages;
+  final int end;
+  final double reserved;
+
+  @override
+  double estimateMaxScrollOffset(
+    int firstIndex,
+    int lastIndex,
+    double leadingScrollOffset,
+    double trailingScrollOffset,
+  ) {
+    // Keep the measured prefix. The final status row is usually empty.
+    var total = trailingScrollOffset;
+    for (var i = lastIndex + 1; i <= end; i++) {
+      if (i == end) return total + (heights[i] ?? reserved);
+      total +=
+          heights[i] ??
+          (i < messages.length
+              ? 64 + 22 * (messages[i].text.length / 40).ceilToDouble()
+              : 0.0);
+    }
+    return total;
+  }
+}
+
+class _Measure extends SingleChildRenderObjectWidget {
+  const _Measure(this.report, {required super.child});
+  final ValueChanged<double> report;
+  @override
+  _MeasureBox createRenderObject(BuildContext context) => _MeasureBox(report);
+  @override
+  void updateRenderObject(BuildContext context, _MeasureBox renderObject) {
+    renderObject.report = report;
+  }
+}
+
+class _MeasureBox extends RenderProxyBox {
+  _MeasureBox(this.report);
+  ValueChanged<double> report;
+  @override
+  void performLayout() {
+    super.performLayout();
+    report(size.height);
+  }
+}
+
+class _ThreadBar extends RawScrollbar {
+  const _ThreadBar({
+    required super.controller,
+    required super.thumbColor,
+    required super.child,
+  }) : super(radius: const Radius.circular(8), thickness: 8, interactive: true);
+  @override
+  RawScrollbarState<_ThreadBar> createState() => _ThreadBarState();
+}
+
+class _ThreadBarState extends RawScrollbarState<_ThreadBar> {
+  late final _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 140),
+  )..addListener(_paint);
+  double _from = 0;
+  double _to = 0;
+  bool _dragging = false;
+  double get _extent =>
+      _from + (_to - _from) * Curves.easeOut.transform(_motion.value);
+  void _paint() {
+    final controller = widget.controller!;
+    if (!controller.hasClients) return;
+    final p = controller.position;
+    scrollbarPainter.update(
+      p.copyWith(maxScrollExtent: _extent < p.pixels ? p.pixels : _extent),
+      p.axisDirection,
+    );
+  }
+
+  bool _update(ScrollMetricsNotification n) {
+    if (n.depth != 0) return false;
+    final next = n.metrics.maxScrollExtent;
+    if (_to == next) return false;
+    _from = _extent;
+    _to = next;
+    if (_dragging ||
+        MediaQuery.disableAnimationsOf(context) ||
+        next <= 0 ||
+        _from <= 0) {
+      _motion.stop();
+      _from = next;
+    } else {
+      _motion.forward(from: 0);
+    }
+    return false;
+  }
+
+  @override
+  void handleThumbPressStart(Offset localPosition) {
+    _dragging = true;
+    _motion.stop();
+    _from = _to;
+    super.handleThumbPressStart(localPosition);
+  }
+
+  @override
+  void handleThumbPressEnd(Offset localPosition, Velocity velocity) {
+    _dragging = false;
+    super.handleThumbPressEnd(localPosition, velocity);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: _update,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.depth == 0 && _motion.isAnimating) _paint();
+            return false;
+          },
+          child: super.build(context),
+        ),
+      );
+  @override
+  void dispose() {
+    _motion.dispose();
     super.dispose();
   }
 }
