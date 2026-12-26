@@ -421,7 +421,7 @@ class ChatController extends ChangeNotifier {
         return false;
       }
       final labels = indices.map((index) => question.options[index]);
-      lines.add('${question.title} ${labels.join('、')}');
+      lines.add('${i + 1}. ${labels.join('、')}');
     }
     return _send(
       lines.join('\n'),

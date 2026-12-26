@@ -1940,6 +1940,20 @@ https://example.org/news
     await tester.pumpAndSettle();
   });
 
+  testWidgets('提交选择只发送原题号和答案，每题一行', (tester) async {
+    final (chat, store) = await mount(tester);
+    await showSample(tester, chat);
+    await tester.ensureVisible(find.text('可只选一部分，也可以直接发消息'));
+    await tester.pumpAndSettle();
+    for (final label in ['下午', '看日落', '拍照', '提交选择']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+    }
+    expect(store.history.single.messages.last.text, '1. 下午\n2. 拍照、看日落');
+    chat.stop();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('可只提交一组多选，保留草稿和已提交的选项', (tester) async {
     final (chat, store) = await mount(tester);
     await showSample(tester, chat);
@@ -1953,7 +1967,7 @@ https://example.org/news
     await tester.tap(find.text('提交选择'));
     await tester.pump();
     final sent = store.history.single.messages.last;
-    expect(sent.text, '沿途想做什么？ 拍照、看日落');
+    expect(sent.text, '2. 拍照、看日落');
     expect(sent.answer!.selections, [
       <int>[],
       [0, 2],
@@ -2242,7 +2256,7 @@ https://example.org/news
     await tester.pumpAndSettle();
     await tester.tap(find.text('提交选择'));
     await tester.pump();
-    expect(store.history.single.messages.last.text, '如何出行？ 步行');
+    expect(store.history.single.messages.last.text, '1. 步行');
     chat.stop();
     await tester.pumpAndSettle();
   });
