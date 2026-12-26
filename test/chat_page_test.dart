@@ -47,6 +47,45 @@ void main() {
     return (chat, store);
   }
 
+  for (final width in [390.0, 960.0]) {
+    testWidgets('宽度 $width 首帧可输入，加载完成后保留焦点和组词', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 844);
+      addTearDown(tester.view.reset);
+      final store = _MemoryStore()
+        ..settings = const ApiSettings(
+          baseUrl: ApiSettings.demoUrl,
+          model: 'mock',
+        );
+      final chat = ChatController(
+        store,
+        ChatEngine(const OpenAiChatClient(), const []),
+      );
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(QingxuApp(chat: chat));
+      final field = find.byType(TextField);
+      expect(field.hitTestable(), findsOneWidget);
+      await tester.showKeyboard(field);
+      const draft = TextEditingValue(
+        text: '早上hao',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 2, end: 5),
+      );
+      tester.testTextInput.updateEditingValue(draft);
+      await tester.pump();
+      final send = find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded);
+      expect(tester.widget<IconButton>(send).onPressed, isNull);
+      final rect = tester.getRect(field);
+      await chat.load();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(field), rect);
+      final input = tester.widget<TextField>(field);
+      expect(input.focusNode!.hasFocus, isTrue);
+      expect(input.controller!.value, draft);
+      expect(tester.widget<IconButton>(send).onPressed, isNotNull);
+    });
+  }
+
   test('按本地时间切换问候语', () {
     expect([0, 5, 11, 14, 18, 23].map(greetingForHour), [
       '夜深了',

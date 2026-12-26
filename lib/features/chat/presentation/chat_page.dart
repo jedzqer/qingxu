@@ -451,14 +451,7 @@ class _ChatPageState extends State<ChatPage> {
     return ListenableBuilder(
       listenable: _chat,
       builder: (context, _) {
-        if (_chat.loading) {
-          return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(semanticsLabel: '正在读取本地数据'),
-            ),
-          );
-        }
-        if (_chat.loadFailed) {
+        if (_chat.loadFailed && !_chat.loading) {
           return Scaffold(
             body: Center(
               child: Column(
@@ -478,24 +471,26 @@ class _ChatPageState extends State<ChatPage> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 800;
-            final sidebar = ConversationSidebar(
-              chat: _chat,
-              onSelect: _select,
-              onSettings: _openSettings,
-              onAction: (conversation, action) {
-                switch (action) {
-                  case 'rename':
-                    _rename(conversation);
-                  case 'duplicate':
-                    _duplicate(conversation.id);
-                  case 'pin':
-                    _saveEdit(_chat.togglePin(conversation.id));
-                  case 'delete':
-                    _delete(conversation);
-                }
-              },
-              dismissOnSelect: !wide,
-            );
+            final sidebar = _chat.loading
+                ? const SizedBox.shrink()
+                : ConversationSidebar(
+                    chat: _chat,
+                    onSelect: _select,
+                    onSettings: _openSettings,
+                    onAction: (conversation, action) {
+                      switch (action) {
+                        case 'rename':
+                          _rename(conversation);
+                        case 'duplicate':
+                          _duplicate(conversation.id);
+                        case 'pin':
+                          _saveEdit(_chat.togglePin(conversation.id));
+                        case 'delete':
+                          _delete(conversation);
+                      }
+                    },
+                    dismissOnSelect: !wide,
+                  );
             final page = _scaffold(wide: wide, sidebar: sidebar);
             return Row(
               children: [
@@ -529,6 +524,7 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _scaffold({required bool wide, required Widget sidebar}) {
     final conversation = _chat.selected;
+    final loading = _chat.loading;
     final configured = _chat.settings.isConfigured;
     return PopScope<void>(
       canPop: wide || !_drawerOpen,
@@ -541,7 +537,7 @@ class _ChatPageState extends State<ChatPage> {
         // Reset the overlay on layout changes while preserving the chat body.
         key: wide ? null : _scaffoldKey,
         onDrawerChanged: (_) => setState(() {}),
-        drawer: wide
+        drawer: wide || loading
             ? null
             : Drawer(
                 width: MediaQuery.sizeOf(context).width - 24,
@@ -556,8 +552,9 @@ class _ChatPageState extends State<ChatPage> {
                 if (wide)
                   IconButton(
                     tooltip: _sidebarOpen ? '收起侧边栏' : '展开侧边栏',
-                    onPressed: () =>
-                        setState(() => _sidebarOpen = !_sidebarOpen),
+                    onPressed: loading
+                        ? null
+                        : () => setState(() => _sidebarOpen = !_sidebarOpen),
                     icon: Icon(
                       _sidebarOpen
                           ? Icons.menu_open_rounded
@@ -568,13 +565,15 @@ class _ChatPageState extends State<ChatPage> {
                   Builder(
                     builder: (context) => IconButton(
                       tooltip: '打开侧边栏',
-                      onPressed: Scaffold.of(context).openDrawer,
+                      onPressed: loading
+                          ? null
+                          : Scaffold.of(context).openDrawer,
                       icon: const Icon(Icons.menu_rounded),
                     ),
                   ),
                 IconButton(
                   tooltip: '新对话',
-                  onPressed: () => _select(null),
+                  onPressed: loading ? null : () => _select(null),
                   icon: const Icon(Icons.add_comment_outlined, size: 22),
                 ),
               ],
@@ -602,7 +601,11 @@ class _ChatPageState extends State<ChatPage> {
                   iconAlignment: IconAlignment.end,
                   icon: const Icon(Icons.expand_more_rounded, size: 18),
                   label: Text(
-                    configured ? _chat.settings.model : '选择模型',
+                    loading
+                        ? '正在加载…'
+                        : configured
+                        ? _chat.settings.model
+                        : '选择模型',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -621,30 +624,34 @@ class _ChatPageState extends State<ChatPage> {
               child: Column(
                 children: [
                   Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      supportedDevices: const {PointerDeviceKind.touch},
-                      dragStartBehavior: DragStartBehavior.down,
-                      onHorizontalDragStart: wide
-                          ? null
-                          : (_) => _dragDistance = 0,
-                      onHorizontalDragUpdate: wide
-                          ? null
-                          : (details) {
-                              _dragDistance += details.delta.dx;
-                              if (_dragDistance >= 56 && !_drawerOpen) {
-                                _scaffoldKey.currentState?.openDrawer();
-                              }
-                            },
-                      child: ThreadView(
-                        chat: _chat,
-                        onSettings: _chooseOrConfigure,
-                        onBranch: (id, index) => _duplicate(id, through: index),
-                        onVersion: (id, index, version) =>
-                            _saveEdit(_chat.selectVersion(id, index, version)),
-                        onRetry: _retry,
-                      ),
-                    ),
+                    child: loading
+                        ? const SizedBox.shrink()
+                        : GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            supportedDevices: const {PointerDeviceKind.touch},
+                            dragStartBehavior: DragStartBehavior.down,
+                            onHorizontalDragStart: wide
+                                ? null
+                                : (_) => _dragDistance = 0,
+                            onHorizontalDragUpdate: wide
+                                ? null
+                                : (details) {
+                                    _dragDistance += details.delta.dx;
+                                    if (_dragDistance >= 56 && !_drawerOpen) {
+                                      _scaffoldKey.currentState?.openDrawer();
+                                    }
+                                  },
+                            child: ThreadView(
+                              chat: _chat,
+                              onSettings: _chooseOrConfigure,
+                              onBranch: (id, index) =>
+                                  _duplicate(id, through: index),
+                              onVersion: (id, index, version) => _saveEdit(
+                                _chat.selectVersion(id, index, version),
+                              ),
+                              onRetry: _retry,
+                            ),
+                          ),
                   ),
                   _composer(wide),
                 ],
@@ -668,7 +675,7 @@ class _ChatPageState extends State<ChatPage> {
           button(
             IconButton(
               tooltip: '添加附件',
-              onPressed: _picking ? null : _pick,
+              onPressed: _chat.loading || _picking ? null : _pick,
               icon: const Icon(Icons.add_rounded),
             ),
           ),
@@ -694,7 +701,9 @@ class _ChatPageState extends State<ChatPage> {
                   _SearchButton(
                     settings: _chat.settings,
                     onPressed: _chat.busy || _picking ? null : _toggleSearch,
-                    onSettings: () => showSearchSettings(context, _chat),
+                    onSettings: _chat.loading
+                        ? null
+                        : () => showSearchSettings(context, _chat),
                   ),
                 ),
                 if (wide) const SizedBox(width: 4),
@@ -838,7 +847,7 @@ class _SearchButton extends StatelessWidget {
 
   final ApiSettings settings;
   final VoidCallback? onPressed;
-  final VoidCallback onSettings;
+  final VoidCallback? onSettings;
 
   @override
   Widget build(BuildContext context) {
