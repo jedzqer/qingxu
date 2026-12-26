@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
+import '../domain/model_providers.dart';
 import 'reading_sample.dart';
 
 part 'model_listing.dart';
@@ -77,11 +78,25 @@ class OpenAiChatClient implements ModelClient {
               messages,
               settings.canUseTools ? tools : const [],
             );
-      if (endpoint.host == 'api.openai.com' &&
-          (settings.format == ApiFormat.chatCompletions ||
-              settings.format == ApiFormat.responses)) {
-        final key = messages.firstOrNull?.promptCacheKey;
-        if (key != null) payload['prompt_cache_key'] = key;
+      final key = messages.firstOrNull?.promptCacheKey;
+      switch (settings.format) {
+        case ApiFormat.chatCompletions:
+          // Other vendor presets share the chat schema but may reject
+          // OpenAI-specific routing parameters.
+          if (key != null &&
+              !settings.isDeepSeek &&
+              (endpoint.host == 'api.openai.com' ||
+                  ProviderPreset.forEndpoint(base) == null)) {
+            payload['prompt_cache_key'] = key;
+          }
+        case ApiFormat.responses:
+          if (key != null) payload['prompt_cache_key'] = key;
+        case ApiFormat.anthropic:
+          if (key != null || endpoint.host == 'api.anthropic.com') {
+            payload['cache_control'] = {'type': 'ephemeral'};
+          }
+        case ApiFormat.gemini:
+          break;
       }
       late HttpClientResponse response;
       while (true) {

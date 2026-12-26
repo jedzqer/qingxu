@@ -1172,6 +1172,94 @@ void main() {
     }
   });
 
+  for (final format in [
+    ApiFormat.chatCompletions,
+    ApiFormat.responses,
+    ApiFormat.anthropic,
+  ]) {
+    test('$format 兼容网关连续对话保留缓存参数和请求前缀，明确拒绝后仅移除缓存参数', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final bodies = <Map>[];
+      final claude = format == ApiFormat.anthropic;
+      final option = claude ? 'cache_control' : 'prompt_cache_key';
+      server.listen((request) async {
+        bodies.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+        final response = request.response;
+        response.headers.contentType = ContentType.json;
+        if (bodies.length == 2 && bodies.last.containsKey(option)) {
+          response.statusCode = 400;
+          response.write(
+            jsonEncode({
+              'error': {'code': 'unsupported_parameter', 'param': option},
+            }),
+          );
+        } else {
+          response.write(
+            jsonEncode(switch (format) {
+              ApiFormat.responses => {
+                'output': [
+                  {
+                    'type': 'message',
+                    'content': [
+                      {'type': 'output_text', 'text': 'ok'},
+                    ],
+                  },
+                ],
+              },
+              ApiFormat.anthropic => {
+                'content': [
+                  {'type': 'text', 'text': 'ok'},
+                ],
+                'stop_reason': 'end_turn',
+              },
+              _ => {
+                'choices': [
+                  {
+                    'message': {'content': 'ok'},
+                  },
+                ],
+              },
+            }),
+          );
+        }
+        await response.close();
+      });
+      final engine = ChatEngine(const OpenAiChatClient(), const []);
+      final history = [const ChatMessage(MessageRole.user, '第一问')];
+      for (var i = 0; i < 2; i++) {
+        final output = StringBuffer();
+        await engine.generate(
+          settings: ApiSettings(
+            baseUrl: 'http://127.0.0.1:${server.port}/v1',
+            model: 'mock',
+            format: format,
+          ),
+          conversationId: 'gateway-chat',
+          history: history,
+          cancellation: ChatCancellation(),
+          onText: output.write,
+          onToolActivity: (_) {},
+        );
+        expect(output.toString(), 'ok');
+        history.addAll(const [
+          ChatMessage(MessageRole.assistant, 'ok'),
+          ChatMessage(MessageRole.user, '继续'),
+        ]);
+      }
+      expect(bodies, hasLength(3));
+      expect(
+        bodies.first[option],
+        claude ? {'type': 'ephemeral'} : matches(RegExp(r'^[a-f0-9]{64}$')),
+      );
+      expect(bodies[1].remove(option), bodies.first[option]);
+      expect(bodies.last, bodies[1]);
+      final field = format == ApiFormat.responses ? 'input' : 'messages';
+      final prefix = bodies.first[field] as List;
+      expect((bodies.last[field] as List).take(prefix.length), prefix);
+    });
+  }
+
   test('网关明确拒绝 stream_options 时仅降级一次，保留 Chat Completions 缓存读数', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -1201,6 +1289,7 @@ void main() {
             'usage': {
               'prompt_tokens': 3000,
               'completion_tokens': 30,
+              'prompt_cache_hit_tokens': 0,
               'prompt_tokens_details': {'cached_tokens': 2048},
               'completion_tokens_details': {'reasoning_tokens': 10},
             },

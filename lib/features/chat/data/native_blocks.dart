@@ -7,10 +7,6 @@ Map<String, Object?> _blockOptions(
   final enabled = settings.canUseTools && tools.isNotEmpty;
   if (settings.format == ApiFormat.anthropic) {
     return {
-      // Automatic 5-minute breakpoints follow the last eligible block. Some
-      // compatible gateways reject this Messages API extension.
-      if (Uri.tryParse(settings.baseUrl)?.host == 'api.anthropic.com')
-        'cache_control': {'type': 'ephemeral'},
       if (enabled)
         'tools': [
           for (final tool in tools)
