@@ -260,11 +260,14 @@ class SearchReferences extends StatelessWidget {
   }
 }
 
+enum FigureLayout { body, thumbnail, card }
+
 class SearchFigure extends StatefulWidget {
   SearchFigure({
     required this.results,
     required this.id,
     this.autoLoad = false,
+    this.layout = FigureLayout.body,
     required this.caption,
     required this.onCopyLink,
   }) : super(key: ValueKey((results, id)));
@@ -272,6 +275,7 @@ class SearchFigure extends StatefulWidget {
   final SearchResults? results;
   final int id;
   final bool autoLoad;
+  final FigureLayout layout;
   final String caption;
   final ValueChanged<String> onCopyLink;
 
@@ -372,6 +376,8 @@ class _SearchFigureState extends State<SearchFigure> {
 
   void _open(ImageProvider provider) {
     final caption = _caption;
+    final copyLink = widget.onCopyLink;
+    final url = _url!;
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
@@ -379,6 +385,13 @@ class _SearchFigureState extends State<SearchFigure> {
           appBar: AppBar(
             leading: const CloseButton(),
             title: Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                tooltip: '复制图片链接',
+                onPressed: () => copyLink(url),
+                icon: const Icon(Icons.link_rounded),
+              ),
+            ],
           ),
           body: SafeArea(
             child: InteractiveViewer(
@@ -413,16 +426,48 @@ class _SearchFigureState extends State<SearchFigure> {
         : _failed
         ? '加载失败，点按重试'
         : '点按加载';
+    final onTap = _loading != null
+        ? null
+        : preview != null
+        ? () => _open(preview)
+        : () => _load(url);
+    if (widget.layout != FigureLayout.body) {
+      final small = widget.layout == FigureLayout.thumbnail;
+      final frame = Material(
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(small ? 9 : 12),
+        color: scheme.surfaceContainerHighest,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: () => widget.onCopyLink(url),
+          child: preview != null
+              ? Image(image: preview, fit: BoxFit.cover, semanticLabel: caption)
+              : Center(
+                  child: _loading != null
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          _failed
+                              ? Icons.refresh_rounded
+                              : Icons.image_outlined,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                ),
+        ),
+      );
+      return Tooltip(
+        message: '$caption · $action · ${Uri.parse(url).host}',
+        child: frame,
+      );
+    }
     return Material(
       clipBehavior: Clip.antiAlias,
       borderRadius: BorderRadius.circular(16),
       color: scheme.primary.withValues(alpha: .065),
       child: InkWell(
-        onTap: _loading != null
-            ? null
-            : preview != null
-            ? () => _open(preview)
-            : () => _load(url),
+        onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

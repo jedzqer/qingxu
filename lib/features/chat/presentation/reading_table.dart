@@ -5,6 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'reply_image.dart';
+import 'search_results.dart';
+
+const _thumbnail = Size(80, 60);
+
 // Retain GFM's handling of code fences, escaped pipes and inline formatting.
 // flutter_markdown_plus replaces any custom builder for 'table' with its own.
 const _tag = 'reading-table';
@@ -41,7 +46,10 @@ class _TableNode extends md.Element {
     ];
     table = ReadingTable._rich(
       [
-        for (final row in data) [for (final cell in row) _span(cell, visitor)],
+        for (final row in data)
+          [
+            for (final cell in row) TextSpan(children: [_span(cell, visitor)]),
+          ],
       ],
       [
         for (final cell in data.first)
@@ -55,10 +63,23 @@ class _TableNode extends md.Element {
     visitor.visitElementAfter(this);
   }
 
-  TextSpan _span(md.Node node, MarkdownBuilder builder) {
+  InlineSpan _span(md.Node node, MarkdownBuilder builder) {
     if (node is! md.Element) return TextSpan(text: node.textContent);
     if (node.tag == 'img') {
       final alt = node.attributes['alt'] ?? '';
+      final images = builder.builders['img'];
+      if (images is ReplyImages) {
+        final id = images.resolve(node.attributes['src']);
+        if (id != null) {
+          return WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SizedBox.fromSize(
+              size: _thumbnail,
+              child: images.figure(id, alt, layout: FigureLayout.thumbnail),
+            ),
+          );
+        }
+      }
       return TextSpan(text: alt.isEmpty ? '[图片]' : '[图片：$alt]');
     }
     if (node.tag == 'br') return const TextSpan(text: '\n');
@@ -79,7 +100,8 @@ class _TableNode extends md.Element {
         ),
       );
     }
-    if (node.tag == 'a') {
+    if (node.tag == 'a' &&
+        !node.children!.any((n) => n is md.Element && n.tag == 'img')) {
       return TextSpan(
         text: node.textContent,
         style: builder.styleSheet.a,
@@ -123,6 +145,17 @@ class ReadingTable extends StatelessWidget {
   final List<List<TextSpan>> _cells;
   final List<TextAlign> _align;
 
+  // SelectableText only accepts TextSpan descendants. Keep selection for
+  // mixed cells through SelectionArea, which can host inline widgets.
+  Widget _cell(TextSpan span, TextStyle style, [TextAlign? align]) {
+    final textOnly = span.visitChildren((child) => child is! WidgetSpan);
+    return textOnly
+        ? SelectableText.rich(span, style: style, textAlign: align)
+        : SelectionArea(
+            child: Text.rich(span, style: style, textAlign: align),
+          );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_align.isEmpty || _cells.isEmpty) return const SizedBox.shrink();
@@ -133,6 +166,10 @@ class ReadingTable extends StatelessWidget {
     );
     final heading = body.copyWith(fontWeight: FontWeight.w600);
     final widths = List.filled(_align.length, 0.0);
+    final compact = List.filled(_align.length, 0.0);
+    final em = MediaQuery.textScalerOf(context).scale(body.fontSize!);
+    final thumbnail = _thumbnail * (em / body.fontSize!);
+    var hasImages = false;
     var widestLabel = 0.0;
     final painter = TextPainter(
       textDirection: Directionality.of(context),
@@ -140,25 +177,47 @@ class ReadingTable extends StatelessWidget {
     );
     for (final (r, row) in _cells.indexed) {
       for (final (c, cell) in row.indexed) {
+        final dimensions = <PlaceholderDimensions>[];
+        cell.visitChildren((span) {
+          if (span is WidgetSpan) {
+            hasImages = true;
+            dimensions.add(
+              PlaceholderDimensions(
+                size: thumbnail,
+                alignment: PlaceholderAlignment.middle,
+              ),
+            );
+          }
+          return true;
+        });
         painter.text = TextSpan(
           style: r == 0 ? heading : body,
           children: [cell],
         );
+        painter.setPlaceholderDimensions(dimensions);
         painter.layout();
         // SelectableText reserves space for a caret even in read-only mode.
         final width = painter.width.ceilToDouble() + 4;
         if (r == 0) widestLabel = math.max(widestLabel, width);
         widths[c] = math.max(widths[c], width + 16);
+        // Let short descriptions wrap beside a thumbnail before stacking
+        // the entire row. Always reserve space for one full image.
+        final minimum = dimensions.isEmpty ? em * 4 : thumbnail.width + 4;
+        final wrapped = math.max(minimum, width / 3);
+        compact[c] = math.max(compact[c], math.min(width, wrapped) + 16);
       }
     }
     painter.dispose();
     final total = widths.fold(0.0, (sum, width) => sum + width);
-    Widget grid() => Table(
+    Widget grid(List<double> columns) => Table(
+      defaultVerticalAlignment: hasImages
+          ? TableCellVerticalAlignment.middle
+          : TableCellVerticalAlignment.top,
       border: TableBorder(
         horizontalInside: BorderSide(color: theme.colorScheme.outlineVariant),
       ),
       columnWidths: {
-        for (final (c, width) in widths.indexed) c: FlexColumnWidth(width),
+        for (final (c, width) in columns.indexed) c: FlexColumnWidth(width),
       },
       children: [
         for (final (r, row) in _cells.indexed)
@@ -170,11 +229,7 @@ class ReadingTable extends StatelessWidget {
                     horizontal: 8,
                     vertical: 10,
                   ),
-                  child: SelectableText.rich(
-                    cell,
-                    style: r == 0 ? heading : body,
-                    textAlign: _align[c],
-                  ),
+                  child: _cell(cell, r == 0 ? heading : body, _align[c]),
                 ),
             ],
           ),
@@ -182,14 +237,14 @@ class ReadingTable extends StatelessWidget {
     );
     return LayoutBuilder(
       builder: (context, space) {
-        if (total <= space.maxWidth) return grid();
+        if (total <= space.maxWidth) return grid(widths);
+        if (hasImages && compact.fold(0.0, (a, b) => a + b) <= space.maxWidth) {
+          return grid(compact);
+        }
         if (_cells.length == 1) {
           return Wrap(
             spacing: 16,
-            children: [
-              for (final label in _cells.first)
-                SelectableText.rich(label, style: heading),
-            ],
+            children: [for (final label in _cells.first) _cell(label, heading)],
           );
         }
         // Share a label column across all records. Long labels can wrap
@@ -218,19 +273,11 @@ class ReadingTable extends StatelessWidget {
                   if (labelWidth > 0) ...[
                     SizedBox(
                       width: labelWidth,
-                      child: SelectableText.rich(
-                        _cells.first[c],
-                        style: heading,
-                      ),
+                      child: _cell(_cells.first[c], heading),
                     ),
                     const SizedBox(width: 14),
                   ],
-                  Expanded(
-                    child: SelectableText.rich(
-                      cell,
-                      style: c == 0 ? heading : body,
-                    ),
-                  ),
+                  Expanded(child: _cell(cell, c == 0 ? heading : body)),
                 ],
               ),
             ),

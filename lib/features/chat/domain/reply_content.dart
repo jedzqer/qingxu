@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
+
 sealed class ReplyBlock {
   const ReplyBlock();
 }
@@ -18,6 +21,13 @@ final class HtmlBlock extends ReplyBlock {
 
 final class PendingBlock extends ReplyBlock {
   const PendingBlock();
+}
+
+final _imageReference = RegExp(r'^image://([1-9][0-9]*)$');
+
+int? replyImageId(String? source) {
+  final digits = _imageReference.firstMatch(source ?? '')?[1];
+  return digits == null ? null : int.tryParse(digits);
 }
 
 // IDs refer only to images returned by the search for this response.
@@ -345,14 +355,44 @@ MarkdownBlock _fallback(String source) {
   return MarkdownBlock(parts.isEmpty ? '这段内容未能完整显示。' : parts.join('\n\n'));
 }
 
+String _imageLabel(String alt) => alt.isEmpty ? '[图片]' : '[图片：$alt]';
+
+// Keep the surrounding Markdown verbatim, including examples in code spans
+// and fences. Internal image destinations have no meaning in the next turn.
+final _copyImages = RegExp(
+  r'^(?: {4}|\t).*|' // Indented code.
+  r'^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*\s*$|(?![\s\S]))|'
+  r'(`+)[\s\S]*?\2|\\.|' // Inline code and escaped characters.
+  r'!\[([^\]\n]*)\]\(\s*<?image://[1-9][0-9]*>?(?:\s+"[^"]*")?\s*\)',
+  multiLine: true,
+);
+
+String _copyMarkdown(String text) {
+  if (!text.contains('image://')) return text;
+  return text.replaceAllMapped(
+    _copyImages,
+    (m) => m[3] == null ? m[0]! : _imageLabel(m[3]!),
+  );
+}
+
+String _copyCard(String source) {
+  if (!source.contains('image://')) return source;
+  final fragment = html.parseFragment(source);
+  for (final image in fragment.querySelectorAll('img')) {
+    if (replyImageId(image.attributes['src']) != null) {
+      image.replaceWith(dom.Text(_imageLabel(image.attributes['alt'] ?? '')));
+    }
+  }
+  return fragment.outerHtml;
+}
+
 /// Copy the readable content without requiring a client that speaks this protocol.
 String readableReply(String text) => parseReply(text)
     .map(
       (block) => switch (block) {
-        MarkdownBlock() => block.text,
-        HtmlBlock() => block.page ? block.code : block.source,
-        SearchImageBlock() =>
-          block.caption.isEmpty ? '[图片]' : '[图片：${block.caption}]',
+        MarkdownBlock() => _copyMarkdown(block.text),
+        HtmlBlock() => block.page ? block.code : _copyCard(block.source),
+        SearchImageBlock() => _imageLabel(block.caption),
         ReadingBlock() => _readableBlock(block),
         QuestionBlock() =>
           block.questions
@@ -371,8 +411,8 @@ String readableReply(String text) => parseReply(text)
 String _readableBlock(ReadingBlock block) => [
   if (block.title.isNotEmpty) block.title,
   ...switch (block) {
-    NoticeBlock() => [block.content],
-    DetailsBlock() => [block.content],
+    NoticeBlock() => [_copyMarkdown(block.content)],
+    DetailsBlock() => [_copyMarkdown(block.content)],
     StepsBlock() => [
       for (final (index, step) in block.items.indexed)
         [

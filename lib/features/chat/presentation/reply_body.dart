@@ -11,6 +11,7 @@ import 'reading_table.dart';
 import 'reply_code.dart';
 import 'reply_questions.dart';
 import 'reply_html.dart';
+import 'reply_image.dart';
 import 'search_results.dart';
 import 'streaming_markdown.dart';
 import 'streaming_text.dart';
@@ -45,22 +46,57 @@ class _ReplyBodyState extends State<ReplyBody> {
   late List<ReplyBlock> _blocks = _parse();
 
   bool _loadIcons = false;
+  Set<int> _inlineImages = {};
+  ReplyImages get _images => ReplyImages(
+    widget.message.search,
+    widget.autoLoadImages,
+    widget.onCopyLink,
+  );
 
   List<ReplyBlock> _parse() {
     final search = widget.message.search;
     _loadIcons = false;
-    if (!widget.streaming &&
+    _inlineImages = {};
+    final blocks = parseReply(widget.message.text, streaming: widget.streaming);
+    if (widget.streaming || search == null) return blocks;
+    final icons =
         widget.autoLoadImages &&
-        search != null &&
-        search.sources.any((source) => source.favicon != null)) {
-      final citations = CitationSyntax(search.sources);
-      md.Document(
-        extensionSet: readingTableExtensions,
-        inlineSyntaxes: [citations],
-      ).parseLines(widget.message.text.split('\n'));
-      _loadIcons = citations.hosts.length <= 3;
+        search.sources.any((source) => source.favicon != null);
+    if (!icons && search.images.isEmpty) return blocks;
+    final citations = CitationSyntax(search.sources);
+    final images = _images;
+    // Match the renderer's syntax, including escaped examples, references
+    // and code spans. Only actually embedded images leave the gallery.
+    void collect(md.Node node) {
+      if (node is! md.Element) return;
+      if (node.tag == 'img') {
+        final id = images.resolve(node.attributes['src']);
+        if (id != null) _inlineImages.add(id);
+      } else {
+        node.children?.forEach(collect);
+      }
     }
-    return parseReply(widget.message.text, streaming: widget.streaming);
+
+    for (final block in blocks) {
+      switch (block) {
+        case MarkdownBlock(text: final text) ||
+            NoticeBlock(content: final text) ||
+            DetailsBlock(content: final text):
+          md.Document(
+            extensionSet: readingTableExtensions,
+            inlineSyntaxes: [citations],
+            encodeHtml: false,
+          ).parseLines(text.split('\n')).forEach(collect);
+        case SearchImageBlock():
+          _inlineImages.add(block.id);
+        case HtmlBlock() when widget.renderHtml && !block.page:
+          _inlineImages.addAll(ReplyHtml.embeddedImages(block, images));
+        default:
+          break;
+      }
+    }
+    _loadIcons = icons && citations.hosts.length <= 3;
+    return blocks;
   }
 
   @override
@@ -68,6 +104,7 @@ class _ReplyBodyState extends State<ReplyBody> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.message != widget.message ||
         oldWidget.streaming != widget.streaming ||
+        oldWidget.renderHtml != widget.renderHtml ||
         oldWidget.autoLoadImages != widget.autoLoadImages) {
       _blocks = _parse();
     }
@@ -140,14 +177,16 @@ class _ReplyBodyState extends State<ReplyBody> {
       ),
     );
     final search = widget.message.search;
+    final images = _images;
     Widget markdown(String text, {bool live = false}) => _ReplyMarkdown(
-      key: ValueKey((search, _loadIcons)),
+      key: ValueKey((search, _loadIcons, widget.autoLoadImages)),
       data: text,
       live: live,
       styleSheet: sheet,
       inlineSyntaxes: search == null ? null : [CitationSyntax(search.sources)],
       builders: {
         ...readingTableBuilders,
+        'img': images,
         'pre': ReplyCodeBuilder(),
         if (search != null)
           'citation': CitationBuilder(search, widget.onOpenLink, _loadIcons),
@@ -192,19 +231,13 @@ class _ReplyBodyState extends State<ReplyBody> {
               ),
               HtmlBlock() =>
                 widget.renderHtml
-                    ? ReplyHtml(block: block)
+                    ? ReplyHtml(block: block, images: images)
                     : markdown(block.code),
               ReadingBlock() => ReadingSection(
                 blocks: _blocks.sublist(index, end).cast<ReadingBlock>(),
                 markdown: markdown,
               ),
-              SearchImageBlock() => SearchFigure(
-                results: search,
-                id: block.id,
-                autoLoad: widget.autoLoadImages,
-                caption: block.caption,
-                onCopyLink: widget.onCopyLink,
-              ),
+              SearchImageBlock() => images.figure(block.id, block.caption),
               QuestionBlock() => ReplyQuestions(
                 block: block,
                 closed:
@@ -229,10 +262,7 @@ class _ReplyBodyState extends State<ReplyBody> {
           SearchReferences(
             results: search,
             onOpenLink: widget.onOpenLink,
-            inlineImages: _blocks
-                .whereType<SearchImageBlock>()
-                .map((block) => block.id)
-                .toSet(),
+            inlineImages: _inlineImages,
             onCopyLink: widget.onCopyLink,
           ),
         ],

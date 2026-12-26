@@ -45,6 +45,8 @@ void main() {
     bool auto = false,
     bool streaming = false,
     double scale = 1,
+    double width = 264,
+    bool html = true,
   }) => MaterialApp(
     theme: ThemeData.dark(),
     home: Scaffold(
@@ -55,7 +57,7 @@ void main() {
         ),
         child: SingleChildScrollView(
           child: SizedBox(
-            width: 264,
+            width: width,
             child: ReplyBody(
               key: key,
               message: ChatMessage(
@@ -69,12 +71,140 @@ void main() {
               onCopyLink: copied.add,
               onOpenLink: opened.add,
               autoLoadImages: auto,
+              renderHtml: html,
             ),
           ),
         ),
       ),
     ),
   );
+
+  testWidgets('正文、列表与表格共享配图，窄屏堆叠和宽屏网格均可混排', (tester) async {
+    const text = '''![西湖](image://1)
+
+- ![西湖](image://1)
+
+| 外观 | 名称 | 位置 |
+| --- | --- | --- |
+| ![桥](image://2) **断桥** | 西湖断桥 | 杭州 |''';
+    for (final width in [264.0, 760.0]) {
+      await tester.pumpWidget(
+        sample(text: text, width: width, scale: width < 300 ? 1.6 : 1),
+      );
+      await tester.pumpAndSettle();
+      final figures = tester.widgetList<SearchFigure>(
+        find.byType(SearchFigure),
+      );
+      expect(figures.map((f) => f.id), [1, 1, 2]);
+      expect(figures.last.layout, FigureLayout.thumbnail);
+      expect(find.text('1 个来源'), findsOneWidget);
+      expect(find.byType(Table), width < 300 ? findsNothing : findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    expect(network.requests, isEmpty);
+    await tester.tap(find.byType(SearchFigure).last);
+    await tester.pumpAndSettle();
+    expect(network.requests, [_bridge.url]);
+  });
+
+  testWidgets('手机上保留三列，说明可换行，缩略图和卡片共享下载并可查看完整图片', (tester) async {
+    const text = '''| 外观 | 名称 | 说明 |
+| --- | --- | --- |
+| ![桥](image://2) | 断桥 | 雪后游览更能看出桥的轮廓 |
+```html-card
+<figure><img src="image://2" alt="西湖断桥"><figcaption>桥面</figcaption></figure>
+```''';
+    network.response = _Png();
+    await tester.pumpWidget(sample(text: text, width: 340, auto: true));
+    expect(find.byType(Table), findsOneWidget);
+    final figures = find.byType(SearchFigure);
+    final before = tester.getRect(figures.last);
+    for (var i = 0; i < 100 && find.byType(Image).evaluate().length < 2; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(network.requests, [_bridge.url]);
+    expect(find.byType(Image), findsNWidgets(2));
+    expect(tester.getRect(figures.last), before);
+    for (final figure in [figures.first, figures.last]) {
+      await tester.tap(figure);
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await tester.tap(find.byTooltip('复制图片链接'));
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+    }
+    expect(copied, [_bridge.url, _bridge.url]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('图片卡片可单独展示，也可两列排布，关闭 HTML 恢复图库', (tester) async {
+    const text = '''```html-card
+<img src="image://1" width="300" height="300">
+```
+```html-card
+<table style="width:100%"><tr><td><img src="image://1" alt="湖">西湖</td><td><img src="image://2" alt="桥">断桥</td></tr></table>
+```''';
+    await tester.pumpWidget(sample(text: text));
+    await tester.pumpAndSettle();
+    final figures = find.byType(SearchFigure);
+    expect(figures, findsNWidgets(3));
+    expect(tester.getSize(figures.first).width, greaterThan(180));
+    expect(tester.getSize(figures.first).aspectRatio, closeTo(1, .01));
+    final left = tester.getRect(figures.at(1));
+    final right = tester.getRect(figures.last);
+    expect(left.width, greaterThan(60));
+    expect(left.size.aspectRatio, closeTo(4 / 3, .01));
+    expect(left.right, lessThanOrEqualTo(right.left));
+    expect(right.right, lessThanOrEqualTo(264));
+    expect(find.text('1 个来源'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(sample(text: text, html: false, auto: true));
+    await tester.pumpAndSettle();
+    expect(figures, findsNothing);
+    expect(find.text('1 个来源 · 2 张相关图片'), findsOneWidget);
+    expect(network.requests, isEmpty);
+  });
+
+  testWidgets('流式正文、表格和卡片只自动请求已引用的本轮图片一次', (tester) async {
+    const text = '''![湖](image://1)
+
+| 名称 | 图 |
+| --- | --- |
+| 湖 | ![湖](image://1) |
+```html-card
+<img src="image://1" alt="湖" srcset="https://example.org/a">
+```''';
+    await tester.pumpWidget(sample(text: text, auto: true, streaming: true));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchFigure), findsNWidgets(3));
+    await tester.pumpWidget(sample(text: text, auto: true));
+    await tester.pumpAndSettle();
+    expect(network.requests, [_lake.url]);
+    expect(find.text('1 个来源 · 1 张相关图片'), findsOneWidget);
+  });
+
+  testWidgets('代码、伪造编号、直接地址和全屏页面不加载也不从图库移除', (tester) async {
+    const text = '''`![湖](image://1)` ![图](image://1#x) ![图](image://1/x) ![图](image://99)
+
+| 示意 |
+| --- |
+| ![外部](https://example.org/demo) |
+```html-card
+<div data-figure="1">说明<img src="file:///demo" alt="本地"><img src="https://example.org/demo"><img src="image://2?x"></div>
+```
+```html
+<img src="image://2">
+```''';
+    await tester.pumpWidget(sample(text: text, auto: true));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchFigure), findsNothing);
+    expect(network.requests, isEmpty);
+    expect(find.text('1 个来源 · 2 张相关图片'), findsOneWidget);
+  });
 
   testWidgets('同一轮有多次搜索时明确显示请求次数及部分失败', (tester) async {
     results = const SearchResults(

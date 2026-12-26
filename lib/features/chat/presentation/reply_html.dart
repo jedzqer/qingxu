@@ -7,12 +7,16 @@ import 'package:html/parser.dart' as html;
 import '../domain/reply_content.dart';
 import 'reply_browser.dart';
 import 'reply_code.dart';
+import 'reply_image.dart';
+import 'search_results.dart';
 
 // Keep model markup inert even when loaded from imported conversations.
 const _tags = {
   'main',
   'section',
   'article',
+  'figure',
+  'figcaption',
   'aside',
   'header',
   'footer',
@@ -63,6 +67,7 @@ String buildOfflineHtml(
   dom.Document doc, {
   required bool page,
   bool reduceMotion = false,
+  ReplyImages? images,
 }) {
   final body = doc.body!;
   final styles = page
@@ -73,6 +78,29 @@ String buildOfflineHtml(
             .replaceAll('<', r'\3c ')
       : '';
   for (final element in [body, ...body.querySelectorAll('*')]) {
+    if (!page && element.localName == 'img') {
+      // Only inert placeholders reach HtmlWidget. Discard src, srcset,
+      // style and every other original attribute, including event handlers.
+      final id = images?.resolve(element.attributes['src']);
+      final alt = element.attributes['alt'] ?? '';
+      if (id == null) {
+        element.replaceWith(dom.Text(alt.isEmpty ? '[图片]' : '[图片：$alt]'));
+      } else {
+        final slot = dom.Element.tag('div')
+          ..attributes['data-figure'] = '$id'
+          ..text = alt;
+        // Honor proportions, never fixed pixel sizes that could overflow a card.
+        final width = int.tryParse(element.attributes['width'] ?? '') ?? 0;
+        final height = int.tryParse(element.attributes['height'] ?? '') ?? 0;
+        if (width > 0 && height > 0) {
+          slot.attributes['data-ratio'] = (width / height)
+              .clamp(.75, 2.4)
+              .toString();
+        }
+        element.replaceWith(slot);
+      }
+      continue;
+    }
     if (element != body && !_tags.contains(element.localName)) {
       element.remove();
       continue;
@@ -104,8 +132,18 @@ ${body.outerHtml}</html>''';
 }
 
 class ReplyHtml extends StatelessWidget {
-  const ReplyHtml({super.key, required this.block});
+  const ReplyHtml({super.key, required this.block, this.images});
   final HtmlBlock block;
+  final ReplyImages? images;
+
+  static Iterable<int> embeddedImages(HtmlBlock block, ReplyImages images) {
+    final doc = html.parse(block.source);
+    buildOfflineHtml(doc, page: false, images: images);
+    return doc.body!
+        .querySelectorAll('[data-figure]')
+        .map((node) => int.parse(node.attributes['data-figure']!));
+  }
+
   @override
   Widget build(BuildContext context) {
     final doc = html.parse(block.source);
@@ -153,10 +191,44 @@ class ReplyHtml extends StatelessWidget {
         ),
       );
     }
-    buildOfflineHtml(doc, page: false);
-    if (doc.body!.text.trim().isEmpty) {
+    buildOfflineHtml(doc, page: false, images: images);
+    if (doc.body!.text.trim().isEmpty &&
+        doc.body!.querySelector('[data-figure]') == null) {
       return ReplyCodeBlock(text: block.source, language: 'html');
     }
+    Widget content() => HtmlWidget(
+      doc.body!.innerHtml,
+      rebuildTriggers: [images?.results, images?.autoLoad],
+      customWidgetBuilder: (element) {
+        final id = int.tryParse(element.attributes['data-figure'] ?? '');
+        if (id == null) return null;
+        var parent = element.parent;
+        while (parent != null && parent.localName != 'table') {
+          parent = parent.parent;
+        }
+        final inTable = parent != null;
+        final ratio =
+            double.tryParse(element.attributes['data-ratio'] ?? '') ??
+            (inTable ? 4 / 3 : 16 / 9);
+        return Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: inTable ? 3 : 0,
+            vertical: 4,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 420),
+            child: AspectRatio(
+              aspectRatio: ratio,
+              child: images?.figure(
+                id,
+                element.text,
+                layout: FigureLayout.card,
+              ),
+            ),
+          ),
+        );
+      },
+    );
     final roots = doc.body!.nodes.where(
       (node) => node is dom.Element || (node.text ?? '').trim().isNotEmpty,
     );
@@ -171,15 +243,12 @@ class ReplyHtml extends StatelessWidget {
       if (!style.toLowerCase().contains('radius')) {
         root.attributes['style'] = 'border-radius:12px;$style';
       }
-      return HtmlWidget(doc.body!.innerHtml);
+      return content();
     }
     return Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: HtmlWidget(doc.body!.innerHtml),
-      ),
+      child: Padding(padding: const EdgeInsets.all(16), child: content()),
     );
   }
 }

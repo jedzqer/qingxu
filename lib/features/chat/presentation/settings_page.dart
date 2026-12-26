@@ -482,7 +482,7 @@ class _SettingsPageState extends State<SettingsPage> {
       const Divider(height: 1, indent: 16, endIndent: 16),
       SwitchListTile(
         title: const Text('HTML 渲染'),
-        subtitle: const Text('允许模型生成离线卡片和整页内容。卡片直接显示，页面点按后在内置浏览器打开。'),
+        subtitle: const Text('卡片可嵌入本轮搜索配图，加载方式跟随搜索设置。整页内容点按后离线打开。'),
         value: prefs.renderHtml,
         onChanged: (v) => _save(prefs.copyWith(renderHtml: v)),
       ),

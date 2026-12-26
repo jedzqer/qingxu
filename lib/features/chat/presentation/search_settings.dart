@@ -285,7 +285,9 @@ class _SearchDialogState extends State<_SearchDialog> {
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             title: const Text('自动加载新回复配图'),
-                            subtitle: const Text('会访问配图和引用图标所在的网站。历史配图仍需点按加载'),
+                            subtitle: const Text(
+                              '默认开启，会访问配图和引用图标所在的网站。历史配图仍需点按加载',
+                            ),
                             value: _autoLoadImages,
                             onChanged: _saving || !_enabled || !_imageSearch
                                 ? null

@@ -82,6 +82,32 @@ void main() {
     );
   });
 
+  test('复制和续聊只保留内部配图的图注，不修改代码示例', () {
+    const example = '![示例](image://1)';
+    const text =
+        '''![西湖](image://1)
+
+| ![桥](image://2) |
+
+`$example`
+```markdown
+$example
+```
+```html-card
+<p><img alt="断桥" src="image://2"></p>
+```''';
+    expect(readableReply(text), '''[图片：西湖]
+
+| [图片：桥] |
+
+`$example`
+```markdown
+$example
+```
+
+<p>[图片：断桥]</p>''');
+  });
+
   test('图片标记可拆分、混排和复制，错误编号仅保留图注', () {
     const figure = '''```qingxu
 {"type":"image","id":2,"caption":"雪后的断桥"}

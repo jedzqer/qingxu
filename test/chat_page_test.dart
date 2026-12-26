@@ -2026,13 +2026,9 @@ https://example.org/news
     expect(chat.autoLoadImagesFor(results), isFalse);
   });
 
-  testWidgets('新回复可自动加载配图，重新打开或停止流式生成后只保留引用', (tester) async {
+  testWidgets('新回复默认自动加载配图，重新打开或停止流式生成后只保留引用', (tester) async {
     final store = _MemoryStore()
-      ..settings = const ApiSettings(
-        model: 'example',
-        tavilyApiKey: 'fixture',
-        autoLoadSearchImages: true,
-      );
+      ..settings = const ApiSettings(model: 'example', tavilyApiKey: 'fixture');
     final chat = ChatController(
       store,
       ChatEngine(_RetryModel(), const [], search: _DelayedSearch()),

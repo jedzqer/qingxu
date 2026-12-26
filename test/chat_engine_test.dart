@@ -216,7 +216,12 @@ void main() {
         conversation.map((m) => m.text),
       );
       expect(prompt.contains('web_search'), settings.canSearch);
-      for (final token in ['图文混排', 'image_search', '"type":"image"']) {
+      for (final token in [
+        '图文混排',
+        'image_search',
+        '![图注](image://1)',
+        '<img src="image://1"',
+      ]) {
         expect(prompt.contains(token), settings.canSearchImages);
       }
       expect(model.names.first, [
@@ -574,7 +579,8 @@ void main() {
       expect(prompt, isNot(contains('web_search')));
       expect(prompt, isNot(contains('附件内容')));
       expect(prompt, contains('[1]'));
-      expect(prompt, contains('"type":"image","id":1'));
+      expect(prompt, contains('![图注](image://1)'));
+      expect(prompt, isNot(contains('<img')));
       expect(messages.first.text, isNot(contains('开放时间')));
       expect(messages.last.text, isNot(contains('图文混排')));
       expect(messages[2].text, contains('旧图'));

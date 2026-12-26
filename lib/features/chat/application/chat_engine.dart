@@ -111,7 +111,10 @@ class ChatEngine {
           allowCombined: images,
         );
         if (images) active['image_search'] = _SearchTool(batch, images: true);
-        searchInstructions = _searchPrompt(images: images);
+        searchInstructions = _searchPrompt(
+          images: images,
+          cards: settings.preferences.renderHtml,
+        );
       } else {
         // Providers without function calls keep their direct search. Do not
         // send history, attachments or prompt instructions to the search API.
@@ -128,7 +131,11 @@ class ChatEngine {
               ? found
               : SearchResults(sources: found.sources);
           // Result-dependent facts belong at the tail, outside the shared prefix.
-          searchInstructions = _searchPrompt(images: images, useTools: false);
+          searchInstructions = _searchPrompt(
+            images: images,
+            cards: settings.preferences.renderHtml,
+            useTools: false,
+          );
           context = [
             if (results.sources.isEmpty) '本轮未找到可用网页。',
             if (images && results.images.isEmpty) '本轮没有可用图片。',

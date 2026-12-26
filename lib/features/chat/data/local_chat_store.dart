@@ -44,7 +44,8 @@ class LocalChatStore implements ChatStore {
         'tavilyApiKey',
         'searchEnabled',
         'imageSearchEnabled',
-        'autoLoadSearchImages',
+        'autoLoadSearchImages', // Retire the opt-in flag on the next save.
+        'autoLoadReplyImages',
         'capabilities',
         'onboardingCompleted',
         'profiles',
@@ -58,7 +59,7 @@ class LocalChatStore implements ChatStore {
       tavilyApiKey: json['tavilyApiKey'] as String? ?? '',
       searchEnabled: json['searchEnabled'] != false,
       imageSearchEnabled: json['imageSearchEnabled'] != false,
-      autoLoadSearchImages: json['autoLoadSearchImages'] == true,
+      autoLoadSearchImages: json['autoLoadReplyImages'] != false,
       capabilities: _readCapabilities(json),
       onboardingCompleted: json['onboardingCompleted'] == true,
       profiles: List.unmodifiable([
@@ -102,7 +103,7 @@ class LocalChatStore implements ChatStore {
       if (settings.hasSearchKey) 'tavilyApiKey': settings.tavilyApiKey,
       'searchEnabled': settings.searchEnabled,
       'imageSearchEnabled': settings.imageSearchEnabled,
-      'autoLoadSearchImages': settings.autoLoadSearchImages,
+      'autoLoadReplyImages': settings.autoLoadSearchImages,
       if (!settings.capabilities.legacy)
         'capabilities': _encodeCapabilities(settings.capabilities),
       'onboardingCompleted': settings.onboardingCompleted,

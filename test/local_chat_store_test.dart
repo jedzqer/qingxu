@@ -53,6 +53,19 @@ void main() {
     expect(value.capabilities.maxInputTokens, 6000);
   });
 
+  test('旧版关闭自动加载的配置升级后默认开启，再次关闭后保留选择', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'qingxu.api.v1':
+          '{"baseUrl":"","model":"","apiKey":"","autoLoadSearchImages":false}',
+    });
+    final store = LocalChatStore();
+    final upgraded = await store.readSettings();
+    expect(upgraded.autoLoadSearchImages, isTrue);
+    expect(upgraded.extras, isEmpty);
+    await store.writeSettings(upgraded.copyWith(autoLoadSearchImages: false));
+    expect((await store.readSettings()).autoLoadSearchImages, isFalse);
+  });
+
   test('未知主版本不会被当作空白配置', () async {
     FlutterSecureStorage.setMockInitialValues({
       'qingxu.api.v1': '{"version":2}',
@@ -69,7 +82,7 @@ void main() {
     expect(old.hasSearchKey, isFalse);
     expect(old.searchEnabled, isTrue);
     expect(old.imageSearchEnabled, isTrue);
-    expect(old.autoLoadSearchImages, isFalse);
+    expect(old.autoLoadSearchImages, isTrue);
     expect(old.canSearch, isFalse);
     expect(old.capabilities.legacy, isTrue);
     expect(old.onboardingCompleted, isFalse);

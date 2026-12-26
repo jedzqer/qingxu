@@ -251,7 +251,7 @@ class ApiSettings {
     this.tavilyApiKey = '',
     this.searchEnabled = true,
     this.imageSearchEnabled = true,
-    this.autoLoadSearchImages = false,
+    this.autoLoadSearchImages = true,
     this.profiles = const [],
     this.capabilities = const ModelCapabilities(),
     this.preferences = const ChatPreferences(),

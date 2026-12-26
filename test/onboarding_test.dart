@@ -131,7 +131,7 @@ void main() {
     await tap(tester, '跳过');
     await tap(tester, '配置联网搜索');
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
-    expect(tester.widget<Switch>(find.byType(Switch).last).value, isFalse);
+    expect(tester.widget<Switch>(find.byType(Switch).last).value, isTrue);
     expect(find.textContaining('前 400 字'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'search-placeholder');
     await tap(tester, '保存');
@@ -142,7 +142,7 @@ void main() {
     expect(store.settings.hasSearchKey, isTrue);
     expect(store.settings.searchEnabled, isTrue);
     expect(store.settings.imageSearchEnabled, isTrue);
-    expect(store.settings.autoLoadSearchImages, isFalse);
+    expect(store.settings.autoLoadSearchImages, isTrue);
     expect(store.settings.isConfigured, isFalse);
     expect(tester.takeException(), isNull);
   });

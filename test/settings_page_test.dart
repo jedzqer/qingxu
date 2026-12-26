@@ -200,10 +200,11 @@ void main() {
     await tap(tester, find.text('图片搜索'));
     expect(tester.widget<Switch>(find.byType(Switch).last).onChanged, isNull);
     await tap(tester, find.text('图片搜索'));
+    expect(tester.widget<Switch>(find.byType(Switch).last).value, isTrue);
     await tap(tester, find.text('自动加载新回复配图'));
     await tap(tester, find.text('启用联网搜索'));
     final images = tester.widget<Switch>(find.byType(Switch).last);
-    expect(images.value, isTrue);
+    expect(images.value, isFalse);
     expect(images.onChanged, isNull);
     store.fail = true;
     await tap(tester, save);
@@ -213,7 +214,7 @@ void main() {
     await tap(tester, save);
     expect(store.settings.tavilyApiKey, 'search-placeholder');
     expect(store.settings.imageSearchEnabled, isTrue);
-    expect(store.settings.autoLoadSearchImages, isTrue);
+    expect(store.settings.autoLoadSearchImages, isFalse);
     expect(store.settings.searchEnabled, isFalse);
     expect(find.text('Tavily · 已关闭'), findsOneWidget);
     await tap(tester, card);
