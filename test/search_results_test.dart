@@ -41,6 +41,7 @@ void main() {
 
   Widget sample({
     Key? key,
+    Object? scope,
     String text = '前文[1]\n$_figure\n后文',
     bool auto = false,
     bool streaming = false,
@@ -60,6 +61,7 @@ void main() {
             width: width,
             child: ReplyBody(
               key: key,
+              imageCacheScope: scope,
               message: ChatMessage(
                 MessageRole.assistant,
                 text,
@@ -78,6 +80,28 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('图片缓存跨回复复用，其他会话需要手动加载', (tester) async {
+    final scope = Object();
+    network.response = _Png();
+    await tester.pumpWidget(sample(scope: scope, auto: true));
+    for (var i = 0; i < 100 && find.byType(Image).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    results = SearchResults(images: const [_lake]);
+    await tester.pumpWidget(sample(scope: scope, key: UniqueKey()));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    await tester.pumpWidget(sample(scope: Object(), key: UniqueKey()));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+    expect(network.requests, [_lake.url]);
+  });
 
   testWidgets('正文、列表与表格共享配图，窄屏堆叠和宽屏网格均可混排', (tester) async {
     const text = '''![西湖](image://1)

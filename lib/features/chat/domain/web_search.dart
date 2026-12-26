@@ -15,6 +15,7 @@ class SearchResults {
     this.images = const [],
     this.requestCount = 1,
     this.failedCount = 0,
+    this.imageOffset = 0,
   });
 
   final List<SearchSource> sources;
@@ -22,6 +23,9 @@ class SearchResults {
   // Counts only. The provider's query text can contain private details.
   final int requestCount;
   final int failedCount;
+  final int imageOffset;
+  SearchImage? image(int id) =>
+      id <= imageOffset ? null : images.elementAtOrNull(id - imageOffset - 1);
 }
 
 class SearchSource {

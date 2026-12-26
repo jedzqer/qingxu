@@ -1,3 +1,4 @@
+import 'package:qingxu/features/chat/presentation/search_results.dart';
 import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -1855,6 +1856,37 @@ void main() {}
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('同一会话无搜索回复可在表格复用历史图片，图库不会重复', (tester) async {
+    final (chat, _) = await mount(
+      tester,
+      width: 1000,
+      history: [
+        Conversation(
+          id: 'pictures',
+          messages: const [
+            ChatMessage(MessageRole.user, '查看图片'),
+            ChatMessage(
+              MessageRole.assistant,
+              '![湖](image://1)',
+              search: SearchResults(
+                images: [SearchImage(url: 'https://example.org/lake.jpg')],
+              ),
+            ),
+            ChatMessage(MessageRole.user, '整理成表格'),
+            ChatMessage(MessageRole.assistant, '''| 名称 | 参考 |
+| --- | --- |
+| 景色 | ![湖](image://1) |'''),
+          ],
+        ),
+      ],
+    );
+    chat.select('pictures');
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchFigure), findsNWidgets(2));
+    expect(find.byType(SearchReferences), findsOneWidget);
+    expect(find.text('[图片：湖]'), findsNothing);
+  });
 
   testWidgets('正文、表格、裸网址和搜索引用只在点击时交给系统浏览器', (tester) async {
     final opened = browserRequests(tester);

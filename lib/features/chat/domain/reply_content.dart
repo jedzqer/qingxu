@@ -30,7 +30,7 @@ int? replyImageId(String? source) {
   return digits == null ? null : int.tryParse(digits);
 }
 
-// IDs refer only to images returned by the search for this response.
+// IDs refer to images returned by searches in this conversation.
 final class SearchImageBlock extends ReplyBlock {
   const SearchImageBlock(this.id, this.caption);
   final int id;
@@ -396,7 +396,7 @@ MarkdownBlock _fallback(String source) {
 String _imageLabel(String alt) => alt.isEmpty ? '[图片]' : '[图片：$alt]';
 
 // Keep the surrounding Markdown verbatim, including examples in code spans
-// and fences. Internal image destinations have no meaning in the next turn.
+// and fences. Internal image destinations are private to the conversation.
 final _copyImages = RegExp(
   r'^(?: {4}|\t).*|' // Indented code.
   r'^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*\s*$|(?![\s\S]))|'

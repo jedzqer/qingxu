@@ -393,6 +393,7 @@ void main() {
         MessageRole.assistant,
         '新版本 [1]',
         search: SearchResults(
+          imageOffset: 6,
           requestCount: 3,
           failedCount: 1,
           sources: [
@@ -415,6 +416,7 @@ void main() {
         (await LocalChatStore().readConversations()).single.messages.single;
     expect(restored.versions.first.search, isNull);
     final search = restored.search!;
+    expect(search.imageOffset, 6);
     expect(search.requestCount, 3);
     expect(search.failedCount, 1);
     expect(search.sources.single.content, isEmpty);

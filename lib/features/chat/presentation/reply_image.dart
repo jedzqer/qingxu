@@ -7,31 +7,43 @@ import '../domain/reply_content.dart';
 import '../domain/web_search.dart';
 import 'search_results.dart';
 
-// Resolve references against this reply only. Never hand a model-supplied
+// Resolve references against local search results only. Never hand a model-supplied
 // destination to an image provider, even if it looks like a valid web URL.
 class ReplyImages extends MarkdownElementBuilder {
-  ReplyImages(this.results, this.autoLoad, this.onCopyLink);
+  ReplyImages(
+    this.results,
+    this.autoLoad,
+    this.onCopyLink,
+    this.cacheScope,
+    this.previousImage,
+  );
 
   final SearchResults? results;
   final bool autoLoad;
   final ValueChanged<String> onCopyLink;
+  final Object? cacheScope;
+
+  final SearchResults? Function(int)? previousImage;
+
+  SearchResults? _owner(int id) =>
+      results?.image(id) != null ? results : previousImage?.call(id);
 
   int? resolve(String? source) {
     final id = replyImageId(source);
-    if (id == null || id > (results?.images.length ?? 0)) return null;
-    return isSafeSearchUrl(results!.images[id - 1].url) ? id : null;
+    final image = id == null ? null : _owner(id)?.image(id);
+    return image != null && isSafeSearchUrl(image.url) ? id : null;
   }
 
   Widget figure(int id, String alt, {FigureLayout layout = FigureLayout.body}) {
+    final owner = _owner(id);
     final caption = alt.trim();
     return SearchFigure(
-      results: results,
+      results: owner,
+      cacheScope: cacheScope,
       id: id,
-      autoLoad: autoLoad,
+      autoLoad: autoLoad && identical(owner, results),
       layout: layout,
-      caption: caption.isEmpty
-          ? results?.images.elementAtOrNull(id - 1)?.description ?? ''
-          : caption,
+      caption: caption.isEmpty ? owner?.image(id)?.description ?? '' : caption,
       onCopyLink: onCopyLink,
     );
   }

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
+import '../domain/web_search.dart';
 import 'attachments.dart';
 import 'chat_clipboard.dart';
 import 'conversation_sidebar.dart';
@@ -43,6 +44,7 @@ class ThreadView extends StatelessWidget {
     }
 
     final messages = conversation.messages;
+    final images = ConversationImages(messages);
     final partial = chat.partialReply;
     final tail = <Widget>[
       if (!chat.generatingHere && messages.lastOrNull?.role == MessageRole.user)
@@ -112,6 +114,8 @@ class ThreadView extends StatelessWidget {
                 autoLoadImages: chat.autoLoadImagesFor(
                   streaming ? chat.searchResults : messages[index].search,
                 ),
+                imageCacheScope: chat.imageCacheScope(conversation.id),
+                previousImage: (id) => images.before(index, id),
                 message: streaming
                     ? ChatMessage(
                         MessageRole.assistant,
@@ -578,6 +582,8 @@ class _MessageCard extends StatelessWidget {
     required this.autoLoadImages,
     required this.useInAppBrowser,
     required this.renderHtml,
+    required this.imageCacheScope,
+    required this.previousImage,
     super.key,
     required this.onBranch,
     required this.onVersion,
@@ -593,6 +599,8 @@ class _MessageCard extends StatelessWidget {
   final bool autoLoadImages;
   final bool useInAppBrowser;
   final bool renderHtml;
+  final Object imageCacheScope;
+  final SearchResults? Function(int) previousImage;
   final VoidCallback? onBranch;
   final ValueChanged<int>? onVersion;
   final bool showBubble;
@@ -660,6 +668,8 @@ class _MessageCard extends StatelessWidget {
                 message: message,
                 autoLoadImages: autoLoadImages,
                 renderHtml: renderHtml,
+                imageCacheScope: imageCacheScope,
+                previousImage: previousImage,
                 streaming: streaming,
                 nextMessage: nextMessage,
                 onSubmit: onSubmit,

@@ -130,12 +130,14 @@ class SearchReferences extends StatelessWidget {
   const SearchReferences({
     super.key,
     required this.results,
+    this.cacheScope,
     required this.inlineImages,
     required this.onCopyLink,
     required this.onOpenLink,
   });
 
   final SearchResults results;
+  final Object? cacheScope;
   final Set<int> inlineImages;
   final ValueChanged<String> onCopyLink;
   final ValueChanged<String> onOpenLink;
@@ -149,7 +151,8 @@ class SearchReferences extends StatelessWidget {
     );
     final images = results.images.indexed.where(
       (entry) =>
-          !inlineImages.contains(entry.$1 + 1) && isSafeSearchUrl(entry.$2.url),
+          !inlineImages.contains(results.imageOffset + entry.$1 + 1) &&
+          isSafeSearchUrl(entry.$2.url),
     );
     final title = [
       if (sources.isNotEmpty) '${sources.length} 个来源',
@@ -250,7 +253,8 @@ class SearchReferences extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: SearchFigure(
               results: results,
-              id: index + 1,
+              cacheScope: cacheScope,
+              id: results.imageOffset + index + 1,
               caption: image.description,
               onCopyLink: onCopyLink,
             ),
@@ -265,6 +269,7 @@ enum FigureLayout { body, thumbnail, card }
 class SearchFigure extends StatefulWidget {
   SearchFigure({
     required this.results,
+    this.cacheScope,
     required this.id,
     this.autoLoad = false,
     this.layout = FigureLayout.body,
@@ -273,6 +278,7 @@ class SearchFigure extends StatefulWidget {
   }) : super(key: ValueKey((results, id)));
 
   final SearchResults? results;
+  final Object? cacheScope;
   final int id;
   final bool autoLoad;
   final FigureLayout layout;
@@ -309,11 +315,32 @@ class _FigureImage {
   }
 }
 
+class _ConversationCache {
+  final requests = <String, _FigureImage>{};
+  final _recent = <String, MemoryImage>{};
+  int _bytes = 0;
+
+  MemoryImage? read(String url) {
+    final image = _recent.remove(url);
+    if (image != null) _recent[url] = image;
+    return image;
+  }
+
+  void save(String url, MemoryImage image) {
+    if (read(url) != null) return;
+    _recent[url] = image;
+    _bytes += image.bytes.length;
+    while (_bytes > 12 * 1024 * 1024 || _recent.length > 24) {
+      _bytes -= _recent.remove(_recent.keys.first)!.bytes.length;
+    }
+  }
+}
+
 class _SearchFigureState extends State<SearchFigure> {
-  // A rebuilt row may reuse the cached image, never repeat an automatic fetch.
-  // Weak references let Flutter evict the image without retaining its bytes here.
-  static final _seen = Expando<Map<String, _FigureImage>>();
-  late final _url = widget.results?.images.elementAtOrNull(widget.id - 1)?.url;
+  static final _seen = Expando<_ConversationCache>();
+  late final _cache = _seen[widget.cacheScope ?? widget.results ?? this] ??=
+      _ConversationCache();
+  late final _url = widget.results?.image(widget.id)?.url;
   String get _caption =>
       widget.caption.isEmpty ? '相关图片 ${widget.id}' : widget.caption;
 
@@ -333,8 +360,8 @@ class _SearchFigureState extends State<SearchFigure> {
     super.initState();
     final url = _url;
     if (url == null || !isSafeSearchUrl(url)) return;
-    final entry = _seen[widget.results!]?[url];
-    final cached = entry?.cached?.target;
+    final entry = _cache.requests[url];
+    final cached = _cache.read(url) ?? entry?.cached?.target;
     if (cached != null) {
       _preview = _resize(cached);
     } else if (entry?.loading ?? widget.autoLoad) {
@@ -349,8 +376,7 @@ class _SearchFigureState extends State<SearchFigure> {
   }
 
   Future<void> _load(String url) async {
-    final cache = _seen[widget.results!] ??= {};
-    final entry = cache[url] ??= _FigureImage();
+    final entry = _cache.requests[url] ??= _FigureImage();
     setState(() {
       _loading = entry;
       _failed = false;
@@ -362,6 +388,7 @@ class _SearchFigureState extends State<SearchFigure> {
       await precacheImage(provider, context, onError: (_, _) => _failed = true);
       if (!_failed) {
         entry.cached = WeakReference(image);
+        _cache.save(url, image);
         _preview = provider;
       }
     } catch (_) {

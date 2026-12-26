@@ -541,3 +541,37 @@ abstract interface class ChatStore {
   Future<List<Conversation>> readConversations();
   Future<void> writeConversations(List<Conversation> conversations);
 }
+
+// Legacy replies used local IDs. Keep those for display and assign each
+// batch a distinct range when referencing it from a later message.
+class ConversationImages {
+  final entries = <int, ({int index, SearchResults owner})>{};
+  int offset = 0;
+
+  ConversationImages(List<ChatMessage> history) {
+    for (final (index, message) in history.indexed) {
+      if (message.role != MessageRole.assistant) continue;
+      // Reserve ranges for alternative replies too. Switching versions must
+      // never redirect a later reference to a different search result.
+      for (final (version, reply) in message.versions.indexed) {
+        final search = reply.search;
+        if (search == null || search.images.isEmpty) continue;
+        final start = search.imageOffset == 0 ? offset : search.imageOffset;
+        final end = start + search.images.length;
+        if (end > offset) offset = end;
+        if (message.selectedIndex != version || reply.interrupted) continue;
+        final owner = start == search.imageOffset
+            ? search
+            : SearchResults(images: search.images, imageOffset: start);
+        for (var i = 1; i <= search.images.length; i++) {
+          entries[start + i] = (index: index, owner: owner);
+        }
+      }
+    }
+  }
+
+  SearchResults? before(int index, int id) {
+    final item = entries[id];
+    return item != null && item.index < index ? item.owner : null;
+  }
+}

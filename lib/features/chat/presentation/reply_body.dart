@@ -5,6 +5,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
+import '../domain/web_search.dart';
 import 'motion_swap.dart';
 import 'reading_components.dart';
 import 'reading_flow.dart';
@@ -33,6 +34,8 @@ class ReplyBody extends StatefulWidget {
     required this.onOpenLink,
     this.autoLoadImages = false,
     this.renderHtml = false,
+    this.imageCacheScope,
+    this.previousImage,
   });
 
   final ChatMessage message;
@@ -43,6 +46,8 @@ class ReplyBody extends StatefulWidget {
   final ValueChanged<String> onOpenLink;
   final bool autoLoadImages;
   final bool renderHtml;
+  final Object? imageCacheScope;
+  final SearchResults? Function(int)? previousImage;
 
   @override
   State<ReplyBody> createState() => _ReplyBodyState();
@@ -57,6 +62,8 @@ class _ReplyBodyState extends State<ReplyBody> {
     widget.message.search,
     widget.autoLoadImages,
     widget.onCopyLink,
+    widget.imageCacheScope,
+    widget.previousImage,
   );
 
   List<ReplyBlock> _parse() {
@@ -272,6 +279,7 @@ class _ReplyBodyState extends State<ReplyBody> {
             onOpenLink: widget.onOpenLink,
             inlineImages: _inlineImages,
             onCopyLink: widget.onCopyLink,
+            cacheScope: widget.imageCacheScope,
           ),
         ],
       ],

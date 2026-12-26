@@ -311,6 +311,7 @@ class ConversationDatabase {
         interrupted: message['interrupted'] as bool? ?? false,
         search: switch (message['search']) {
           {'sources': List sources, 'images': List images} => SearchResults(
+            imageOffset: _readCount(message['search']['imageOffset'], 0),
             requestCount: _readCount(message['search']['requestCount'], 1),
             failedCount: _readCount(message['search']['failedCount'], 0),
             sources: List.unmodifiable([
@@ -411,6 +412,7 @@ class ConversationDatabase {
     if (message.interrupted) 'interrupted': true,
     if (message.search case final search?)
       'search': {
+        if (search.imageOffset > 0) 'imageOffset': search.imageOffset,
         if (search.requestCount > 1) 'requestCount': search.requestCount,
         if (search.failedCount > 0) 'failedCount': search.failedCount,
         'sources': [

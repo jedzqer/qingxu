@@ -308,7 +308,14 @@ class ChatController extends ChangeNotifier {
   Future<bool> togglePin(String id) =>
       _edit(id, (item) => item.copyWith(pinned: !item.pinned));
 
-  Future<bool> delete(String id) => _edit(id, (_) => null);
+  final _imageScopes = <String, Object>{};
+  Object imageCacheScope(String id) => _imageScopes[id] ??= Object();
+
+  Future<bool> delete(String id) async {
+    final removed = await _edit(id, (_) => null);
+    if (removed) _imageScopes.remove(id);
+    return removed;
+  }
 
   Future<bool> selectVersion(String id, int index, int version) async {
     final item = selected;
@@ -524,6 +531,9 @@ class ChatController extends ChangeNotifier {
       await _engine.generate(
         settings: _settings,
         history: conversation.messages,
+        reservedImageOffset: previous == null
+            ? 0
+            : ConversationImages(previous.messages).offset,
         conversationId: id,
         onCompleted: (counts, turn) {
           usage = counts;

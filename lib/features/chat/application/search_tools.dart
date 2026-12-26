@@ -1,6 +1,6 @@
 part of 'chat_engine.dart';
 
-// Keep URLs on the device. A citation or image ID is local to one answer.
+// Keep URLs on the device. Image IDs are stable within a conversation.
 Map<String, Object?> _source(int id, SearchSource source, int excerpt) => {
   'id': id,
   'title': source.title,
@@ -20,7 +20,8 @@ String _searchContext(SearchResults results, int excerpt) => jsonEncode({
   ],
   if (results.images.isNotEmpty)
     'images': [
-      for (final (i, image) in results.images.indexed) _image(i + 1, image),
+      for (final (i, image) in results.images.indexed)
+        _image(results.imageOffset + i + 1, image),
     ],
 });
 
@@ -97,12 +98,14 @@ class _SearchBatch {
     this.client,
     this.key,
     this.excerpt,
+    this.imageOffset,
     this.onActivity,
     this.onResults,
   );
   final WebSearchClient client;
   final String key;
   final int excerpt;
+  final int imageOffset;
   final void Function(bool)? onActivity;
   final void Function(SearchResults)? onResults;
   final _web = <String>{};
@@ -182,7 +185,7 @@ class _SearchBatch {
           for (final value in found.images.take(_images.length == 1 ? 6 : 3)) {
             images.putIfAbsent(value.url, () => value);
             final id = images.keys.toList().indexOf(value.url) + 1;
-            rows.add(_image(id, images[value.url]!));
+            rows.add(_image(imageOffset + id, images[value.url]!));
           }
         }
       }
@@ -192,6 +195,7 @@ class _SearchBatch {
           failedCount: responses.where((r) => r == null).length,
           sources: List.unmodifiable(sources.values),
           images: List.unmodifiable(images.values),
+          imageOffset: imageOffset,
         ),
       );
     } finally {

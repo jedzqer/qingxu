@@ -104,6 +104,90 @@ void main() {
     onContextCompacted: compacted,
   );
 
+  test('多轮搜索分配新编号，旧回复的本地编号互不覆盖', () async {
+    const a = SearchImage(url: 'https://example.org/a.png', description: '湖');
+    const b = SearchImage(url: 'https://example.org/b.png', description: '桥');
+    const history = [
+      ChatMessage(MessageRole.user, '湖'),
+      ChatMessage(
+        MessageRole.assistant,
+        '![湖](image://1)',
+        search: SearchResults(images: [a]),
+      ),
+      ChatMessage(MessageRole.user, '桥'),
+      ChatMessage(
+        MessageRole.assistant,
+        '![桥](image://1)',
+        search: SearchResults(images: [b]),
+      ),
+      ChatMessage(MessageRole.user, '再搜一张'),
+    ];
+    final index = ConversationImages(history);
+    expect(index.before(4, 1)?.image(1), a);
+    expect(index.before(4, 2)?.image(2), b);
+    expect(index.before(2, 2), isNull);
+    for (final selected in [0, 1]) {
+      final versions = ConversationImages([
+        ChatMessage.fromVersions([history[1], history[3]], selected),
+      ]);
+      expect(versions.offset, 2);
+      expect(versions.before(1, selected + 1), isNotNull);
+      expect(versions.before(1, 2 - selected), isNull);
+    }
+    final model = _ScriptedModel([
+      const ToolCall('pics', 'image_search', '{"queries":["山"]}'),
+    ]);
+    final search = _Search()
+      ..results = const SearchResults(
+        images: [
+          SearchImage(url: 'https://example.org/c.png', description: '山'),
+        ],
+      );
+    final results = <SearchResults>[];
+    await generate(
+      model,
+      search: search,
+      history: history,
+      results: results.add,
+    );
+    expect(results.single.imageOffset, 2);
+    expect(model.requests.first[3].text, contains('"id":2'));
+    expect(model.requests.first[4].text, isNot(contains('image://1')));
+    expect(model.requests.last.last.text, contains('"id":3'));
+  });
+
+  test('未搜索时可复用会话历史图片编号和描述', () async {
+    const old = SearchResults(
+      images: [
+        SearchImage(url: 'https://example.org/a.png', description: '丧尸题材枪战场景'),
+        SearchImage(url: 'https://example.org/b.png', description: '末世第一人称射击'),
+      ],
+    );
+    final model = _RecordingModel();
+    await ChatEngine(model, const []).generate(
+      settings: configured.copyWith(searchEnabled: false),
+      history: const [
+        ChatMessage(MessageRole.user, '推荐游戏并搜索图片'),
+        ChatMessage(
+          MessageRole.assistant,
+          '| 游戏 | 图片 |\n| --- | --- |\n| A | ![旧图](image://1) |',
+          search: old,
+        ),
+        ChatMessage(MessageRole.user, '把刚才的游戏整理成表格'),
+      ],
+      cancellation: ChatCancellation(),
+      onText: (_) {},
+      onToolActivity: (_) {},
+    );
+    final sent = model.requests.single;
+    expect(sent[2].text, contains('![旧图](image://1)'));
+    expect(sent[1].text, contains('"id":1'));
+    expect(sent[1].text, contains('丧尸题材枪战场景'));
+    expect(sent.last.text, '把刚才的游戏整理成表格');
+    expect(sent.first.text, contains('本会话图片复用'));
+    expect(sent.first.text, isNot(contains('web_search')));
+  });
+
   test('同一条消息在首轮和历史中保留相同的本地时间，系统前缀不变', () async {
     const first = ChatMessage(
       MessageRole.user,
@@ -579,7 +663,10 @@ void main() {
         onToolActivity: (_) => fail('联网搜索无需模型调用工具'),
       );
       expect(search.queries, ['查询景区']);
-      expect(events, [results, '完成']);
+      expect(events, hasLength(2));
+      expect(events.last, '完成');
+      expect(events.first, isA<SearchResults>());
+      expect((events.first as SearchResults).imageOffset, 1);
       final messages = model.requests.single;
       final prompt = messages.first.text;
       expect(prompt, contains('图文混排'));
