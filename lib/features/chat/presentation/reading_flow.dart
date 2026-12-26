@@ -75,12 +75,49 @@ class ReadingFlow extends StatelessWidget {
   static ReadingFlow? fromText(String text, {required bool live}) {
     final lines = text.trim().split('\n');
     // Keep completed cards in place while the next label is in flight.
-    if (live && lines.length.isEven && _arrow.hasMatch(_line(lines.last))) {
+    if (live && _arrow.hasMatch(_line(lines.last))) {
       lines.removeLast();
     }
-    final stages = _stages(lines.elementAtOrNull);
-    if (stages.length < 2 || stages.length * 2 - 1 != lines.length) return null;
+    final stages = <String>[];
+    final group = <String>[];
+    for (final (i, raw) in lines.indexed) {
+      final line = _line(raw);
+      if (line.isEmpty) return null;
+      if (_arrow.hasMatch(line)) {
+        if (group.isEmpty) return null;
+        stages.add(group.join('\n'));
+        group.clear();
+        continue;
+      }
+      if (group.isNotEmpty && !(live && i == lines.length - 1)) {
+        final arrow = line.indexOf('→');
+        if (arrow <= 0 || arrow == line.length - 1) return null;
+      }
+      group.add(line);
+    }
+    if (stages.isEmpty || group.isEmpty) return null;
+    stages.add(group.join('\n'));
     return ReadingFlow(stages);
+  }
+
+  Widget _recommendation(ThemeData theme, String row) {
+    final split = row.indexOf('→') + 1;
+    if (split == 0) return SelectableText(row);
+    return SelectableText.rich(
+      TextSpan(
+        style: theme.textTheme.bodyMedium,
+        children: [
+          TextSpan(text: row.substring(0, split)),
+          TextSpan(
+            text: row.substring(split),
+            style: TextStyle(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -117,13 +154,23 @@ class ReadingFlow extends StatelessWidget {
                   ),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: SelectableText(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    height: 1.45,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SelectableText(
+                      label.split('\n').first,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        height: 1.45,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    for (final row in label.split('\n').skip(1))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _recommendation(theme, row),
+                      ),
+                  ],
                 ),
               ),
             ],

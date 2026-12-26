@@ -1591,6 +1591,31 @@ $flow
     await tester.pumpAndSettle();
   }
 
+  testWidgets('多行推荐在流式和完成时分组显示', (tester) async {
+    const body = '''~~~text
+竞技对抗
+  看重战术 → CS2
+  喜欢生存 → PUBG
+  ↓
+单机剧情
+  快节奏 → Titanfall 2
+↓
+开黑解压
+  四人合作 → Deep Rock Galactic''';
+    for (final live in [true, false]) {
+      await showStreamingReply(
+        tester,
+        live ? body : '$body\n~~~',
+        streaming: live,
+      );
+      expect(find.byType(ReadingFlow), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward_rounded), findsNWidgets(2));
+      expect(find.text('喜欢生存 → PUBG', findRichText: true), findsOneWidget);
+      expect(find.byType(ReplyCodeBlock), findsNothing);
+    }
+    expect(ReadingFlow.fromText('标题\n说明\n↓\n正文', live: false), isNull);
+  });
+
   testWidgets('深浅主题下流程和步骤透明，普通代码保留底色', (tester) async {
     for (final theme in [ThemeData.light(), ThemeData.dark()]) {
       await showStreamingReply(
