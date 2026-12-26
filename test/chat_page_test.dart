@@ -1533,9 +1533,11 @@ $flow
     WidgetTester tester,
     String text, {
     bool streaming = true,
+    ThemeData? theme,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: theme,
         home: Scaffold(
           body: SingleChildScrollView(
             child: ReplyBody(
@@ -1552,6 +1554,55 @@ $flow
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('深浅主题下流程和步骤透明，普通代码保留底色', (tester) async {
+    for (final theme in [ThemeData.light(), ThemeData.dark()]) {
+      await showStreamingReply(
+        tester,
+        '''~~~text
+打开设置
+↓
+选择主题
+~~~
+~~~text
+① 准备材料
+② 开始制作
+~~~
+~~~plaintext
+- 需求分析
+- 开发实现
+~~~
+~~~text
+09:00 准备
+10:30 发布
+~~~
+~~~dart
+void main() {}
+~~~''',
+        streaming: false,
+        theme: theme,
+      );
+      expect(find.byType(ReadingFlow), findsOneWidget);
+      expect(find.byType(ReadingSteps), findsNWidgets(3));
+      final panels = find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).color ==
+                theme.colorScheme.surfaceContainerLow,
+      );
+      for (final type in [ReadingFlow, ReadingSteps]) {
+        expect(
+          find.ancestor(of: find.byType(type), matching: panels),
+          findsNothing,
+        );
+      }
+      expect(
+        find.descendant(of: find.byType(ReplyCodeBlock), matching: panels),
+        findsOneWidget,
+      );
+    }
+  });
 
   testWidgets('文本步骤支持自然编号、缩进说明和无编号节点，保留普通列表与其他代码', (tester) async {
     await showStreamingReply(tester, '''1. 普通观点

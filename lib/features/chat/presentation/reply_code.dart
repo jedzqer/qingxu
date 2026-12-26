@@ -66,50 +66,57 @@ class _ReplyCodeBlockState extends State<ReplyCodeBlock> {
         color: scheme.onSurface,
       ),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Material(
-          color: scheme.surfaceContainer,
-          child: Row(
-            children: [
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  widget.language,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.onSurfaceVariant,
+    return Container(
+      clipBehavior: Clip.hardEdge,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: scheme.surfaceContainer,
+            child: Row(
+              children: [
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    widget.language,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
                 ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.wrap_text_rounded, size: 19),
-                tooltip: _wrap ? '取消自动换行' : '自动换行',
-                isSelected: _wrap,
-                onPressed: () => setState(() => _wrap = !_wrap),
-              ),
-              IconButton(
-                icon: const Icon(Icons.content_copy_rounded, size: 18),
-                tooltip: '复制代码',
-                onPressed: widget.text.isEmpty
-                    ? null
-                    : () => copyChatText(context, widget.text, '已复制代码'),
-              ),
-            ],
+                IconButton(
+                  icon: const Icon(Icons.wrap_text_rounded, size: 19),
+                  tooltip: _wrap ? '取消自动换行' : '自动换行',
+                  isSelected: _wrap,
+                  onPressed: () => setState(() => _wrap = !_wrap),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.content_copy_rounded, size: 18),
+                  tooltip: '复制代码',
+                  onPressed: widget.text.isEmpty
+                      ? null
+                      : () => copyChatText(context, widget.text, '已复制代码'),
+                ),
+              ],
+            ),
           ),
-        ),
-        if (_wrap)
-          Padding(padding: const EdgeInsets.all(14), child: code)
-        else
-          SingleChildScrollView(
-            primary: false,
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.all(14),
-            child: code,
-          ),
-      ],
+          if (_wrap)
+            Padding(padding: const EdgeInsets.all(14), child: code)
+          else
+            SingleChildScrollView(
+              primary: false,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.all(14),
+              child: code,
+            ),
+        ],
+      ),
     );
   }
 }

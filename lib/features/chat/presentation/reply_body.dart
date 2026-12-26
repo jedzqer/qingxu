@@ -169,10 +169,8 @@ class _ReplyBodyState extends State<ReplyBody> {
         height: 1.55,
         backgroundColor: scheme.surfaceContainerLow,
       ),
-      codeblockDecoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-      ),
+      // Markdown also wraps flows and steps in a pre node.
+      codeblockDecoration: const BoxDecoration(),
       blockquoteDecoration: BoxDecoration(
         border: Border(
           left: BorderSide(color: scheme.outlineVariant, width: 3),
