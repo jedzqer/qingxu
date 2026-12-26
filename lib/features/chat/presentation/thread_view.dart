@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
@@ -82,11 +83,10 @@ class ThreadView extends StatelessWidget {
         data: media.copyWith(
           textScaler: _MessageScaler(media.textScaler, preferences.textScale),
         ),
-        child: ListView.builder(
-          primary: false,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-          itemCount: count + 1,
+        child: _ReplyStartScroll(
+          messageCount: messages.length,
+          generating: chat.generatingHere && !chat.stopping,
+          count: count,
           itemBuilder: (context, index) {
             if (index == count) {
               return MotionSwap(
@@ -140,6 +140,137 @@ class ThreadView extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+// The surrounding conversation key gives each thread its own scroll state.
+class _ReplyStartScroll extends StatefulWidget {
+  const _ReplyStartScroll({
+    required this.messageCount,
+    required this.generating,
+    required this.count,
+    required this.itemBuilder,
+  });
+
+  final int messageCount;
+  final bool generating;
+  final int count;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  State<_ReplyStartScroll> createState() => _ReplyStartScrollState();
+}
+
+class _ReplyStartScrollState extends State<_ReplyStartScroll> {
+  final _controller = ScrollController();
+  GlobalKey? _prompt;
+  int? _promptIndex;
+  double? _promptHeight;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.generating && widget.messageCount == 1) _prepare();
+  }
+
+  @override
+  void didUpdateWidget(_ReplyStartScroll oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A retry reuses the existing prompt. Leave its reading position alone.
+    if (widget.generating &&
+        !oldWidget.generating &&
+        widget.messageCount > oldWidget.messageCount) {
+      _prepare();
+    }
+  }
+
+  void _prepare() {
+    final prompt = _prompt = GlobalKey();
+    _promptHeight = null;
+    _promptIndex = widget.messageCount - 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final box = prompt.currentContext?.findRenderObject() as RenderBox?;
+      if (!mounted || box == null || !box.hasSize) return;
+      final position = _controller.position;
+      final top = RenderAbstractViewport.of(box)
+          .getOffsetToReveal(box, 0)
+          .offset;
+      final bottom = top + box.size.height;
+      // Ignore a prompt far below the viewport while reading older messages.
+      if (top > position.pixels + position.viewportDimension + 48 ||
+          bottom - position.pixels <= position.viewportDimension * .5 ||
+          position.isScrollingNotifier.value) {
+        return;
+      }
+      final start = position.pixels;
+      final visible = box.size.height.clamp(
+        0.0,
+        position.viewportDimension * .25,
+      );
+      final target = bottom - visible - 16;
+      // Reserve room first so even a one-line reply can be read in place.
+      setState(() => _promptHeight = box.size.height);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_controller.hasClients ||
+            position.pixels != start ||
+            position.isScrollingNotifier.value ||
+            prompt != _prompt) {
+          return;
+        }
+        final offset = target.clamp(start, position.maxScrollExtent);
+        if (MediaQuery.disableAnimationsOf(context)) {
+          _controller.jumpTo(offset);
+        } else {
+          _controller.animateTo(
+            offset,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final replyIndex = _promptHeight == null ? null : _promptIndex! + 1;
+      return ListView.builder(
+        controller: _controller,
+        primary: false,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+        itemCount: (replyIndex ?? widget.count) + 1,
+        itemBuilder: (context, index) {
+          if (index == replyIndex) {
+            final height = constraints.maxHeight;
+            final visible = _promptHeight!.clamp(0.0, height * .25);
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (height - visible - 24).clamp(0.0, height),
+              ),
+              child: Column(
+                children: [
+                  for (var i = index; i <= widget.count; i++)
+                    widget.itemBuilder(context, i),
+                ],
+              ),
+            );
+          }
+          final item = widget.itemBuilder(context, index);
+          return index == _promptIndex
+              ? KeyedSubtree(key: _prompt, child: item)
+              : item;
+        },
+      );
+    },
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 }
 

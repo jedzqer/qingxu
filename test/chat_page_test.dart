@@ -2459,6 +2459,111 @@ https://example.org/news
     }
   }
 
+  for (final width in [390.0, 960.0]) {
+    testWidgets('宽度 $width 有历史消息时只滚动一次展示回复开头', (tester) async {
+      final (chat, _) = await mount(
+        tester,
+        width: width,
+        preferences: ChatPreferences(reduceMotion: width == 960),
+        history: [
+          Conversation(
+            id: 'history',
+            messages: [
+              const ChatMessage(MessageRole.user, '开头'),
+              ChatMessage(MessageRole.assistant, '旧消息' * 600),
+            ],
+          ),
+        ],
+      );
+      chat.select('history');
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView);
+      final scroll = tester.widget<ListView>(list).controller!.position;
+      expect(scroll.maxScrollExtent, greaterThan(100));
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final start = scroll.pixels;
+      expect(chat.send('继续'), isTrue);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(chat.partialReply, isNotEmpty);
+      final reading = scroll.pixels;
+      expect(reading, greaterThan(start));
+      expect(
+        tester.getTopLeft(find.text('继续').last).dy - tester.getTopLeft(list).dy,
+        inInclusiveRange(0, 48),
+      );
+      expect(
+        tester.getTopLeft(find.byType(ReplyBody).last).dy,
+        lessThan(tester.getBottomLeft(list).dy),
+      );
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(scroll.pixels, reading);
+      chat.stop();
+      await tester.pumpAndSettle();
+
+      scroll.jumpTo(100);
+      await tester.pumpAndSettle();
+      expect(chat.send('再继续'), isTrue);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(chat.partialReply, isNotEmpty);
+      expect(scroll.pixels, 100);
+      chat.stop();
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets('连续发送长消息，手动滚动可中断第二次定位', (tester) async {
+    final (chat, _) = await mount(tester);
+    expect(chat.send('第一条' * 100), isTrue);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    chat.stop();
+    await tester.pumpAndSettle();
+    final list = find.byType(ListView);
+    final scroll = tester.widget<ListView>(list).controller!.position;
+    final first = scroll.pixels;
+    expect(first, greaterThan(0));
+    expect(chat.send('第二条' * 100), isTrue);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(scroll.pixels, greaterThan(first));
+    scroll.jumpTo(first);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(scroll.pixels, first);
+    chat.stop();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('首条长消息只保留末尾，回复开头保持在上方', (tester) async {
+    final (chat, _) = await mount(tester);
+    expect(chat.send('长消息' * 300), isTrue);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final list = find.byType(ListView);
+    final rect = tester.getRect(list);
+    final top = tester.getTopLeft(find.byType(ReplyBody)).dy;
+    expect(top - rect.top, closeTo(rect.height * .25 + 16, 2));
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(tester.getTopLeft(find.byType(ReplyBody)).dy, top);
+    chat.stop();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'offline stream preserves the reading position and can be stopped',
     (tester) async {
