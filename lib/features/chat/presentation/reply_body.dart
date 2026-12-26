@@ -7,6 +7,7 @@ import '../domain/chat_models.dart';
 import '../domain/reply_content.dart';
 import 'motion_swap.dart';
 import 'reading_components.dart';
+import 'reading_flow.dart';
 import 'reading_table.dart';
 import 'reply_code.dart';
 import 'reply_questions.dart';
@@ -15,6 +16,11 @@ import 'reply_image.dart';
 import 'search_results.dart';
 import 'streaming_markdown.dart';
 import 'streaming_text.dart';
+
+final _replyExtensions = md.ExtensionSet([
+  const FlowSyntax(),
+  ...readingTableExtensions.blockSyntaxes,
+], readingTableExtensions.inlineSyntaxes);
 
 class ReplyBody extends StatefulWidget {
   const ReplyBody({
@@ -83,7 +89,7 @@ class _ReplyBodyState extends State<ReplyBody> {
             NoticeBlock(content: final text) ||
             DetailsBlock(content: final text):
           md.Document(
-            extensionSet: readingTableExtensions,
+            extensionSet: _replyExtensions,
             inlineSyntaxes: [citations],
             encodeHtml: false,
           ).parseLines(text.split('\n')).forEach(collect);
@@ -187,7 +193,8 @@ class _ReplyBodyState extends State<ReplyBody> {
       builders: {
         ...readingTableBuilders,
         'img': images,
-        'pre': ReplyCodeBuilder(),
+        'pre': ReplyCodeBuilder(live: live),
+        'reading-flow': FlowBuilder(),
         if (search != null)
           'citation': CitationBuilder(search, widget.onOpenLink, _loadIcons),
       },
@@ -286,7 +293,7 @@ class _ReplyMarkdown extends MarkdownBody {
   }) : super(
          selectable: true,
          forceStrutHeight: false,
-         extensionSet: readingTableExtensions,
+         extensionSet: _replyExtensions,
        );
 
   final bool live;

@@ -4,10 +4,15 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import 'chat_clipboard.dart';
+import 'reading_components.dart';
+import 'reading_flow.dart';
 
 /// Use the Markdown parser's preformatted node so inline code, indentation,
 /// escaped delimiters and nested fences retain their normal semantics.
 class ReplyCodeBuilder extends MarkdownElementBuilder {
+  ReplyCodeBuilder({this.live = false});
+  final bool live;
+
   @override
   Widget visitElementAfterWithContext(
     BuildContext context,
@@ -19,6 +24,15 @@ class ReplyCodeBuilder extends MarkdownElementBuilder {
     final language = code is md.Element ? code.attributes['class'] : null;
     // CommonMark appends one line break. Never trim the author's whitespace.
     final text = element.textContent.replaceFirst(RegExp(r'\n$'), '');
+    if (const {
+      'language-text',
+      'language-plaintext',
+    }.contains(language?.toLowerCase())) {
+      final flow =
+          ReadingFlow.fromText(text, live: live) ??
+          ReadingSteps.fromText(text, live: live);
+      if (flow != null) return flow;
+    }
     return ReplyCodeBlock(
       text: text,
       language: language?.replaceFirst('language-', '') ?? '代码',

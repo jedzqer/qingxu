@@ -11,15 +11,12 @@ String _systemPrompt(ChatPreferences preferences, String? search) => [
 const _formatPrompt = '''
 【默认排版】
 支持 Markdown 和代码高亮，请注明代码语言。
-表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。''';
+表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。
+text 代码块里，单独一行 ↓ 会串起居中卡片，以 1.、-、09:00 开头的各行分别显示为编号步骤、圆点连线、时间线，缩进的文字作为补充说明。''';
 
 const _componentPrompt = '''
 【可选组件】
 按需使用，不重复正文。每个 qingxu 代码块只放一个 JSON 对象。
-教程、行程用 steps，自动编号，未知时间省略。
-```qingxu
-{"type":"steps","items":["准备",["出发","步行","09:00"]]}
-```
 ```qingxu
 {"type":"metrics","items":[["路程",3,"公里"],["难度","低"]]}
 ```

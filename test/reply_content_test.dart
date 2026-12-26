@@ -13,12 +13,9 @@ const _question = '''```qingxu
 ```''';
 
 void main() {
-  test('独立组件复制时保留时间、数值和折叠正文', () {
+  test('独立组件复制时保留数值和折叠正文', () {
     const text = '''```qingxu
 {"type":"metrics","items":[["路程",2.5,"公里"],["难度","轻松"]],"caption":"仅供参考"}
-```
-```qingxu
-{"type":"steps","title":"步行计划","items":[["码头","向北走","16:00"],["木桥","休息"],"返回"]}
 ```
 ```qingxu
 {"type":"details","title":"补充","content":"**穿防滑鞋**"}
@@ -26,11 +23,6 @@ void main() {
     expect(readableReply(text), '''路程　2.5公里
 难度　轻松
 仅供参考
-
-步行计划
-1. 16:00 码头 向北走
-2. 木桥 休息
-3. 返回
 
 补充
 **穿防滑鞋**''');
@@ -64,11 +56,8 @@ void main() {
   test('保留有效项目，忽略无效数据', () {
     const text = '''```qingxu
 {"type":"metrics","items":[[],["负载",0],{},["路程"],["状态",null]]}
-```
-```qingxu
-{"type":"steps","items":[null,[""],["检查"],false]}
 ```''';
-    expect(readableReply(text), '负载　0\n\n1. 检查');
+    expect(readableReply(text), '负载　0');
   });
 
   test('HTML 只渲染完整的专用代码块', () {

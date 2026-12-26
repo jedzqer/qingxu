@@ -148,8 +148,11 @@ void main() {
     expect(prompt, startsWith('你是一个 AI 助手。\n\n【默认排版】'));
     expect(prompt, isNot(contains('【离线 HTML】')));
     expect(prompt, isNot(contains('【本轮联网搜索】')));
+    expect(prompt, contains('text 代码块'));
+    expect(prompt, contains('编号步骤、圆点连线、时间线'));
+    expect(prompt, contains('↓'));
+    expect(prompt, isNot(contains('"steps"')));
     expect(parseReply(prompt).where((block) => block is! MarkdownBlock), [
-      isA<StepsBlock>(),
       isA<MetricsBlock>(),
       isA<NoticeBlock>(),
       isA<DetailsBlock>(),
@@ -1054,7 +1057,7 @@ void main() {
           messages.first['content'],
           contains(
             '【默认排版】\n支持 Markdown 和代码高亮，请注明代码语言。\n'
-            '表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。\n\n【可选组件】',
+            '表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。',
           ),
         );
         expect(messages.first['content'], contains('可跳过'));

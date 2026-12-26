@@ -52,11 +52,6 @@ final class NoticeBlock extends ReadingBlock {
   final String content;
 }
 
-final class StepsBlock extends ReadingBlock {
-  const StepsBlock(super.title, this.items);
-  final List<({String title, String description, String time})> items;
-}
-
 final class MetricsBlock extends ReadingBlock {
   const MetricsBlock(super.title, this.items, this.caption);
   final List<({String label, String value, String unit})> items;
@@ -256,18 +251,6 @@ ReadingBlock _readingBlock(Map data) {
         title.isEmpty ? '查看详情' : title,
         _text(data['content']),
       );
-    case 'steps':
-      return StepsBlock(
-        title,
-        _rows(items, 24, (item) {
-          final row = item is String ? [item] : _items(item, 3);
-          return (
-            title: _text(row.first),
-            description: _optional(row.elementAtOrNull(1)),
-            time: _optional(row.elementAtOrNull(2)),
-          );
-        }),
-      );
     case 'metrics':
       return MetricsBlock(
         title,
@@ -413,15 +396,6 @@ String _readableBlock(ReadingBlock block) => [
   ...switch (block) {
     NoticeBlock() => [_copyMarkdown(block.content)],
     DetailsBlock() => [_copyMarkdown(block.content)],
-    StepsBlock() => [
-      for (final (index, step) in block.items.indexed)
-        [
-          '${index + 1}.',
-          if (step.time.isNotEmpty) step.time,
-          step.title,
-          if (step.description.isNotEmpty) step.description,
-        ].join(' '),
-    ],
     MetricsBlock() => [
       for (final item in block.items) '${item.label}　${item.value}${item.unit}',
       if (block.caption.isNotEmpty) block.caption,

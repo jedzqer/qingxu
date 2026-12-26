@@ -12,6 +12,7 @@ import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 import 'package:qingxu/features/chat/presentation/conversation_sidebar.dart';
 import 'package:qingxu/features/chat/presentation/reading_components.dart';
+import 'package:qingxu/features/chat/presentation/reading_flow.dart';
 import 'package:qingxu/features/chat/presentation/reply_body.dart';
 import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/reply_code.dart';
@@ -1432,10 +1433,54 @@ void main() {
     return writes;
   }
 
-  testWidgets('顺序步骤自动编号，折叠说明可展开，复制可读内容或原始回复', (tester) async {
-    const reply = '''```qingxu
-{"type":"steps","items":["打开设置",["选择主题","跟随系统"]]}
+  testWidgets('冷刺激流程识别 Markdown 换行和缩进，保留前后正文及非流程代码', (tester) async {
+    const labels = [
+      '手指受到寒冷刺激',
+      '血管收缩，减少散热',
+      '手指温度持续下降',
+      '血管暂时舒张',
+      '温暖血液流入手指',
+      '手指温度回升',
+      '血管再次收缩',
+      '周期循环',
+    ];
+    final flow = labels.join('\\\n&#x20;       ↓\\\n');
+    final (chat, _) = await mount(
+      tester,
+      history: [
+        Conversation(
+          id: 'cold',
+          messages: [
+            const ChatMessage(MessageRole.user, '为什么？'),
+            ChatMessage(MessageRole.assistant, '''过程如下
+$flow
+以上是一个周期。
+```dart
+甲
+↓
+乙
 ```
+```text
+甲
+↓
+```'''),
+          ],
+        ),
+      ],
+    );
+    chat.select('cold');
+    await tester.pumpAndSettle();
+    expect(tester.widget<ReadingFlow>(find.byType(ReadingFlow)).stages, labels);
+    expect(find.byIcon(Icons.arrow_downward_rounded), findsNWidgets(7));
+    expect(find.text('过程如下'), findsOneWidget);
+    expect(find.text('以上是一个周期。'), findsOneWidget);
+    expect(find.byType(ReplyCodeBlock), findsNWidgets(2));
+  });
+
+  testWidgets('正文流程居中，折叠说明可展开，复制可读内容或原始回复', (tester) async {
+    const reply = '''打开设置
+    ↓
+选择主题
 ```qingxu
 {"type":"details","title":"补充说明","content":"**可随时更改**"}
 ```''';
@@ -1445,7 +1490,7 @@ void main() {
       preferences: const ChatPreferences(reduceMotion: true),
       history: [
         Conversation(
-          id: 'steps',
+          id: 'flow',
           messages: const [
             ChatMessage(MessageRole.user, '如何设置？'),
             ChatMessage(MessageRole.assistant, reply),
@@ -1453,10 +1498,10 @@ void main() {
         ),
       ],
     );
-    chat.select('steps');
+    chat.select('flow');
     await tester.pumpAndSettle();
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
+    expect(find.byType(ReadingFlow), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_downward_rounded), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('选择主题')).dy,
       greaterThan(tester.getTopLeft(find.text('打开设置')).dy),
@@ -1470,7 +1515,7 @@ void main() {
     final copy = find.byTooltip('复制消息').last;
     await tester.tap(copy);
     await tester.pumpAndSettle();
-    expect(clipboard.single, '1. 打开设置\n2. 选择主题 跟随系统\n\n补充说明\n**可随时更改**');
+    expect(clipboard.single, '打开设置\n    ↓\n选择主题\n\n补充说明\n**可随时更改**');
     await tester.longPress(copy);
     await tester.pumpAndSettle();
     expect(clipboard, [isA<String>(), reply]);
@@ -1483,6 +1528,121 @@ void main() {
     expect(clipboard, [isA<String>(), reply, reply]);
   });
 
+  Future<void> showStreamingReply(
+    WidgetTester tester,
+    String text, {
+    bool streaming = true,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ReplyBody(
+              message: ChatMessage(MessageRole.assistant, text),
+              streaming: streaming,
+              nextMessage: null,
+              onSubmit: null,
+              onCopyLink: (_) {},
+              onOpenLink: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('文本步骤支持自然编号、缩进说明和无编号节点，保留普通列表与其他代码', (tester) async {
+    await showStreamingReply(tester, '''1. 普通观点
+2. 另一观点
+
+- 普通清单
+- 另一项目
+
+```text
+① 准备材料
+  先清点数量。
+  再检查质量。
+
+② 开始制作
+```
+```plaintext
+- 需求分析
+- 开发实现
+• 测试验收
+```
+```text
+1.23
+4.56
+```
+```text
+1. 打开
+- 混用标记
+```
+```text
+25:30 错误时间
+26:00 仍是文本
+```
+```python
+1. 示例
+2. 示例
+```''', streaming: false);
+    expect(find.byType(ReadingSteps), findsNWidgets(2));
+    expect(find.byType(ReplyCodeBlock), findsNWidgets(4));
+    expect(find.text('先清点数量。\n再检查质量。'), findsOneWidget);
+    expect(find.text('准备材料'), findsOneWidget);
+    expect(find.text('测试验收'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(ReadingSteps).first,
+        matching: find.text('2'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ReadingSteps).last,
+        matching: find.text('2'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('追加编号和时间时保留已排版的步骤，未完成的标记在停止后原样显示', (tester) async {
+    for (final (start, tail) in [
+      ('1. 出发\n2. 到站', '3.'),
+      ('9:00 出发\n10:00 到站', '11:'),
+    ]) {
+      final text = '```text\n$start';
+      await showStreamingReply(tester, text);
+      final before = tester.getTopLeft(find.text('出发'));
+      await showStreamingReply(tester, '$text\n$tail');
+      expect(tester.getTopLeft(find.text('出发')), before);
+      await showStreamingReply(tester, '$text\n$tail', streaming: false);
+      expect(
+        tester.widget<ReplyCodeBlock>(find.byType(ReplyCodeBlock)).text,
+        endsWith(tail),
+      );
+    }
+  });
+
+  testWidgets('流式流程等待下一阶段时保留已有卡片，结束后不吞掉悬空箭头', (tester) async {
+    const start = '```text\n准备\n↓\n出发';
+    await showStreamingReply(tester, start);
+    final before = tester.getCenter(find.text('准备'));
+    const pending = '$start\n    ↓';
+    await showStreamingReply(tester, pending);
+    expect(find.byType(ReplyCodeBlock), findsNothing);
+    expect(tester.getCenter(find.text('准备')), before);
+    await showStreamingReply(tester, '$pending\n到达');
+    expect(find.byIcon(Icons.arrow_downward_rounded), findsNWidgets(2));
+    await showStreamingReply(tester, pending, streaming: false);
+    expect(
+      tester.widget<ReplyCodeBlock>(find.byType(ReplyCodeBlock)).text,
+      endsWith('↓'),
+    );
+  });
+
   testWidgets('流式追加的相邻组件共享卡片，已展开的说明保持原位且能独立收起', (tester) async {
     const details = '''```qingxu
 {"type":"details","title":"补充说明","content":"带上水"}
@@ -1490,44 +1650,28 @@ void main() {
     const notice = '''```qingxu
 {"type":"notice","content":"雨后路滑"}
 ```''';
-    Future<void> show(String text, {bool streaming = true}) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ReplyBody(
-                message: ChatMessage(MessageRole.assistant, text),
-                streaming: streaming,
-                nextMessage: null,
-                onSubmit: null,
-                onCopyLink: (_) {},
-                onOpenLink: (_) {},
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    }
-
     final sections = find.byType(ReadingSection);
     final titles = find.text('补充说明');
-    await show(details);
+    await showStreamingReply(tester, details);
     await tester.tap(titles);
     await tester.pumpAndSettle();
     final before = tester.getTopLeft(titles);
     expect(find.text('带上水'), findsOneWidget);
-    await show('$details\n\n${notice.substring(0, 15)}');
+    await showStreamingReply(tester, '$details\n\n${notice.substring(0, 15)}');
     expect(tester.widget<ReadingSection>(sections).blocks, hasLength(1));
     const joined = '$details\n\n$notice\n$details';
-    await show(joined);
+    await showStreamingReply(tester, joined);
     expect(tester.widget<ReadingSection>(sections).blocks, hasLength(3));
     expect(tester.getTopLeft(titles.first), before);
     expect(find.text('带上水'), findsOneWidget);
     await tester.tap(titles.last);
     await tester.pumpAndSettle();
     expect(find.text('带上水'), findsNWidgets(2));
-    await show('$joined\n\n正文\n\n$notice', streaming: false);
+    await showStreamingReply(
+      tester,
+      '$joined\n\n正文\n\n$notice',
+      streaming: false,
+    );
     expect(
       tester.widgetList<ReadingSection>(sections).map((s) => s.blocks.length),
       [3, 1],
@@ -1554,8 +1698,10 @@ void main() {
             id: 'timeline',
             messages: const [
               ChatMessage(MessageRole.user, '走走'),
-              ChatMessage(MessageRole.assistant, '''```qingxu
-{"type":"steps","items":[["从湖边的旧书亭沿着木栈道出发","步行至桥边","16:00"],"折返"]}
+              ChatMessage(MessageRole.assistant, '''```text
+16:00 从湖边的旧书亭沿着木栈道出发
+        ↓
+折返
 ```
 ```qingxu
 {"type":"metrics","items":[["估计里程",12.5,"公里"],["路线难度","轻松"]]}
@@ -1573,13 +1719,19 @@ void main() {
       expect(card, findsOneWidget);
       expect(
         find.descendant(of: card, matching: find.byType(Divider)),
-        findsNWidgets(2),
+        findsOneWidget,
       );
-      expect(find.text('1'), findsNothing);
-      expect(find.text('2'), findsNothing);
-      final time = find.text('16:00');
-      final scheme = Theme.of(tester.element(time)).colorScheme;
-      expect(tester.widget<Text>(time).style!.color, scheme.primary);
+      final arrow = find.byIcon(Icons.arrow_downward_rounded);
+      final scheme = Theme.of(tester.element(arrow)).colorScheme;
+      final center = tester.getCenter(arrow);
+      expect(center.dx, closeTo(tester.getCenter(card).dx, .01));
+      final top = tester
+          .getRect(find.text('16:00 从湖边的旧书亭沿着木栈道出发'))
+          .bottomCenter;
+      final bottom = tester.getRect(find.text('折返')).topCenter;
+      expect(center.dx, closeTo(top.dx, .01));
+      expect(center.dx, closeTo(bottom.dx, .01));
+      expect(center.dy, closeTo((top.dy + bottom.dy) / 2, .01));
       final icon = tester.widget<Icon>(
         find.byIcon(Icons.warning_amber_rounded),
       );
@@ -1745,6 +1897,8 @@ https://example.org/news
     expect(chat.busy, isFalse);
     expect(find.text('整理旅行相册'), findsOneWidget);
     expect(find.text('已整理'), findsOneWidget);
+    expect(find.byType(ReadingSteps), findsOneWidget);
+    expect(find.text('挑出代表画面'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
     expect(find.text('相似的照片怎么选？'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1763,7 +1917,9 @@ https://example.org/news
     expect(chat.busy, isFalse);
     expect(find.byType(ReadingTable), findsNWidgets(2));
     expect(find.text('湖畔木桥散步路线'), findsOneWidget);
+    expect(find.byType(ReadingSteps), findsOneWidget);
     expect(find.text('16:20'), findsOneWidget);
+    expect(find.text('木桥看芦苇'), findsOneWidget);
     expect(find.text('给回程留点天光'), findsOneWidget);
     expect(find.text('提交选择'), findsOneWidget);
     expect(tester.takeException(), isNull);

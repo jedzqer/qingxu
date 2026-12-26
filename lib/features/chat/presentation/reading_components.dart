@@ -56,7 +56,6 @@ class ReadingSection extends StatelessWidget {
         child: markdown(block.content),
       ),
       NoticeBlock() => _Notice(block: block, child: markdown(block.content)),
-      StepsBlock() => titled(_Steps(block)),
       MetricsBlock() => titled(_Metrics(block)),
     };
   }
@@ -134,115 +133,176 @@ class _Notice extends StatelessWidget {
   }
 }
 
-class _Steps extends StatelessWidget {
-  const _Steps(this.block);
-  final StepsBlock block;
+typedef _Step = ({
+  String? number,
+  String time,
+  String title,
+  String description,
+});
+
+// Only explicit plain-text fences opt into this layout. Ordinary Markdown
+// lists retain their nesting, links and inline formatting.
+class ReadingSteps extends StatelessWidget {
+  const ReadingSteps._(this._items);
+  final List<_Step> _items;
+
+  static final _prefix = RegExp(
+    r'^(?:(\d{1,3})(?:\.(?!\d)|[、)）．])\s*|([①-⑳])\s*|[-•]\s+|((?:[01]?\d|2[0-3])[:：][0-5]\d)\s+)(\S.*)$',
+  );
+  static final _partial = RegExp(
+    r'^(?:\d{1,3}(?:[.、)）．]|[:：]\d{0,2})?|[①-⑳•-])$',
+  );
+
+  static ReadingSteps? fromText(String text, {required bool live}) {
+    final lines = text.trimRight().split('\n');
+    final items = <_Step>[];
+    for (final (i, raw) in lines.indexed) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      final match = _prefix.firstMatch(line);
+      if (match == null) {
+        if (live && i == lines.length - 1 && _partial.hasMatch(line)) break;
+        if (items.isEmpty || raw == raw.trimLeft()) return null;
+        final last = items.removeLast();
+        items.add((
+          number: last.number,
+          time: last.time,
+          title: last.title,
+          description: [
+            if (last.description.isNotEmpty) last.description,
+            line,
+          ].join('\n'),
+        ));
+        continue;
+      }
+      final circled = match[2];
+      final number = circled == null
+          ? match[1]
+          : (circled.codeUnitAt(0) - '①'.codeUnitAt(0) + 1).toString();
+      final time = match[3] ?? '';
+      if (items.isNotEmpty &&
+          ((items.first.number == null) != (number == null) ||
+              items.first.time.isEmpty != time.isEmpty)) {
+        return null;
+      }
+      items.add((
+        number: number,
+        time: time,
+        title: match[4]!,
+        description: '',
+      ));
+    }
+    return items.length >= 2 ? ReadingSteps._(items) : null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // A partially timed itinerary uses one continuous rail, even for stops
-    // without a time. Ordinary procedures use numbered markers throughout.
-    final timed = block.items.any((item) => item.time.isNotEmpty);
+    final items = _items;
+    final dotted = items.first.number == null;
     final center = _titleCenter(context);
-    final marker = timed ? 8.0 : center * 2;
-    final rail = timed ? 13.0 : marker;
+    final marker = dotted ? 8.0 : center * 2;
+    final rail = dotted ? 13.0 : marker;
     final line = scheme.primary.withValues(alpha: .24);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, step) in block.items.indexed)
-          Stack(
-            children: [
-              if (index < block.items.length - 1)
-                Positioned(
-                  left: (rail - 1) / 2,
-                  width: 1,
-                  top: timed ? center : marker + 3,
-                  bottom: timed ? 0 : 3,
-                  child: ColoredBox(color: line),
-                ),
-              if (timed && index > 0)
-                Positioned(
-                  left: (rail - 1) / 2,
-                  top: 0,
-                  height: center,
-                  width: 1,
-                  child: ColoredBox(color: line),
-                ),
-              Positioned(
-                left: (rail - marker) / 2,
-                top: center - marker / 2,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: timed
-                        ? scheme.primary
-                        : scheme.primary.withValues(alpha: .085),
-                    shape: BoxShape.circle,
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, step) in items.indexed)
+            Stack(
+              children: [
+                if (index < items.length - 1)
+                  Positioned(
+                    left: (rail - 1) / 2,
+                    width: 1,
+                    top: dotted ? center : marker + 3,
+                    bottom: dotted ? 0 : 3,
+                    child: ColoredBox(color: line),
                   ),
-                  child: SizedBox.square(
-                    dimension: marker,
-                    child: timed
-                        ? null
-                        : FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '${index + 1}',
-                              semanticsLabel: '第 ${index + 1} 步',
-                              style: TextStyle(
-                                fontSize: 14,
-                                height: 1,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.primary,
+                if (dotted && index > 0)
+                  Positioned(
+                    left: (rail - 1) / 2,
+                    top: 0,
+                    height: center,
+                    width: 1,
+                    child: ColoredBox(color: line),
+                  ),
+                Positioned(
+                  left: (rail - marker) / 2,
+                  top: center - marker / 2,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: dotted
+                          ? scheme.primary
+                          : scheme.primary.withValues(alpha: .085),
+                      shape: BoxShape.circle,
+                    ),
+                    child: SizedBox.square(
+                      dimension: marker,
+                      child: dotted
+                          ? null
+                          : FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                step.number!,
+                                semanticsLabel: '第 ${step.number} 步',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  height: 1,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.primary,
+                                ),
                               ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: EdgeInsets.only(
-                  left: rail + 12,
-                  bottom: index == block.items.length - 1 ? 0 : 16,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 12,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(step.title, style: _title),
-                        if (step.time.isNotEmpty)
-                          Text(
-                            step.time,
-                            style: TextStyle(
-                              color: scheme.primary,
-                              fontSize: 14,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: rail + 12,
+                    bottom: index == items.length - 1 ? 0 : 16,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 12,
+                        crossAxisAlignment: WrapCrossAlignment.start,
+                        children: [
+                          if (step.time.isNotEmpty)
+                            Text(
+                              step.time,
+                              style: TextStyle(
+                                color: scheme.primary,
+                                fontSize: 16,
+                                height: 1.45,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
-                    if (step.description.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        step.description,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 16,
-                          height: 1.55,
-                        ),
+                          Text(step.title, style: _title),
+                        ],
                       ),
+                      if (step.description.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          step.description,
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 16,
+                            height: 1.55,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-      ],
+              ],
+            ),
+        ],
+      ),
     );
   }
 }
