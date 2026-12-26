@@ -120,6 +120,7 @@ class ThreadView extends StatelessWidget {
                     ? ChatMessage(
                         MessageRole.assistant,
                         partial,
+                        extras: chat.replyExtras,
                         search: chat.searchResults,
                       )
                     : messages[index],

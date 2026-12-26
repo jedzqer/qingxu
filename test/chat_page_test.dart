@@ -1888,6 +1888,39 @@ void main() {}
     expect(find.text('[图片：湖]'), findsNothing);
   });
 
+  testWidgets('工具提示按调用位置穿插在回复中', (tester) async {
+    final (chat, _) = await mount(
+      tester,
+      width: 1000,
+      history: [
+        Conversation(
+          id: 'rounds',
+          messages: const [
+            ChatMessage(MessageRole.user, '查询'),
+            ChatMessage(
+              MessageRole.assistant,
+              '先查一下\n\n再确认\n\n## 结论',
+              extras: {
+                'toolRounds': [
+                  {'offset': 4, 'searches': 2, 'tools': 0},
+                  {'offset': 9, 'searches': 0, 'tools': 1},
+                ],
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+    chat.select('rounds');
+    await tester.pumpAndSettle();
+    double top(String label) =>
+        tester.getTopLeft(find.text(label, findRichText: true)).dy;
+    expect(top('先查一下'), lessThan(top('已搜索 2 次')));
+    expect(top('已搜索 2 次'), lessThan(top('再确认')));
+    expect(top('再确认'), lessThan(top('调用工具 1 次')));
+    expect(top('调用工具 1 次'), lessThan(top('结论')));
+  });
+
   testWidgets('正文、表格、裸网址和搜索引用只在点击时交给系统浏览器', (tester) async {
     final opened = browserRequests(tester);
     final (chat, _) = await mount(

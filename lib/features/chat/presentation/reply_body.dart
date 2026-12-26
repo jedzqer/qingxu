@@ -66,11 +66,75 @@ class _ReplyBodyState extends State<ReplyBody> {
     widget.previousImage,
   );
 
+  final _hints = <int, String>{};
+  final _questionIndices = <int, int>{};
+
+  List<ReplyBlock> _parseRounds() {
+    _hints.clear();
+    _questionIndices.clear();
+    final text = widget.message.text;
+    final rounds = widget.message.extras['toolRounds'];
+    if (rounds is! List || rounds.isEmpty) {
+      return parseReply(text, streaming: widget.streaming);
+    }
+    final blocks = <ReplyBlock>[];
+    var start = 0;
+    for (final round in rounds) {
+      if (round case {
+        'offset': int offset,
+        'searches': int searches,
+        'tools': int tools,
+      }) {
+        if (offset < start ||
+            offset > text.length ||
+            searches < 0 ||
+            tools < 0 ||
+            searches + tools == 0) {
+          continue;
+        }
+        if (offset < text.length &&
+            offset != 0 &&
+            !text.startsWith('\n\n', offset)) {
+          continue;
+        }
+        if (offset > start) {
+          blocks.addAll(parseReply(text.substring(start, offset)));
+        }
+        final label = [
+          if (searches > 0) '已搜索 $searches 次',
+          if (tools > 0) '调用工具 $tools 次',
+        ].join(' · ');
+        _hints.update(
+          blocks.length,
+          (value) => '$value · $label',
+          ifAbsent: () => label,
+        );
+        start = offset == 0 || offset == text.length ? offset : offset + 2;
+      }
+    }
+    blocks.addAll(
+      parseReply(text.substring(start), streaming: widget.streaming),
+    );
+    // Survey answers use the block index in the original, unsplit reply.
+    if (blocks.any((b) => b is QuestionBlock)) {
+      final original = parseReply(
+        text,
+        streaming: widget.streaming,
+      ).indexed.where((e) => e.$2 is QuestionBlock).iterator;
+      for (final (i, block) in blocks.indexed) {
+        if (block is QuestionBlock && original.moveNext()) {
+          _questionIndices[i] = original.current.$1;
+        }
+      }
+    }
+    return blocks;
+  }
+
   List<ReplyBlock> _parse() {
     final search = widget.message.search;
     _loadIcons = false;
     _inlineImages = {};
-    final blocks = parseReply(widget.message.text, streaming: widget.streaming);
+    final blocks = _parseRounds();
     if (widget.streaming || search == null) return blocks;
     final icons =
         widget.autoLoadImages &&
@@ -131,7 +195,9 @@ class _ReplyBodyState extends State<ReplyBody> {
       final first = _blocks[start];
       var end = start + 1;
       if (first is ReadingBlock) {
-        while (end < _blocks.length && _blocks[end] is ReadingBlock) {
+        while (end < _blocks.length &&
+            !_hints.containsKey(end) &&
+            _blocks[end] is ReadingBlock) {
           end++;
         }
       }
@@ -226,13 +292,25 @@ class _ReplyBodyState extends State<ReplyBody> {
       );
     }
 
+    Widget hint(String label) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Text(
+        label,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant.withValues(alpha: .8),
+        ),
+      ),
+    );
     final submit = widget.onSubmit;
     final answer = widget.nextMessage?.answer;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final (index, block, end) in _sections) ...[
-          if (index != 0) const SizedBox(height: 18),
+          if (_hints[index] case final label?)
+            hint(label)
+          else if (index != 0)
+            const SizedBox(height: 18),
           MotionSwap(
             child: switch (block) {
               MarkdownBlock() => Align(
@@ -257,10 +335,13 @@ class _ReplyBodyState extends State<ReplyBody> {
                 block: block,
                 closed:
                     widget.nextMessage != null || widget.message.interrupted,
-                submitted: answer?.block == index ? answer?.selections : null,
+                submitted: answer?.block == (_questionIndices[index] ?? index)
+                    ? answer?.selections
+                    : null,
                 onSubmit: submit == null
                     ? null
-                    : (choices) => submit(index, choices),
+                    : (choices) =>
+                          submit(_questionIndices[index] ?? index, choices),
               ),
               PendingBlock() => Container(
                 height: 52,
@@ -272,6 +353,7 @@ class _ReplyBodyState extends State<ReplyBody> {
             },
           ),
         ],
+        if (_hints[_blocks.length] case final label?) hint(label),
         if (!widget.streaming && search != null) ...[
           const SizedBox(height: 6),
           SearchReferences(

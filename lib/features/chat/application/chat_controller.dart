@@ -38,6 +38,9 @@ class ChatController extends ChangeNotifier {
   );
   Stream<Map<String, String>> get branchChanges => _branchChanges.stream;
   final ChatEngine _engine;
+  final _rounds = <Map<String, int>>[];
+  Map<String, Object?> get replyExtras =>
+      _rounds.isEmpty ? const {} : {'toolRounds': List.unmodifiable(_rounds)};
   final _reply = StringBuffer();
   final _errors = <String, String>{};
   ApiSettings _settings = const ApiSettings();
@@ -561,6 +564,19 @@ class ChatController extends ChangeNotifier {
           _reply.write(text);
           _notify();
         },
+        onToolRound: (searches, tools) {
+          if (searches + tools == 0) return;
+          if (_rounds.lastOrNull?['offset'] == _reply.length) {
+            final previousRound = _rounds.removeLast();
+            searches += previousRound['searches']!;
+            tools += previousRound['tools']!;
+          }
+          _rounds.add({
+            'offset': _reply.length,
+            'searches': searches,
+            'tools': tools,
+          });
+        },
         onToolActivity: (active) {
           _usingTool = active;
           _notify();
@@ -590,6 +606,7 @@ class ChatController extends ChangeNotifier {
           compactedTurns: compactedTurns,
           usage: usage,
           modelTurn: modelTurn,
+          extras: replyExtras,
           search: _searchResults,
           interrupted: request.isStopped || _errors.containsKey(id),
         );
@@ -623,6 +640,7 @@ class ChatController extends ChangeNotifier {
       }
       _usingTool = false;
       _searching = false;
+      _rounds.clear();
       _searchResults = null;
       _generatingId = null;
       _request = null;

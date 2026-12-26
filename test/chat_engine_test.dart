@@ -92,6 +92,7 @@ void main() {
     ChatCancellation? cancellation,
     void Function(SearchResults)? results,
     void Function(bool)? activity,
+    void Function(int, int)? round,
     void Function(int)? compacted,
   }) => ChatEngine(model, const [CurrentTimeTool()], search: search).generate(
     settings: settings,
@@ -100,6 +101,7 @@ void main() {
     onText: (_) {},
     onToolActivity: (_) {},
     onSearchResults: results,
+    onToolRound: round,
     onSearchActivity: activity,
     onContextCompacted: compacted,
   );
@@ -401,11 +403,13 @@ void main() {
     final search = _ParallelSearch();
     final model = _ScriptedModel(calls);
     final activity = <bool>[];
+    final rounds = <(int, int)>[];
     final results = <SearchResults>[];
     final run = generate(
       model,
       search: search,
       activity: activity.add,
+      round: (searches, tools) => rounds.add((searches, tools)),
       results: results.add,
     );
     await search.ready.future.timeout(const Duration(seconds: 2));
@@ -416,6 +420,7 @@ void main() {
     search.finish('甲');
     await run;
     expect(activity, [true, false]);
+    expect(rounds, [(3, 0)]);
     expect(results.single.sources.map((s) => s.title), ['甲', '共用', '乙']);
     expect(results.single.images.map((s) => s.description), ['乙', '丙']);
     expect(model.requests, hasLength(2));

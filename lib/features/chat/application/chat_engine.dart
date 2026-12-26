@@ -71,6 +71,7 @@ class ChatEngine {
     required ChatCancellation cancellation,
     required void Function(String) onText,
     required void Function(bool) onToolActivity,
+    void Function(int searches, int tools)? onToolRound,
     void Function(SearchResults)? onSearchResults,
     void Function(bool)? onSearchActivity,
     void Function(int)? onContextCompacted,
@@ -84,6 +85,7 @@ class ChatEngine {
         history.lastOrNull?.role != MessageRole.user) {
       throw const ChatException('附件只能随本轮提问发送。');
     }
+    var searches = 0;
     final active = <String, ChatTool>{if (settings.canUseTools) ..._tools};
     final index = ConversationImages(history);
     final start = _firstTurn(history, settings.preferences.contextTurns);
@@ -123,7 +125,10 @@ class ChatEngine {
           excerpt,
           imageOffset,
           onSearchActivity,
-          onSearchResults,
+          (results) {
+            searches = results.requestCount;
+            onSearchResults?.call(results);
+          },
         );
         active['web_search'] = _SearchTool(
           batch,
@@ -171,6 +176,7 @@ class ChatEngine {
             _searchContext(indexed, excerpt),
           ].join('\n');
           onSearchResults?.call(indexed);
+          onToolRound?.call(indexed.requestCount, 0);
         } finally {
           onSearchActivity?.call(false);
         }
@@ -351,6 +357,7 @@ class ChatEngine {
         throw const ChatException('工具调用次数已达上限。');
       }
 
+      searches = 0;
       onToolActivity(true);
       try {
         // Preserve tool-call order even when a later query finishes first.
@@ -359,6 +366,11 @@ class ChatEngine {
             _execute(active[call.name], call, cancellation),
         ], eagerError: true);
         cancellation.check();
+        final otherCalls = reply.toolCalls.where((call) {
+          final tool = active[call.name];
+          return tool != null && (searches == 0 || tool is! _SearchTool);
+        }).length;
+        onToolRound?.call(searches, otherCalls);
         for (final (i, call) in reply.toolCalls.indexed) {
           messages.add(
             ModelMessage(
