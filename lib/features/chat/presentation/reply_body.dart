@@ -33,7 +33,7 @@ class ReplyBody extends StatefulWidget {
     required this.onCopyLink,
     required this.onOpenLink,
     this.autoLoadImages = false,
-    this.renderHtml = false,
+    this.renderHtmlCards = false,
     this.imageCacheScope,
     this.previousImage,
   });
@@ -45,7 +45,7 @@ class ReplyBody extends StatefulWidget {
   final ValueChanged<String> onCopyLink;
   final ValueChanged<String> onOpenLink;
   final bool autoLoadImages;
-  final bool renderHtml;
+  final bool renderHtmlCards;
   final Object? imageCacheScope;
   final SearchResults? Function(int)? previousImage;
 
@@ -166,7 +166,7 @@ class _ReplyBodyState extends State<ReplyBody> {
           ).parseLines(text.split('\n')).forEach(collect);
         case SearchImageBlock():
           _inlineImages.add(block.id);
-        case HtmlBlock() when widget.renderHtml && !block.page:
+        case HtmlBlock() when widget.renderHtmlCards && !block.page:
           _inlineImages.addAll(ReplyHtml.embeddedImages(block, images));
         default:
           break;
@@ -181,7 +181,7 @@ class _ReplyBodyState extends State<ReplyBody> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.message != widget.message ||
         oldWidget.streaming != widget.streaming ||
-        oldWidget.renderHtml != widget.renderHtml ||
+        oldWidget.renderHtmlCards != widget.renderHtmlCards ||
         oldWidget.autoLoadImages != widget.autoLoadImages) {
       _blocks = _parse();
     }
@@ -320,7 +320,7 @@ class _ReplyBodyState extends State<ReplyBody> {
                     : markdown(block.text),
               ),
               HtmlBlock() =>
-                widget.renderHtml
+                block.page || widget.renderHtmlCards
                     ? ReplyHtml(block: block, images: images)
                     : markdown(block.code),
               ReadingBlock() => ReadingSection(

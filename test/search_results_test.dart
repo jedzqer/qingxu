@@ -73,7 +73,7 @@ void main() {
               onCopyLink: copied.add,
               onOpenLink: opened.add,
               autoLoadImages: auto,
-              renderHtml: html,
+              renderHtmlCards: html,
             ),
           ),
         ),

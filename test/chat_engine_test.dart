@@ -233,7 +233,9 @@ void main() {
     final prompt = messages.first.text;
     expect(prompt, isNot(contains('轻叙')));
     expect(prompt, startsWith('你是一个 AI 助手。\n\n【默认排版】'));
-    expect(prompt, isNot(contains('【离线 HTML】')));
+    expect(prompt, contains('```html 代码块可全屏预览'));
+    expect(prompt, isNot(contains('html-card')));
+    expect(prompt, isNot(contains('全屏 HTML 不支持图片')));
     expect(prompt, isNot(contains('【本轮联网搜索】')));
     expect(prompt, contains('text 代码块自动渲染为原生组件'));
     expect(prompt, contains('每块至少两项，格式统一'));
@@ -277,7 +279,7 @@ void main() {
     final search = _Search();
     const prefs = ChatPreferences(
       customPrompt: '  你是向导。\n请用中文。  ',
-      renderHtml: true,
+      renderHtmlCards: true,
     );
     final prefixes = <String>[];
     for (final settings in [
@@ -311,7 +313,7 @@ void main() {
         prompt.indexOf('【离线 HTML】'),
         greaterThan(prompt.indexOf('【可选组件】')),
       );
-      expect(prompt, contains('整页 HTML 不支持图片。卡片可通过 image://编号 引用本会话已提供的图片。'));
+      expect(prompt, contains('全屏 HTML 不支持图片。卡片可通过 image://编号 引用本会话已提供的图片。'));
       prefixes.add(prompt.split('\n\n【本轮联网搜索】').first);
       expect(
         messages.skip(1).map((m) => m.text),
@@ -1281,7 +1283,7 @@ void main() {
           model: 'mock',
           preferences: const ChatPreferences(
             contextTurns: 1,
-            renderHtml: true,
+            renderHtmlCards: true,
             customPrompt: '  请用中文回复。  ',
             temperature: 0,
           ),
@@ -1657,7 +1659,7 @@ void main() {
       final prompt = messages.first['content'] as String;
       expect(prompt, contains('```qingxu'));
       expect(prompt, isNot(contains('html-card')));
-      expect(prompt, isNot(contains('```html 代码块')));
+      expect(prompt, contains('```html 代码块'));
     },
   );
 }

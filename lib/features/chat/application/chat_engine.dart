@@ -96,7 +96,7 @@ class ChatEngine {
       if (images) active['image_search'] = _SearchTool(batch, images: true);
       searchInstructions = _searchPrompt(
         images: images,
-        cards: settings.preferences.renderHtml,
+        cards: settings.preferences.renderHtmlCards,
       );
     }
     final preferences = settings.preferences;

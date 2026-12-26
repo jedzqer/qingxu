@@ -481,10 +481,10 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       const Divider(height: 1, indent: 16, endIndent: 16),
       SwitchListTile(
-        title: const Text('HTML 渲染'),
-        subtitle: const Text('卡片可引用本会话的搜索配图。整页内容点按后离线打开，不支持图片。'),
-        value: prefs.renderHtml,
-        onChanged: (v) => _save(prefs.copyWith(renderHtml: v)),
+        title: const Text('HTML 卡片渲染'),
+        subtitle: const Text('在回复中直接显示 HTML 卡片，可引用本会话的搜索配图。'),
+        value: prefs.renderHtmlCards,
+        onChanged: (v) => _save(prefs.copyWith(renderHtmlCards: v)),
       ),
       _PreferenceSlider(
         title: '上下文轮数',

@@ -627,7 +627,7 @@ void main() {
     expect(store.history.first.pinned, isTrue);
     expect(chat.selectedId, 'b');
   });
-  testWidgets('HTML 卡片内嵌，页面点击才打开，关闭后恢复源码', (tester) async {
+  testWidgets('HTML 页面和源码均可全屏打开，关闭卡片只恢复卡片源码', (tester) async {
     final (chat, _) = await mount(
       tester,
       history: [
@@ -652,7 +652,7 @@ void main() {
           ],
         ),
       ],
-      preferences: const ChatPreferences(renderHtml: true),
+      preferences: const ChatPreferences(renderHtmlCards: true),
     );
     chat.select('h');
     await tester.pumpAndSettle();
@@ -667,7 +667,8 @@ void main() {
     await tester.tap(find.byTooltip('查看 HTML 源码'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('复制代码'), findsOneWidget);
-    await tester.tap(find.text('关闭'));
+    expect(find.widgetWithText(AppBar, 'HTML 源码'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('全屏查看页面'));
     await tester.pumpAndSettle();
@@ -678,7 +679,8 @@ void main() {
       chat.settings.copyWith(preferences: const ChatPreferences()),
     );
     await tester.pumpAndSettle();
-    expect(find.text('全屏查看页面'), findsNothing);
+    expect(find.text('全屏查看页面'), findsOneWidget);
+    expect(find.byTooltip('查看 HTML 源码'), findsOneWidget);
     expect(
       find.textContaining('<p>卡片正文</p>', findRichText: true),
       findsOneWidget,

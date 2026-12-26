@@ -121,7 +121,7 @@ void main() {
           timeIntervalMinutes: 17,
           showBubbles: false,
           useInAppBrowser: true,
-          renderHtml: true,
+          renderHtmlCards: true,
           customPrompt: '第一行🌱\n下一行',
           contextTurns: 50,
           temperature: 1.2,
@@ -156,7 +156,7 @@ void main() {
     expect(preferences.timeIntervalMinutes, 17);
     expect(preferences.showBubbles, isFalse);
     expect(preferences.useInAppBrowser, isTrue);
-    expect(preferences.renderHtml, isTrue);
+    expect(preferences.renderHtmlCards, isTrue);
     expect(preferences.customPrompt, '第一行🌱\n下一行');
     expect(preferences.contextTurns, 50);
     expect(preferences.temperature, 1.2);
@@ -171,7 +171,7 @@ void main() {
       'qingxu.api.v1':
           '''{"baseUrl":"https://mock.invalid/v1","model":"mock","apiKey":"",
         "preferences":{"theme":"unknown","accent":"blue","textScale":-1,
-        "showBubbles":"false","contextTurns":51,"temperature":4}}''',
+        "renderHtml":true,"showBubbles":"false","contextTurns":51,"temperature":4}}''',
     });
     final preferences = (await LocalChatStore().readSettings()).preferences;
     expect(preferences.theme, AppTheme.system);
@@ -179,7 +179,7 @@ void main() {
     expect(preferences.textScale, 1);
     expect(preferences.showBubbles, isTrue);
     expect(preferences.useInAppBrowser, isFalse);
-    expect(preferences.renderHtml, isFalse);
+    expect(preferences.renderHtmlCards, isFalse);
     expect(preferences.contextTurns, 0);
     expect(preferences.temperature, isNull);
   });

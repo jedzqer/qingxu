@@ -160,22 +160,20 @@ class ReplyHtml extends StatelessWidget {
           trailing: IconButton(
             tooltip: '查看 HTML 源码',
             icon: const Icon(Icons.code_rounded),
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (context) => AlertDialog(
-                scrollable: true,
-                contentPadding: EdgeInsets.zero,
-                clipBehavior: Clip.antiAlias,
-                content: SizedBox(
-                  width: 600,
-                  child: ReplyCodeBlock(text: block.source, language: 'html'),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('关闭'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (context) => Scaffold(
+                  appBar: AppBar(title: const Text('HTML 源码')),
+                  body: SafeArea(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: ReplyCodeBlock(
+                        text: block.source,
+                        language: 'html',
+                      ),
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
           ),

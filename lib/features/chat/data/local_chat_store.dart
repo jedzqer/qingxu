@@ -198,7 +198,7 @@ class LocalChatStore implements ChatStore {
       },
       showBubbles: read<bool>('showBubbles'),
       useInAppBrowser: read<bool>('useInAppBrowser'),
-      renderHtml: read<bool>('renderHtml'),
+      renderHtmlCards: read<bool>('renderHtmlCards'),
       customPrompt: read<String>('customPrompt'),
       contextTurns: turns != null && turns >= 0 && turns <= 50 ? turns : null,
       temperature: temperature != null && temperature >= 0 && temperature <= 2
@@ -218,7 +218,7 @@ class LocalChatStore implements ChatStore {
     'timeIntervalMinutes': preferences.timeIntervalMinutes,
     'showBubbles': preferences.showBubbles,
     'useInAppBrowser': preferences.useInAppBrowser,
-    'renderHtml': preferences.renderHtml,
+    'renderHtmlCards': preferences.renderHtmlCards,
     'customPrompt': preferences.customPrompt,
     'contextTurns': preferences.contextTurns,
     'temperature': preferences.temperature,

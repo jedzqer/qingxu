@@ -23,7 +23,7 @@ class ChatPreferences {
     this.timeIntervalMinutes = 30,
     this.showBubbles = true,
     this.useInAppBrowser = false,
-    this.renderHtml = false,
+    this.renderHtmlCards = false,
     this.customPrompt = '',
     this.contextTurns = 0,
     this.temperature,
@@ -41,7 +41,7 @@ class ChatPreferences {
   final int timeIntervalMinutes;
   final bool showBubbles;
   final bool useInAppBrowser;
-  final bool renderHtml;
+  final bool renderHtmlCards;
   final String customPrompt;
   String get persona =>
       customPrompt.trim().isEmpty ? defaultPersona : customPrompt.trim();
@@ -60,7 +60,7 @@ class ChatPreferences {
     int? timeIntervalMinutes,
     bool? showBubbles,
     bool? useInAppBrowser,
-    bool? renderHtml,
+    bool? renderHtmlCards,
     String? customPrompt,
     int? contextTurns,
     double? temperature,
@@ -76,7 +76,7 @@ class ChatPreferences {
     timeIntervalMinutes: timeIntervalMinutes ?? this.timeIntervalMinutes,
     showBubbles: showBubbles ?? this.showBubbles,
     useInAppBrowser: useInAppBrowser ?? this.useInAppBrowser,
-    renderHtml: renderHtml ?? this.renderHtml,
+    renderHtmlCards: renderHtmlCards ?? this.renderHtmlCards,
     customPrompt: customPrompt ?? this.customPrompt,
     contextTurns: contextTurns ?? this.contextTurns,
     temperature: resetTemperature ? null : temperature ?? this.temperature,

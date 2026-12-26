@@ -295,10 +295,10 @@ void main() {
   testWidgets('模型配置保留回复偏好，恢复默认需确认且保留模型', (tester) async {
     final store = await mount(tester);
     await tap(tester, find.text('回复设置'));
-    await tap(tester, find.text('HTML 渲染'));
-    expect(store.settings.preferences.renderHtml, isTrue);
-    await tap(tester, find.text('HTML 渲染'));
-    expect(store.settings.preferences.renderHtml, isFalse);
+    await tap(tester, find.text('HTML 卡片渲染'));
+    expect(store.settings.preferences.renderHtmlCards, isTrue);
+    await tap(tester, find.text('HTML 卡片渲染'));
+    expect(store.settings.preferences.renderHtmlCards, isFalse);
     expect(find.textContaining('上下文缓存'), findsNothing);
     await tap(tester, find.byType(Slider).last);
     expect(store.settings.preferences.contextTurns, 25);
