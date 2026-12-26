@@ -33,11 +33,23 @@ class ModelMessage {
   final String? reasoning;
 }
 
-/// Transient only. Never write raw reasoning or tool transcripts to storage.
+/// Local replay data for one reply version. Never included in sync payloads.
 class ModelTurn {
-  const ModelTurn(this.scope, this.messages);
+  const ModelTurn(
+    this.scope,
+    this.messages, {
+    this.account,
+    this.directSearch,
+    this.sentAttachments = true,
+  });
+
   final String scope;
   final List<ModelMessage> messages;
+  final String? account;
+  // Exact excerpts, image IDs and empty-result notices appended to the question.
+  final String? directSearch;
+  // A text-only retry must stay text-only when that version is selected.
+  final bool sentAttachments;
 }
 
 /// Counts are nullable independently. A missing cache counter is not a miss.

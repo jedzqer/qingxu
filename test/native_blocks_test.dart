@@ -7,22 +7,25 @@ import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 
+import 'support/ping_tool.dart';
+import 'support/replay.dart';
+
 final _claudeBlocks = [
   {'type': 'thinking', 'thinking': '甲乙', 'signature': 'signature'},
   {'type': 'redacted_thinking', 'data': 'opaque'},
   {'type': 'thinking', 'thinking': '', 'signature': 'empty'},
   for (final id in ['one', 'two'])
-    {'type': 'tool_use', 'id': id, 'name': 'get_local_time', 'input': {}},
+    {'type': 'tool_use', 'id': id, 'name': 'ping', 'input': {}},
 ];
 
 const _geminiParts = [
   {'thought': true, 'text': '思考'},
   {
-    'functionCall': {'id': 'one', 'name': 'get_local_time', 'args': {}},
+    'functionCall': {'id': 'one', 'name': 'ping', 'args': {}},
     'thoughtSignature': 'sig',
   },
   {
-    'functionCall': {'name': 'get_local_time'},
+    'functionCall': {'name': 'ping'},
   },
   {'text': '', 'thoughtSignature': 'trailing'},
 ];
@@ -254,22 +257,28 @@ void main() {
         });
         final output = StringBuffer();
         TokenUsage? usage;
-        await ChatEngine(const OpenAiChatClient(), const [
-          CurrentTimeTool(),
-        ]).generate(
-          settings: ApiSettings(
-            baseUrl: 'http://127.0.0.1:${server.port}/v1',
-            model: 'mock',
-            format: format,
-            toolsEnabled: true,
-            capabilities: const ModelCapabilities(tools: true, reasoning: true),
-          ),
-          history: const [ChatMessage(MessageRole.user, '测试')],
-          cancellation: ChatCancellation(),
-          onText: output.write,
-          onToolActivity: (_) {},
-          onCompleted: (counts, _) => usage = counts,
+        late ModelTurn turn;
+        final settings = ApiSettings(
+          baseUrl: 'http://127.0.0.1:${server.port}/v1',
+          model: 'mock',
+          format: format,
+          toolsEnabled: true,
+          capabilities: const ModelCapabilities(tools: true, reasoning: true),
         );
+        const question = ChatMessage(MessageRole.user, '测试');
+        Future<void> run(List<ChatMessage> history) =>
+            ChatEngine(const OpenAiChatClient(), const [PingTool()]).generate(
+              settings: settings,
+              history: history,
+              cancellation: ChatCancellation(),
+              onText: output.write,
+              onToolActivity: (_) {},
+              onCompleted: (counts, raw) {
+                usage = counts;
+                turn = raw;
+              },
+            );
+        await run([question]);
         expect(output.toString(), '完成');
         expect(requests, hasLength(2));
         final body = requests.last;
@@ -281,14 +290,14 @@ void main() {
         if (claude) {
           expect(
             body['tools'].single['input_schema'],
-            const CurrentTimeTool().definition.parameters,
+            const PingTool().definition.parameters,
           );
           expect(dialogue[1]['content'], _claudeBlocks);
           final results = dialogue.last['content'] as List;
           expect(results.map((part) => part['tool_use_id']), ['one', 'two']);
           for (final part in results) {
             expect(part['type'], 'tool_result');
-            expect(jsonDecode(part['content']), contains('utc_time'));
+            expect(jsonDecode(part['content']), {'ok': true});
           }
         } else {
           expect(usage?.inputTokens, 6000);
@@ -298,7 +307,7 @@ void main() {
             body['tools']
                 .single['functionDeclarations']
                 .single['parametersJsonSchema'],
-            const CurrentTimeTool().definition.parameters,
+            const PingTool().definition.parameters,
           );
           expect(dialogue[1]['parts'], _geminiParts);
           final results = dialogue.last['parts'] as List;
@@ -306,10 +315,23 @@ void main() {
           expect(results.first['functionResponse']['id'], 'one');
           expect(results.last['functionResponse'], isNot(contains('id')));
           for (final part in results) {
-            expect(part['functionResponse']['name'], 'get_local_time');
-            expect(part['functionResponse']['response'], contains('utc_time'));
+            expect(part['functionResponse']['name'], 'ping');
+            expect(part['functionResponse']['response'], {'ok': true});
           }
         }
+        await run(
+          reloadAndContinue([
+            question,
+            ChatMessage(
+              MessageRole.assistant,
+              output.toString(),
+              modelTurn: turn,
+            ),
+          ]),
+        );
+        final replay = requests.last[claude ? 'messages' : 'contents'] as List;
+        expect(replay.take(dialogue.length), dialogue);
+        expect(replay, hasLength(dialogue.length + 2));
       });
     }
   }

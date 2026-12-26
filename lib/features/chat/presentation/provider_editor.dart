@@ -676,7 +676,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         margin: EdgeInsets.zero,
         child: SwitchListTile(
           title: const Text('启用工具调用'),
-          subtitle: const Text('允许支持工具调用的模型查询本机时间，并在联网搜索开启时按需搜索。'),
+          subtitle: const Text('开启联网搜索后，支持工具调用的模型可按需搜索。'),
           secondary: const Icon(Icons.extension_outlined),
           value: _tools,
           onChanged: _saving ? null : (value) => setState(() => _tools = value),

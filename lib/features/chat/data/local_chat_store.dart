@@ -273,7 +273,7 @@ class LocalChatStore implements ChatStore {
     );
     _revision = result.revision;
     final order = result.order;
-    // Keep transient model context and object identity for untouched rows.
+    // Keep object identity for untouched rows.
     final merged = order == null
         ? null
         : List<Conversation>.unmodifiable([

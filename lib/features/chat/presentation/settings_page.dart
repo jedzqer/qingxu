@@ -482,7 +482,7 @@ class _SettingsPageState extends State<SettingsPage> {
       const Divider(height: 1, indent: 16, endIndent: 16),
       SwitchListTile(
         title: const Text('HTML 渲染'),
-        subtitle: const Text('卡片可嵌入本轮搜索配图，加载方式跟随搜索设置。整页内容点按后离线打开。'),
+        subtitle: const Text('卡片可引用本会话的搜索配图。整页内容点按后离线打开，不支持图片。'),
         value: prefs.renderHtml,
         onChanged: (v) => _save(prefs.copyWith(renderHtml: v)),
       ),
@@ -495,7 +495,7 @@ class _SettingsPageState extends State<SettingsPage> {
         format: (v) => v == 0 ? '全部' : '最近 ${v.round()} 轮',
         onCommit: (v) => _save(prefs.copyWith(contextTurns: v.round())),
         preview: (_) => Text(
-          '含本次提问。接近模型上限时会节选或省略早期内容，本机保留完整记录。',
+          '含本次提问。续聊会重发范围内可用的附件和搜索资料。接近模型上限时会节选或省略早期内容，本机保留完整记录。',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

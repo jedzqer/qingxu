@@ -77,6 +77,29 @@ bool isTextAttachment(ChatAttachment file) =>
         file.mimeType != 'application/pdf' &&
         _textExtensions.contains(file.name.split('.').last.toLowerCase());
 
+// Imported or partially synced messages can have missing or unsupported files.
+// A bad historical file must not prevent sending the rest of the conversation.
+List<ChatAttachment> historyAttachments(
+  ChatMessage message,
+  ApiSettings settings,
+) {
+  final files = <ChatAttachment>[];
+  var total = 0;
+  for (final file in message.attachments) {
+    if (files.length == maxAttachments) break;
+    try {
+      validateAttachments([file], settings: settings);
+    } on ChatException {
+      continue;
+    }
+    final size = file.bytes!.length;
+    if (total + size > _maxTotalBytes) continue;
+    files.add(file);
+    total += size;
+  }
+  return files;
+}
+
 void validateAttachments(
   List<ChatAttachment> attachments, {
   ApiSettings? settings,

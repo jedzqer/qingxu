@@ -13,6 +13,7 @@ import '../domain/web_search.dart';
 import 'extra_fields.dart';
 
 part 'sync_database.dart';
+part 'model_turns.dart';
 
 /// Synchronous operations run in a worker isolate owned by LocalChatStore.
 class ConversationDatabase {
@@ -28,6 +29,11 @@ class ConversationDatabase {
       db.execute('PRAGMA foreign_keys = ON');
       if (db.userVersion < 2) _migrate(db);
       if (db.userVersion != 2) throw const UnsupportedStorageVersion();
+      // Keep private model transcripts out of the body projected into WebDAV.
+      db.execute('''CREATE TABLE IF NOT EXISTS conversation_replay (
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        payload TEXT NOT NULL
+      ) WITHOUT ROWID''');
       return action(db);
     } finally {
       db.close();
@@ -119,7 +125,10 @@ class ConversationDatabase {
       for (final row in db.select('SELECT hash, bytes FROM attachments'))
         row['hash'] as String: row['bytes'] as Uint8List,
     };
-    final query = db.prepare('SELECT * FROM conversations ORDER BY position');
+    final query = db.prepare(
+      '''SELECT c.*, r.payload FROM conversations c
+      LEFT JOIN conversation_replay r ON r.conversation_id = c.id ORDER BY c.position''',
+    );
     final result = <Conversation>[];
     try {
       final cursor = query.selectCursor();
@@ -138,7 +147,11 @@ class ConversationDatabase {
             source: row['source'] as String?,
             createdAtMs: row['created_at_ms'] as int?,
             updatedAtMs: row['updated_at_ms'] as int?,
-            messages: _messages(body['messages'] as List, blobs),
+            messages: _messages(
+              body['messages'] as List,
+              blobs,
+              _readReplay(row['payload']),
+            ),
           ),
         );
       }
@@ -221,6 +234,7 @@ class ConversationDatabase {
             return hash;
           }
 
+          final replay = <String, Object?>{};
           // An update must not delete other features' child rows by cascade.
           save.execute([
             id,
@@ -230,8 +244,20 @@ class ConversationDatabase {
             item.source,
             item.createdAtMs,
             item.updatedAtMs,
-            _encode(item, persist),
+            _encode(item, persist, replay),
           ]);
+          if (replay.isNotEmpty) {
+            db.execute(
+              '''INSERT INTO conversation_replay (conversation_id, payload)
+              VALUES (?, ?) ON CONFLICT(conversation_id) DO UPDATE SET payload=excluded.payload''',
+              [id, jsonEncode(replay)],
+            );
+          } else if (previous != null) {
+            db.execute(
+              'DELETE FROM conversation_replay WHERE conversation_id = ?',
+              [id],
+            );
+          }
           db.execute(
             'DELETE FROM conversation_attachments WHERE conversation_id = ?',
             [id],
@@ -266,11 +292,15 @@ class ConversationDatabase {
   List<ChatMessage> _messages(
     List<dynamic> entries, [
     Map<String, Uint8List> blobs = const {},
+    Map<String, dynamic> replay = const {},
   ]) => [
-    for (final message in entries)
+    for (final (i, message) in entries.indexed)
       if (message['versions'] case final List versions)
         ChatMessage.fromVersions(
-          [for (final version in versions) _message(version, blobs)],
+          [
+            for (final (v, version) in versions.indexed)
+              _message(version, blobs, _readTurn(replay, i, v, version)),
+          ],
           message['selectedIndex'] as int,
           versionExtras: extraFields(message, const {
             'versions',
@@ -278,78 +308,80 @@ class ConversationDatabase {
           }),
         )
       else
-        _message(message, blobs),
+        _message(message, blobs, _readTurn(replay, i, 0, message)),
   ];
 
-  ChatMessage _message(Map message, Map<String, Uint8List> blobs) =>
-      ChatMessage(
-        _roles[message['role']] ?? (throw const UnsupportedStorageVersion()),
-        message['text'] as String,
-        extras: extraFields(message, const {
-          'role',
-          'text',
-          'id',
-          'modelId',
-          'createdAt',
-          'interrupted',
-          'search',
-          'attachments',
-          'answer',
-          'compactedTurns',
-          'tokenUsage',
-          'timeContextOffsetMinutes',
-        }),
-        timeContextOffsetMinutes: message['timeContextOffsetMinutes'] as int?,
-        usage: _readUsage(message['tokenUsage']),
-        compactedTurns: switch (message['compactedTurns']) {
-          int value when value > 0 => value,
-          _ => 0,
-        },
-        id: message['id'] as String?,
-        modelId: message['modelId'] as String?,
-        createdAt: message['createdAt'] as String?,
-        interrupted: message['interrupted'] as bool? ?? false,
-        search: switch (message['search']) {
-          {'sources': List sources, 'images': List images} => SearchResults(
-            imageOffset: _readCount(message['search']['imageOffset'], 0),
-            requestCount: _readCount(message['search']['requestCount'], 1),
-            failedCount: _readCount(message['search']['failedCount'], 0),
-            sources: List.unmodifiable([
-              for (final item in sources)
-                if (item case {'title': String title, 'url': String url})
-                  SearchSource(title: title, url: url),
-            ]),
-            images: List.unmodifiable([
-              for (final item in images)
-                if (item case {
-                  'url': String url,
-                  'description': String description,
-                })
-                  SearchImage(url: url, description: description),
-            ]),
-          ),
-          _ => null,
-        },
-        attachments: List.unmodifiable([
-          for (final file in message['attachments'] as List? ?? const [])
-            ChatAttachment(
-              extras: extraFields(file, const {'name', 'mimeType', 'hash'}),
-              name: file['name'] as String,
-              mimeType: file['mimeType'] as String,
-              bytes: blobs[file['hash']],
-              remoteHash: file['hash'] as String?,
-            ),
+  ChatMessage _message(
+    Map message,
+    Map<String, Uint8List> blobs,
+    ModelTurn? turn,
+  ) => ChatMessage(
+    _roles[message['role']] ?? (throw const UnsupportedStorageVersion()),
+    message['text'] as String,
+    modelTurn: turn,
+    extras: extraFields(message, const {
+      'role',
+      'text',
+      'id',
+      'modelId',
+      'createdAt',
+      'interrupted',
+      'search',
+      'attachments',
+      'answer',
+      'compactedTurns',
+      'tokenUsage',
+      'timeContextOffsetMinutes',
+    }),
+    timeContextOffsetMinutes: message['timeContextOffsetMinutes'] as int?,
+    usage: _readUsage(message['tokenUsage']),
+    compactedTurns: switch (message['compactedTurns']) {
+      int value when value > 0 => value,
+      _ => 0,
+    },
+    id: message['id'] as String?,
+    modelId: message['modelId'] as String?,
+    createdAt: message['createdAt'] as String?,
+    interrupted: message['interrupted'] as bool? ?? false,
+    search: switch (message['search']) {
+      {'sources': List sources, 'images': List images} => SearchResults(
+        imageOffset: _readCount(message['search']['imageOffset'], 0),
+        requestCount: _readCount(message['search']['requestCount'], 1),
+        failedCount: _readCount(message['search']['failedCount'], 0),
+        sources: List.unmodifiable([
+          for (final item in sources)
+            if (item case {'title': String title, 'url': String url})
+              SearchSource(title: title, url: url),
         ]),
-        answer: switch (message['answer']) {
-          {'block': int block, 'selections': List choices} => (
-            block: block,
-            selections: [
-              for (final row in choices) List<int>.from(row as List),
-            ],
-          ),
-          _ => null,
-        },
-      );
+        images: List.unmodifiable([
+          for (final item in images)
+            if (item case {
+              'url': String url,
+              'description': String description,
+            })
+              SearchImage(url: url, description: description),
+        ]),
+      ),
+      _ => null,
+    },
+    attachments: List.unmodifiable([
+      for (final file in message['attachments'] as List? ?? const [])
+        ChatAttachment(
+          extras: extraFields(file, const {'name', 'mimeType', 'hash'}),
+          name: file['name'] as String,
+          mimeType: file['mimeType'] as String,
+          bytes: blobs[file['hash']],
+          remoteHash: file['hash'] as String?,
+        ),
+    ]),
+    answer: switch (message['answer']) {
+      {'block': int block, 'selections': List choices} => (
+        block: block,
+        selections: [for (final row in choices) List<int>.from(row as List)],
+      ),
+      _ => null,
+    },
+  );
 
   TokenUsage? _readUsage(Object? value) {
     if (value is! Map) return null;
@@ -371,24 +403,40 @@ class ConversationDatabase {
   String _encode(
     Conversation conversation,
     String Function(Uint8List) persist,
-  ) => jsonEncode({
-    ...conversation.extras,
-    'version': 2,
-    'messages': [
-      for (final message in conversation.messages)
-        if (message.versions.length > 1 || message.versionExtras.isNotEmpty)
-          {
-            ...message.versionExtras,
-            'versions': [
-              for (final version in message.versions)
-                _encodeMessage(version, persist),
-            ],
-            'selectedIndex': message.selectedIndex,
-          }
-        else
-          _encodeMessage(message, persist),
-    ],
-  });
+    Map<String, Object?> replay,
+  ) {
+    Map<String, Object?> encode(int index, int version, ChatMessage message) {
+      final row = _encodeMessage(message, persist);
+      if (message.role == MessageRole.assistant &&
+          !message.interrupted &&
+          message.modelTurn != null) {
+        replay[_turnKey(index, version, row)] = _encodeTurn(
+          message.modelTurn!,
+          message.text,
+        );
+      }
+      return row;
+    }
+
+    return jsonEncode({
+      ...conversation.extras,
+      'version': 2,
+      'messages': [
+        for (final (i, message) in conversation.messages.indexed)
+          if (message.versions.length > 1 || message.versionExtras.isNotEmpty)
+            {
+              ...message.versionExtras,
+              'versions': [
+                for (final (v, version) in message.versions.indexed)
+                  encode(i, v, version),
+              ],
+              'selectedIndex': message.selectedIndex,
+            }
+          else
+            encode(i, 0, message),
+      ],
+    });
+  }
 
   Map<String, Object?> _encodeMessage(
     ChatMessage message,

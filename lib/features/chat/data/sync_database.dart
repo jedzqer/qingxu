@@ -382,6 +382,11 @@ extension SyncDatabase on ConversationDatabase {
           ).firstOrNull;
           if (value != null) blobs[f.hash] = value['bytes'] as Uint8List;
         }
+        // Restore only this device's matching reply versions after a merge.
+        final replay = db.select(
+          'SELECT payload FROM conversation_replay WHERE conversation_id=?',
+          [id],
+        ).firstOrNull?['payload'];
         updates[id] = Conversation(
           id: id,
           customTitle: row['customTitle'] as String?,
@@ -390,7 +395,11 @@ extension SyncDatabase on ConversationDatabase {
           extras: row['extras'] as SyncJson,
           createdAtMs: row['createdAtMs'] as int?,
           updatedAtMs: row['updatedAtMs'] as int?,
-          messages: _messages(row['messages'] as List, blobs),
+          messages: _messages(
+            row['messages'] as List,
+            blobs,
+            _readReplay(replay),
+          ),
         );
       }
       final removed = touched.difference(updates.keys.toSet());

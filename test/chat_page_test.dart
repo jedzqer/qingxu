@@ -1070,6 +1070,32 @@ void main() {
     expect(chat.selected!.messages.last.versions, hasLength(2));
   });
 
+  testWidgets('重试选择仅发送文字时，后续提问沿用所选版本的附件选择', (tester) async {
+    final model = _Model();
+    final (chat, _) = await mount(tester, model: model);
+    final file = ChatAttachment(
+      name: '备注.txt',
+      mimeType: 'text/plain',
+      bytes: Uint8List.fromList([65]),
+    );
+    expect(chat.send('问题', attachments: [file]), isTrue);
+    await tester.pumpAndSettle();
+    expect(model.lastPrompt, contains('附件「备注.txt」'));
+    await tester.tap(find.byTooltip('重新生成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅发送文字'));
+    await tester.pumpAndSettle();
+    final onlyText = model.lastPrompt;
+    expect(onlyText, isNot(contains('附件「备注.txt」')));
+    expect(chat.send('继续'), isTrue);
+    await tester.pumpAndSettle();
+    expect(model.lastMessages[1].text, onlyText);
+    expect(await chat.selectVersion(chat.selectedId!, 1, 0), isTrue);
+    expect(chat.send('再继续'), isTrue);
+    await tester.pumpAndSettle();
+    expect(model.lastMessages[1].text, contains('附件「备注.txt」'));
+  });
+
   Future<void> menu(WidgetTester tester, String label) async {
     if (find.byTooltip('对话选项').evaluate().isEmpty) {
       tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
@@ -3019,6 +3045,7 @@ class _RetryModel implements ModelClient {
 
 class _Model implements ModelClient {
   String? lastPrompt;
+  List<ModelMessage> lastMessages = const [];
   @override
   Future<ModelReply> complete({
     required ApiSettings settings,
@@ -3028,6 +3055,7 @@ class _Model implements ModelClient {
     required void Function(String delta) onText,
   }) async {
     lastPrompt = messages.last.text;
+    lastMessages = messages;
     const text = '**你好！**';
     onText(text);
     return const ModelReply(text, []);

@@ -226,7 +226,7 @@ void main() {
     expect(messages.last.createdAt, '2026-12-25T01:00:00Z');
   });
 
-  test('不同版本的用量独立保存，原始推理和工具上下文不落盘', () async {
+  test('不同版本独立保存用量和本机推理记录，不写入同步正文，删除时一并清理', () async {
     final directory = await setupDirectory();
     await LocalChatStore().writeConversations([
       Conversation(
@@ -262,12 +262,22 @@ void main() {
     expect(message.usage?.outputTokens, 7);
     expect(message.usage?.cachedTokens, 0);
     expect(message.usage?.tokensPerSecond, 3.5);
-    expect(message.modelTurn, isNull);
+    expect(message.versions.first.modelTurn, isNull);
+    expect(message.modelTurn?.scope, 'local-only');
+    expect(message.modelTurn?.messages.single.reasoning, 'hidden-only');
+    expect(message.modelTurn?.messages.single.text, '新记录');
     final db = sqlite3.open('${directory.path}/conversations.sqlite');
     addTearDown(db.close);
     final body = db.select('SELECT body FROM conversations').single['body'];
     expect(body, isNot(contains('hidden-only')));
     expect(body, isNot(contains('local-only')));
+    db.execute("UPDATE conversation_replay SET payload='broken'");
+    final store = LocalChatStore();
+    final restored = (await store.readConversations()).single.messages.single;
+    expect(restored.text, '新记录');
+    expect(restored.modelTurn, isNull);
+    await store.writeConversations([]);
+    expect(db.select('SELECT * FROM conversation_replay'), isEmpty);
   });
 
   test('读取不支持的会话版本后，空快照无法覆盖原文件', () async {
@@ -385,7 +395,7 @@ void main() {
     expect(messages.last.answer!.selections, reply.answer!.selections);
   });
 
-  test('引用和图片随回复版本保存，网页摘录只用于本轮请求', () async {
+  test('引用和图片随回复版本保存，引用元数据不重复保存网页摘录', () async {
     await setupDirectory();
     final reply = ChatMessage.fromVersions(const [
       ChatMessage(MessageRole.assistant, '旧版本'),

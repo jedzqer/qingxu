@@ -75,6 +75,42 @@ void main() {
     expect(a.prepare('another').device, isNot(a.prepare(target).device));
   });
 
+  test('同步增量和快照不携带回放记录，远端改标题保留本机回放', () {
+    final a = open(), b = open();
+    final local = item.withMessages([
+      item.messages.first,
+      const ChatMessage(
+        MessageRole.assistant,
+        '旧回答',
+        modelTurn: ModelTurn('local-scope', [
+          ModelMessage(
+            MessageRole.assistant,
+            '旧回答',
+            reasoning: 'private-reasoning',
+          ),
+        ], directSearch: 'private-excerpt'),
+      ),
+    ]);
+    write(a, [local]);
+    copy(a, b);
+    for (final data in [a.outgoing(target, 1), a.snapshot(target, 1)!]) {
+      final wire = jsonEncode(unpack(data));
+      expect(wire, isNot(contains('private-')));
+      expect(wire, isNot(contains('local-scope')));
+    }
+    final received = b.read().$1.single;
+    expect(received.messages.last.modelTurn, isNull);
+    write(b, [received.copyWith(customTitle: '新标题')]);
+    copy(b, a);
+    final merged = a.read().$1.single;
+    expect(merged.customTitle, '新标题');
+    expect(merged.messages.last.modelTurn?.directSearch, 'private-excerpt');
+    expect(
+      merged.messages.last.modelTurn?.messages.single.reasoning,
+      'private-reasoning',
+    );
+  });
+
   test('并行续聊保留双方，快照和事件重放得到相同分支', () {
     final a = open(), b = open(), c = open();
     write(a, [item]);

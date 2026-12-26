@@ -7,6 +7,9 @@ import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 
+import 'support/ping_tool.dart';
+import 'support/replay.dart';
+
 void main() {
   late HttpServer server;
   late ApiSettings settings;
@@ -41,7 +44,7 @@ void main() {
     'id': 'fc_1',
     'type': 'function_call',
     'call_id': 'call_1',
-    'name': 'get_local_time',
+    'name': 'ping',
     'arguments': '{}',
   };
 
@@ -109,22 +112,25 @@ void main() {
         await response.close();
       });
       final visible = StringBuffer();
-      await ChatEngine(const OpenAiChatClient(), const [
-        CurrentTimeTool(),
-      ]).generate(
-        settings: settings,
-        history: const [ChatMessage(MessageRole.user, '测试')],
-        cancellation: ChatCancellation(),
-        onText: visible.write,
-        onToolActivity: (_) {},
-      );
+      late ModelTurn turn;
+      const question = ChatMessage(MessageRole.user, '测试');
+      Future<void> run(List<ChatMessage> history) =>
+          ChatEngine(const OpenAiChatClient(), const [PingTool()]).generate(
+            settings: settings,
+            history: history,
+            cancellation: ChatCancellation(),
+            onText: visible.write,
+            onToolActivity: (_) {},
+            onCompleted: (_, raw) => turn = raw,
+          );
+      await run([question]);
       expect(visible.toString(), '查询中\n\n已完成');
       expect(requests, hasLength(2));
       final first = requests.first;
       final last = requests.last;
       expect(first['store'], false);
       expect(first['include'], ['reasoning.encrypted_content']);
-      expect(first['tools'].single['name'], 'get_local_time');
+      expect(first['tools'].single['name'], 'ping');
       expect(last['tools'], first['tools']);
       final input = last['input'] as List;
       expect(input.take(5), [...first['input'], ...output]);
@@ -134,8 +140,21 @@ void main() {
       ]);
       for (final result in input.skip(5)) {
         expect(result['type'], 'function_call_output');
-        expect(jsonDecode(result['output']), contains('local_time'));
+        expect(jsonDecode(result['output']), {'ok': true});
       }
+      await run(
+        reloadAndContinue([
+          question,
+          ChatMessage(
+            MessageRole.assistant,
+            visible.toString(),
+            modelTurn: turn,
+          ),
+        ]),
+      );
+      final replay = requests.last['input'] as List;
+      expect(replay.take(input.length), input);
+      expect(replay, hasLength(input.length + 2));
     });
   }
 
@@ -181,7 +200,7 @@ void main() {
       final result = await const OpenAiChatClient().complete(
         settings: settings,
         messages: const [ModelMessage(MessageRole.user, '测试')],
-        tools: [const CurrentTimeTool().definition],
+        tools: [const PingTool().definition],
         cancellation: ChatCancellation(),
         onText: (_) => fail('工具调用不应产生正文'),
       );

@@ -12,6 +12,9 @@ import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/domain/reply_content.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 
+import 'support/ping_tool.dart';
+import 'support/replay.dart';
+
 void main() {
   test('时间按上次标记计算，跨日、时区变化和时钟回拨立即更新', () {
     const prefs = ChatPreferences();
@@ -94,7 +97,7 @@ void main() {
     void Function(bool)? activity,
     void Function(int, int)? round,
     void Function(int)? compacted,
-  }) => ChatEngine(model, const [CurrentTimeTool()], search: search).generate(
+  }) => ChatEngine(model, const [], search: search).generate(
     settings: settings,
     history: history,
     cancellation: cancellation ?? ChatCancellation(),
@@ -153,7 +156,8 @@ void main() {
       results: results.add,
     );
     expect(results.single.imageOffset, 2);
-    expect(model.requests.first[3].text, contains('"id":2'));
+    expect(model.requests.first[3].text, '桥');
+    expect(model.requests.first[4].text, contains('"id":2'));
     expect(model.requests.first[4].text, isNot(contains('image://1')));
     expect(model.requests.last.last.text, contains('"id":3'));
   });
@@ -183,10 +187,11 @@ void main() {
     );
     final sent = model.requests.single;
     expect(sent[2].text, contains('![旧图](image://1)'));
-    expect(sent[1].text, contains('"id":1'));
-    expect(sent[1].text, contains('丧尸题材枪战场景'));
+    expect(sent[1].text, '推荐游戏并搜索图片');
+    expect(sent[2].text, contains('"id":1'));
+    expect(sent[2].text, contains('丧尸题材枪战场景'));
     expect(sent.last.text, '把刚才的游戏整理成表格');
-    expect(sent.first.text, contains('本会话图片复用'));
+    expect(sent.first.text, isNot(contains('本会话图片复用')));
     expect(sent.first.text, isNot(contains('web_search')));
   });
 
@@ -231,6 +236,7 @@ void main() {
     final messages = model.requests.single;
     expect(messages.last.text, '如何准备徒步旅行？');
     final prompt = messages.first.text;
+    expect(prompt, isNot(contains('轻叙')));
     expect(prompt, startsWith('你是一个 AI 助手。\n\n【默认排版】'));
     expect(prompt, isNot(contains('【离线 HTML】')));
     expect(prompt, isNot(contains('【本轮联网搜索】')));
@@ -285,7 +291,7 @@ void main() {
       configured,
     ]) {
       final model = _ScriptedModel([
-        if (!settings.canSearchImages)
+        if (settings.canSearch && !settings.canSearchImages)
           const ToolCall('phantom', 'image_search', '{"queries":["山"]}'),
       ]);
       await generate(
@@ -296,6 +302,7 @@ void main() {
       final messages = model.requests.first;
       final prompt = messages.first.text;
       expect(messages.first.role, MessageRole.system);
+      expect(prompt, isNot(contains('轻叙')));
       expect(prompt, startsWith('你是向导。\n请用中文。\n\n【默认排版】'));
       expect(prompt, isNot(contains(ChatPreferences.defaultPersona)));
       expect(prompt.indexOf('【可选组件】'), greaterThan(prompt.indexOf('【默认排版】')));
@@ -303,6 +310,7 @@ void main() {
         prompt.indexOf('【离线 HTML】'),
         greaterThan(prompt.indexOf('【可选组件】')),
       );
+      expect(prompt, contains('整页 HTML 不支持图片。卡片可通过 image://编号 引用本会话已提供的图片。'));
       prefixes.add(prompt.split('\n\n【本轮联网搜索】').first);
       expect(
         messages.skip(1).map((m) => m.text),
@@ -318,17 +326,33 @@ void main() {
         expect(prompt.contains(token), settings.canSearchImages);
       }
       expect(model.names.first, [
-        'get_local_time',
         if (settings.canSearch) 'web_search',
         if (settings.canSearchImages) 'image_search',
       ]);
-      if (!settings.canSearchImages) {
+      if (settings.canSearch && !settings.canSearchImages) {
         expect(model.requests.last.last.text, contains('Unknown tool'));
       }
     }
     expect(search.queries, isEmpty);
     expect(prefixes[0], prefixes[1]);
     expect(prefixes[1], prefixes[2]);
+  });
+
+  test('关闭联网搜索时不提供工具，拒绝模型主动发起的调用', () async {
+    final search = _Search();
+    final model = _ScriptedModel(const [
+      ToolCall('phantom', 'image_search', '{"queries":["山"]}'),
+    ]);
+    await expectLater(
+      generate(
+        model,
+        settings: configured.copyWith(searchEnabled: false),
+        search: search,
+      ),
+      throwsA(isA<ChatException>()),
+    );
+    expect(model.names.single, isEmpty);
+    expect(search.queries, isEmpty);
   });
 
   test('无工具协议关闭图片后不传配图要求，不信任搜索服务多返回的图片', () async {
@@ -623,6 +647,186 @@ void main() {
     expect(model.requests, hasLength(2));
   });
 
+  for (final useTools in [false, true]) {
+    test('重启后原样续接图文搜索、推理和混合附件，工具模式 $useTools', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final requests = <Map<String, dynamic>>[];
+      server.listen((request) async {
+        requests.add(jsonDecode(await utf8.decoder.bind(request).join()));
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'reasoning_content': 'reason-${requests.length}',
+                  if (useTools && requests.length == 1)
+                    'tool_calls': [
+                      {
+                        'id': 'lookup',
+                        'type': 'function',
+                        'function': {
+                          'name': 'web_search',
+                          'arguments':
+                              '{"queries":["lake"],"include_images":true}',
+                        },
+                      },
+                    ]
+                  else
+                    'content': 'done',
+                },
+              },
+            ],
+          }),
+        );
+        await request.response.close();
+      });
+      final settings = configured.copyWith(
+        baseUrl: 'http://127.0.0.1:${server.port}/v1',
+        toolsEnabled: useTools,
+        capabilities: const ModelCapabilities(tools: true, vision: true),
+      );
+      final search = _Search()
+        ..results = const SearchResults(
+          sources: [
+            SearchSource(
+              title: '介绍',
+              url: 'https://example.org/page',
+              content: '旧网页摘要',
+            ),
+          ],
+          images: [
+            SearchImage(url: 'https://example.org/a.jpg', description: '湖畔石桥'),
+          ],
+        );
+      final question = ChatMessage(
+        MessageRole.user,
+        '介绍石桥',
+        createdAt: '2026-12-26T02:45:00Z',
+        timeContextOffsetMinutes: 480,
+        attachments: [
+          ChatAttachment(
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            bytes: utf8.encode('旧文件内容'),
+          ),
+          ChatAttachment(
+            name: 'pic.jpg',
+            mimeType: 'image/jpeg',
+            bytes: Uint8List.fromList([255, 216, 255, 1]),
+          ),
+          ChatAttachment(
+            name: 'map.pdf',
+            mimeType: 'application/pdf',
+            bytes: utf8.encode('%PDF-test'),
+          ),
+        ],
+      );
+      ModelTurn? turn;
+      SearchResults? found;
+      Future<void> run(ApiSettings api, List<ChatMessage> history) =>
+          ChatEngine(
+            const OpenAiChatClient(),
+            const [],
+            search: search,
+          ).generate(
+            settings: api,
+            history: history,
+            conversationId: 'same',
+            attachments: history.last.attachments,
+            cancellation: ChatCancellation(),
+            onText: (_) {},
+            onToolActivity: (_) {},
+            onCompleted: (_, value) => turn = value,
+            onSearchResults: (value) => found = value,
+          );
+      await run(settings, [question]);
+      final first = requests.last;
+      final next = reloadAndContinue([
+        question,
+        ChatMessage(
+          MessageRole.assistant,
+          'done',
+          modelTurn: turn,
+          search: found,
+        ),
+      ]);
+      search.results = const SearchResults();
+      await run(settings, next);
+      expect(search.queries, useTools ? ['lake'] : ['介绍石桥', '继续']);
+      final follow = requests.last;
+      expect(follow['tools'], first['tools']);
+      expect(follow['prompt_cache_key'], first['prompt_cache_key']);
+      final input = follow['messages'] as List;
+      expect(input.take(first['messages'].length), first['messages']);
+      expect(
+        input[input.length - 2]['reasoning_content'],
+        useTools ? 'reason-2' : 'reason-1',
+      );
+      final encoded = jsonEncode(input);
+      for (final value in ['旧网页摘要', '湖畔石桥', '旧文件内容', '消息时间：']) {
+        expect(value.allMatches(encoded), hasLength(1));
+      }
+      expect(encoded, isNot(contains('本会话图片复用')));
+      expect(encoded, isNot(contains('a.jpg')));
+      await run(settings.copyWith(apiKey: 'other'), next);
+      final isolated = jsonEncode(requests.last['messages']);
+      for (final value in [
+        '旧网页摘要',
+        '旧文件内容',
+        'reason-1',
+        'tool_calls',
+        'base64,',
+      ]) {
+        expect(isolated, isNot(contains(value)));
+      }
+    });
+  }
+
+  test('历史缺失、损坏和不支持的附件不妨碍其余文件，轮数限制仍生效', () async {
+    final history = [
+      ChatMessage(
+        MessageRole.user,
+        '',
+        attachments: [
+          const ChatAttachment(name: 'missing.txt', mimeType: 'text/plain'),
+          ChatAttachment(
+            name: 'invalid.txt',
+            mimeType: 'text/plain',
+            bytes: Uint8List.fromList([255]),
+          ),
+          ChatAttachment(
+            name: 'image.jpg',
+            mimeType: 'image/jpeg',
+            bytes: Uint8List.fromList([255, 216, 255, 1]),
+          ),
+          ChatAttachment(
+            name: 'ok.txt',
+            mimeType: 'text/plain',
+            bytes: utf8.encode('保留文字'),
+          ),
+        ],
+      ),
+      const ChatMessage(MessageRole.assistant, '已收到'),
+      const ChatMessage(MessageRole.user, '继续'),
+    ];
+    final model = _ScriptedModel([]);
+    for (final turns in [0, 1]) {
+      await generate(
+        model,
+        history: history,
+        settings: ApiSettings(
+          model: 'demo',
+          preferences: ChatPreferences(contextTurns: turns),
+        ),
+      );
+    }
+    expect(model.requests.first[1].text, '附件「ok.txt」\n保留文字');
+    expect(model.requests.first[1].attachments, isEmpty);
+    expect(model.requests.last.map((m) => m.text).skip(1), ['继续']);
+  });
+
   for (final format in ApiFormat.values) {
     test('$format 不开启工具也能检索，仅向搜索服务发送本轮文字，图片按编号引用', () async {
       const results = SearchResults(
@@ -695,7 +899,7 @@ void main() {
       }
     });
 
-    test('$format 只发送本轮显式附件，保留所选版本的文字，跳过空消息', () async {
+    test('$format 重发历史附件，保留纯附件问题和所选版本，跳过空消息', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final body = Completer<Map<String, dynamic>>();
@@ -744,7 +948,17 @@ void main() {
           ChatMessage(MessageRole.user, '', attachments: [old]),
           const ChatMessage(MessageRole.assistant, '  '),
           ChatMessage.fromVersions([
-            const ChatMessage(MessageRole.user, '未选版本'),
+            ChatMessage(
+              MessageRole.user,
+              '未选版本',
+              attachments: [
+                ChatAttachment(
+                  name: 'other.txt',
+                  mimeType: 'text/plain',
+                  bytes: utf8.encode('未选文件'),
+                ),
+              ],
+            ),
             ChatMessage(MessageRole.user, '所选版本', attachments: [old]),
           ], 1),
           const ChatMessage(MessageRole.assistant, '上轮回复'),
@@ -765,9 +979,13 @@ void main() {
       final dialogue =
           (request['messages'] ?? request['input'] ?? request['contents'])
               as List;
-      expect(dialogue, hasLength(format == ApiFormat.chatCompletions ? 4 : 3));
-      expect(request.toString(), contains('所选版本'));
-      for (final excluded in ['old.txt', '旧文件', '未选版本']) {
+      expect(dialogue, hasLength(format == ApiFormat.chatCompletions ? 5 : 4));
+      String prompt(dynamic row) => format == ApiFormat.gemini
+          ? row['parts'].first['text']
+          : row['content'];
+      expect(prompt(dialogue[dialogue.length - 4]), '附件「old.txt」\n旧文件');
+      expect(prompt(dialogue[dialogue.length - 3]), '所选版本\n\n附件「old.txt」\n旧文件');
+      for (final excluded in ['other.txt', '未选文件', '未选版本']) {
         expect(request.toString(), isNot(contains(excluded)));
       }
       final parts =
@@ -820,9 +1038,7 @@ void main() {
         (true, false, true),
       ]) {
         final received = StringBuffer();
-        await ChatEngine(const OpenAiChatClient(), const [
-          CurrentTimeTool(),
-        ]).generate(
+        await ChatEngine(const OpenAiChatClient(), const [PingTool()]).generate(
           settings: ApiSettings(
             baseUrl: 'http://127.0.0.1:${server.port}/v1',
             model: custom && format == ApiFormat.chatCompletions
@@ -1087,9 +1303,9 @@ void main() {
             'tool_calls': [
               {
                 'index': 0,
-                'id': 'clock_1',
+                'id': 'ping_1',
                 'type': 'function',
-                'function': {'name': 'get_local_time', 'arguments': '{'},
+                'function': {'name': 'ping', 'arguments': '{'},
               },
             ],
           });
@@ -1113,9 +1329,7 @@ void main() {
 
       final reply = StringBuffer();
       final activity = <bool>[];
-      await ChatEngine(const OpenAiChatClient(), const [
-        CurrentTimeTool(),
-      ]).generate(
+      await ChatEngine(const OpenAiChatClient(), const [PingTool()]).generate(
         settings: ApiSettings(
           baseUrl: 'http://127.0.0.1:${server.port}/v1',
           model: 'mock',
@@ -1131,7 +1345,7 @@ void main() {
         history: const [
           ChatMessage(MessageRole.user, '上一轮'),
           ChatMessage(MessageRole.assistant, '上一轮的回复'),
-          ChatMessage(MessageRole.user, '现在几点？'),
+          ChatMessage(MessageRole.user, '测试连接'),
         ],
         cancellation: ChatCancellation(),
         onText: reply.write,
@@ -1140,10 +1354,7 @@ void main() {
       expect(reply.toString(), '现在可以聊天。');
       expect(activity, [true, false]);
       expect(requests, hasLength(2));
-      expect(
-        requests.first['tools'].single['function']['name'],
-        'get_local_time',
-      );
+      expect(requests.first['tools'].single['function']['name'], 'ping');
       for (final request in requests) {
         expect(request['temperature'], 0);
         final messages = request['messages'] as List;
@@ -1161,16 +1372,13 @@ void main() {
           expect(messages.first['content'], contains(format));
         }
         expect(messages.first['content'], startsWith('请用中文回复。\n\n【默认排版】'));
-        expect(messages[1], {'role': 'user', 'content': '现在几点？'});
+        expect(messages[1], {'role': 'user', 'content': '测试连接'});
       }
       final messages = requests.last['messages'] as List;
       expect(messages[2]['tool_calls'].single['function']['arguments'], '{}');
       expect(messages[3]['role'], 'tool');
-      expect(messages[3]['tool_call_id'], 'clock_1');
-      expect(
-        jsonDecode(messages[3]['content']),
-        contains('utc_offset_minutes'),
-      );
+      expect(messages[3]['tool_call_id'], 'ping_1');
+      expect(jsonDecode(messages[3]['content']), {'ok': true});
     },
   );
 
@@ -1188,9 +1396,9 @@ void main() {
           'reasoning_content': 'B',
           'tool_calls': [
             {
-              'id': 'time',
+              'id': 'ping_1',
               'type': 'function',
-              'function': {'name': 'get_local_time', 'arguments': '{}'},
+              'function': {'name': 'ping', 'arguments': '{}'},
             },
           ],
         }, finishReason: 'tool_calls');
@@ -1219,10 +1427,8 @@ void main() {
       toolsEnabled: true,
       capabilities: const ModelCapabilities(tools: true, reasoning: true),
     );
-    final engine = ChatEngine(const OpenAiChatClient(), const [
-      CurrentTimeTool(),
-    ]);
-    final history = [const ChatMessage(MessageRole.user, '时间')];
+    final engine = ChatEngine(const OpenAiChatClient(), const [PingTool()]);
+    final history = [const ChatMessage(MessageRole.user, '测试连接')];
     TokenUsage? usage;
     ModelTurn? turn;
     Future<void> run(ApiSettings api) => engine.generate(
@@ -1245,8 +1451,12 @@ void main() {
     expect(requests.first['stream_options'], {'include_usage': true});
     expect(requests.first, isNot(contains('prompt_cache_key')));
     expect(requests[1]['messages'][2]['reasoning_content'], 'AB');
-    history.add(ChatMessage(MessageRole.assistant, '结果', modelTurn: turn));
-    history.add(const ChatMessage(MessageRole.user, '继续'));
+    history.addAll(
+      reloadAndContinue([
+        history.first,
+        ChatMessage(MessageRole.assistant, '结果', modelTurn: turn),
+      ]).skip(1),
+    );
     await run(settings);
     final replay = requests[2]['messages'] as List;
     expect(replay.take(4), requests[1]['messages']);

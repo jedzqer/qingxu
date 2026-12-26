@@ -17,9 +17,11 @@ void main() {
   final store = LocalChatStore();
   final chat = ChatController(
     store,
-    ChatEngine(const OpenAiChatClient(), const [
-      CurrentTimeTool(),
-    ], search: const TavilySearchClient()),
+    ChatEngine(
+      const OpenAiChatClient(),
+      const [],
+      search: const TavilySearchClient(),
+    ),
     listModels: fetchProviderModels,
     sync: SyncController(store),
     loadCapabilities: fetchModelCapabilities,

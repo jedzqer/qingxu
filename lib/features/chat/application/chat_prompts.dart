@@ -12,13 +12,13 @@ const _formatPrompt = '''
 【默认排版】
 支持 Markdown 和代码高亮，请注明代码语言。
 表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。
-轻叙会将符合以下格式的 text 代码块自动渲染为原生组件。每块至少两项，格式统一。普通列表用 Markdown。
+系统会将符合以下格式的 text 代码块自动渲染为原生组件。每块至少两项，格式统一。普通列表用 Markdown。
 流程卡片：每个阶段一行，阶段之间单独写一行 ↓。
 编号步骤、圆点连线、时间线：分别用「1.」「-」「09:00」加空格开头，补充说明另起一行缩进。''';
 
 const _componentPrompt = '''
 【可选组件】
-轻叙自动渲染以下组件，按需使用，不重复正文。
+系统会自动渲染以下组件，按需使用，不重复正文。
 提醒卡用 GitHub 引用，标记可选 NOTE、TIP、IMPORTANT、WARNING、CAUTION、SUCCESS、ERROR、SUMMARY：
 > [!WARNING]
 > 注意事项
@@ -40,7 +40,7 @@ const _htmlPrompt = '''
 特殊排版或用户要求时使用。围栏各占一行，直接写 HTML。
 正文中的图文卡片或示意图用 ```html-card 代码块，适配窄屏，内联样式。
 报告、复杂布局或动画用 ```html 代码块，含 title、style、body，适配全屏。动态演示更直观时用 CSS @keyframes 和 transform，附说明并尊重减少动画偏好。
-仅限 HTML 和 CSS，禁用脚本、外部资源、链接、表单和 iframe。整页禁止图片，卡片仅可按本轮配图指引插图。''';
+仅限 HTML 和 CSS，禁用脚本、外部资源、链接、表单和 iframe。整页 HTML 不支持图片。卡片可通过 image://编号 引用本会话已提供的图片。''';
 
 String _searchPrompt({
   required bool images,

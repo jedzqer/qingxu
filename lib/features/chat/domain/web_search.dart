@@ -38,7 +38,7 @@ class SearchSource {
 
   final String title;
   final String url;
-  // Excerpts are request context only. History retains the citation metadata.
+  // The exact excerpt sent to the model is stored separately in ModelTurn.
   final String content;
   // Only available for fresh results, never sent to the model or persisted.
   final String? favicon;
