@@ -9,10 +9,12 @@ class ReadingSection extends StatelessWidget {
     super.key,
     required this.blocks,
     required this.markdown,
+    this.liveMarkdown,
   });
 
   final List<ReadingBlock> blocks;
   final Widget Function(String) markdown;
+  final Widget Function(String)? liveMarkdown;
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +57,12 @@ class ReadingSection extends StatelessWidget {
         title: block.title,
         child: markdown(block.content),
       ),
-      NoticeBlock() => _Notice(block: block, child: markdown(block.content)),
+      NoticeBlock() => _Notice(
+        block: block,
+        child: index == blocks.length - 1 && liveMarkdown != null
+            ? liveMarkdown!(block.content)
+            : markdown(block.content),
+      ),
       MetricsBlock() => titled(_Metrics(block)),
     };
   }
@@ -94,6 +101,8 @@ class _Notice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, label) = switch (block.level) {
+      'tip' => (Icons.tips_and_updates_outlined, '建议'),
+      'caution' => (Icons.report_outlined, '注意风险'),
       'important' => (Icons.lightbulb_outline_rounded, '重要提示'),
       'warning' => (Icons.warning_amber_rounded, '警告'),
       'success' => (Icons.check_circle_outline_rounded, '成功'),

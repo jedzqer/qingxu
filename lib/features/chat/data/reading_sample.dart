@@ -15,9 +15,11 @@ const processSample = '''旅行相册可以按地点整理。以这组 **120 张
    用出发和返程的照片做首尾，补上图注。
 ```
 
-```qingxu
-{"type":"details","title":"相似的照片怎么选？","content":"放大看看主体是否清晰，再比较构图和神态。拿不准时，先把喜欢的版本加入收藏，保留原片。"}
-```''';
+<details>
+<summary>相似的照片怎么选？</summary>
+
+放大看看主体是否清晰，再比较构图和神态。拿不准时，先把喜欢的版本加入收藏，保留原片。
+</details>''';
 
 /// Shared by the offline model and the in-memory Flutter previews.
 const readingSample = '''推荐**走湖畔木桥，回码头看落日**。带上水、薄外套，穿一双好走的鞋就够了。
@@ -37,9 +39,8 @@ const readingSample = '''推荐**走湖畔木桥，回码头看落日**。带上
   顺着木栈道走回码头，在岸边等日落。
 ```
 
-```qingxu
-{"type":"notice","level":"important","title":"给回程留点天光","content":"湖边小路没有路灯。**日落前半小时**就往回走，雨后尽量避开湿滑的木桥。"}
-```
+> [!IMPORTANT] 给回程留点天光
+> 湖边小路没有路灯。**日落前半小时**就往回走，雨后尽量避开湿滑的木桥。
 
 ## 其他路线
 
@@ -48,9 +49,11 @@ const readingSample = '''推荐**走湖畔木桥，回码头看落日**。带上
 | 湖心亭 | 20 分钟 | 1 公里 |
 | 松林步道 | 90 分钟 | 5 公里 |
 
-```qingxu
-{"type":"details","title":"下雨怎么办？","content":"出发前在[中国天气网](https://www.weather.com.cn/)查看当地预报。下雨时可以去码头旁的旧书亭避雨。"}
-```
+<details>
+<summary>下雨怎么办？</summary>
+
+出发前在[中国天气网](https://www.weather.com.cn/)查看当地预报。下雨时可以去码头旁的旧书亭避雨。
+</details>
 
 ## 随身带些什么
 

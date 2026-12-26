@@ -12,20 +12,23 @@ const _formatPrompt = '''
 【默认排版】
 支持 Markdown 和代码高亮，请注明代码语言。
 表格最多 3 列、6 行数据，每格不超过 12 个字。长表用列表。
-text 代码块里，单独一行 ↓ 会串起居中卡片，以 1.、-、09:00 开头的各行分别显示为编号步骤、圆点连线、时间线，缩进的文字作为补充说明。''';
+轻叙会将符合以下格式的 text 代码块自动渲染为原生组件。每块至少两项，格式统一。普通列表用 Markdown。
+流程卡片：每个阶段一行，阶段之间单独写一行 ↓。
+编号步骤、圆点连线、时间线：分别用「1.」「-」「09:00」加空格开头，补充说明另起一行缩进。''';
 
 const _componentPrompt = '''
 【可选组件】
-按需使用，不重复正文。每个 qingxu 代码块只放一个 JSON 对象。
+轻叙自动渲染以下组件，按需使用，不重复正文。
+提醒卡用 GitHub 引用，标记可选 NOTE、TIP、IMPORTANT、WARNING、CAUTION、SUCCESS、ERROR、SUMMARY：
+> [!WARNING]
+> 注意事项
+
+折叠说明（正文支持 Markdown）：
+<details><summary>标题</summary>正文</details>
+
+指标卡和问卷各用一个 qingxu 代码块：
 ```qingxu
 {"type":"metrics","items":[["路程",3,"公里"],["难度","低"]]}
-```
-提醒级别可选 info、important、warning、success、error、summary。
-```qingxu
-{"type":"notice","level":"warning","content":"注意事项"}
-```
-```qingxu
-{"type":"details","title":"计算过程","content":"可折叠的 Markdown"}
 ```
 仅在需要确认偏好时，答复末尾附可跳过的问卷，多选用 multiple。
 ```qingxu

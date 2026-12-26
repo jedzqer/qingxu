@@ -1,9 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qingxu/features/chat/domain/reply_content.dart';
 
-const _notice = '''```qingxu
-{"type":"notice","level":"important","title":"注意","content":"请先备份。"}
-```''';
+const _notice = '> [!IMPORTANT] 注意\n> 请先备份。';
 
 const _question = '''```qingxu
 {"type":"question","questions":[
@@ -17,9 +15,7 @@ void main() {
     const text = '''```qingxu
 {"type":"metrics","items":[["路程",2.5,"公里"],["难度","轻松"]],"caption":"仅供参考"}
 ```
-```qingxu
-{"type":"details","title":"补充","content":"**穿防滑鞋**"}
-```''';
+<details><summary>补充</summary>**穿防滑鞋**</details>''';
     expect(readableReply(text), '''路程　2.5公里
 难度　轻松
 仅供参考
@@ -44,13 +40,51 @@ void main() {
     expect(replyForHistory(partial), readableReply(partial));
   });
 
-  test('可省略提醒标题，未知级别回退为普通提示', () {
-    const text =
-        '```qingxu\n{"type":"notice","level":"other","content":"提示正文"}\n```';
-    final block = parseReply(text).single as NoticeBlock;
-    expect(block.level, 'info');
-    expect(block.title, isEmpty);
-    expect(readableReply(text), '提示正文');
+  test('提醒保留多段 Markdown，连续的提醒按标记分开', () {
+    const text = '> [!NOTE]\n> **提示**\n>\n> - 带水\n> [!TIP]\n> 早点出发';
+    final blocks = parseReply(text).cast<NoticeBlock>();
+    expect(blocks.first.level, 'info');
+    expect(blocks.first.title, isEmpty);
+    expect(blocks.last.level, 'tip');
+    expect(readableReply(text), '**提示**\n\n- 带水\n\n早点出发');
+    for (final level in ['warning', 'caution', 'success', 'error', 'summary']) {
+      final notice = parseReply('> [!$level]\n> 提醒').single as NoticeBlock;
+      expect(notice.level, level);
+    }
+  });
+
+  test('折叠说明忽略代码中的结束标签，停止生成仍保留已收到的正文', () {
+    const body = '**计算过程**\n\n```html\n</details>\n```';
+    const part = '<details>\n<summary>查看</summary>\n\n$body';
+    expect(parseReply(part, streaming: true).single, isA<PendingBlock>());
+    expect(readableReply(part), '查看\n$body');
+    const text = '$part\n</details>';
+    final block = parseReply(text).single as DetailsBlock;
+    expect(block.title, '查看');
+    expect(block.content, body);
+    expect(readableReply(text), '查看\n$body');
+  });
+
+  test('流式输出不闪现未完成的折叠标签和提醒标记', () {
+    const details = '<details>\n<summary>更多</summary>\n正文</details>';
+    for (var i = 2; i < details.length; i++) {
+      final blocks = parseReply(details.substring(0, i), streaming: true);
+      expect(blocks.whereType<MarkdownBlock>(), isEmpty, reason: '位置 $i');
+    }
+    expect(parseReply('> [!WARN', streaming: true), isEmpty);
+    expect(
+      parseReply('> [!WARNING]\n> 地面', streaming: true).single,
+      isA<NoticeBlock>(),
+    );
+  });
+
+  test('旧 JSON 提醒和折叠说明只回退到可读文字', () {
+    for (final type in ['notice', 'details']) {
+      final text =
+          '```qingxu\n{"type":"$type","title":"标题","content":"正文"}\n```';
+      expect(parseReply(text).single, isA<MarkdownBlock>());
+      expect(replyForHistory(text), '标题\n\n正文');
+    }
   });
 
   test('保留有效项目，忽略无效数据', () {
@@ -65,6 +99,9 @@ void main() {
     expect(parseReply(part, streaming: true).single, isA<PendingBlock>());
     expect(parseReply(part).single, isA<MarkdownBlock>());
     expect(parseReply('$part\n```').single, isA<HtmlBlock>());
+    const example = '<details><summary>标题</summary>正文</details>';
+    final page = parseReply('```html\n$example\n```').single as HtmlBlock;
+    expect(page.source, example);
     expect(
       (parseReply('```html\n<b>示例</b>\n```').single as HtmlBlock).page,
       isTrue,
@@ -118,16 +155,16 @@ $example
   });
 
   test('a fence can be split anywhere without leaking its JSON', () {
-    for (var i = 1; i < _notice.length; i++) {
-      final fragment = _notice.substring(0, i);
+    for (var i = 1; i < _question.length; i++) {
+      final fragment = _question.substring(0, i);
       final blocks = parseReply('正文\n$fragment', streaming: true);
       expect(blocks.whereType<MarkdownBlock>().map((m) => m.text), ['正文']);
       if (fragment.startsWith('```qingxu')) {
         expect(blocks.last, isA<PendingBlock>());
       }
     }
-    final ready = parseReply('正文\n$_notice', streaming: true);
-    expect((ready.last as NoticeBlock).level, 'important');
+    final ready = parseReply('正文\n$_question', streaming: true);
+    expect(ready.last, isA<QuestionBlock>());
   });
 
   test(
@@ -153,6 +190,11 @@ $example
   test('ordinary Markdown and nested code examples remain intact', () {
     for (final markdown in [
       '````markdown\n$_notice\n````',
+      '```markdown\n<details><summary>标题</summary>正文</details>\n```',
+      '> [!OTHER]\n> 普通引用',
+      '> 普通引用',
+      '    <details><summary>标题</summary>正文</details>',
+      '`<details><summary>标题</summary>正文</details>`',
       '~~~\n$_question\n~~~',
       '正文 `内联`，```qingxu 不在行首',
       '```json\n{"type":"notice"}\n```',

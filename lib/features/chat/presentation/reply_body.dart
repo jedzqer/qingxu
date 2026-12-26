@@ -243,6 +243,9 @@ class _ReplyBodyState extends State<ReplyBody> {
               ReadingBlock() => ReadingSection(
                 blocks: _blocks.sublist(index, end).cast<ReadingBlock>(),
                 markdown: markdown,
+                liveMarkdown: widget.streaming && end == _blocks.length
+                    ? liveMarkdown
+                    : null,
               ),
               SearchImageBlock() => images.figure(block.id, block.caption),
               QuestionBlock() => ReplyQuestions(

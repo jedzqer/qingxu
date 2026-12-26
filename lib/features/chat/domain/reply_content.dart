@@ -79,8 +79,37 @@ final class ChoiceQuestion {
   final List<String> options;
 }
 
-// Track ordinary code fences too: examples nested in a longer fence stay code.
-final _fences = RegExp(r'^ {0,3}(`+|~{3,})([^\r\n]*)', multiLine: true);
+// Scan fences and component boundaries together so code examples stay literal.
+final _markers = RegExp(
+  r'^ {0,3}(?:(?<fence>`+|~{3,})(?<info>[^\r\n]*)|(?<details><details>)'
+  r'|>[ \t]*\[!(?<alert>\w+)\](?<title>[^\r\n]*))'
+  r'|(?<close></details>)[ \t]*(?=\r?$)',
+  multiLine: true,
+  caseSensitive: false,
+);
+final _summary = RegExp(
+  r'\s*<summary>\s*([^\s<][^<\r\n]*)</summary>',
+  caseSensitive: false,
+);
+final _quotedLine = RegExp(r'\r?\n {0,3}>[ \t]?([^\r\n]*)');
+const _alerts = {
+  'NOTE': 'info',
+  'TIP': 'tip',
+  'IMPORTANT': 'important',
+  'WARNING': 'warning',
+  'CAUTION': 'caution',
+  'SUCCESS': 'success',
+  'ERROR': 'error',
+  'SUMMARY': 'summary',
+};
+
+// Hold back unfinished component headers while their delimiters arrive.
+final _partialHeader = RegExp(
+  r'^ {0,3}(?:<details>\s*(?:<\w*|<summary>[^\r\n]*)?'
+  r'|<d\w*|>[ \t]*\[!\w*\]?[ \t]*)(?![\s\S])',
+  multiLine: true,
+  caseSensitive: false,
+);
 
 List<ReplyBlock> parseReply(String text, {bool streaming = false}) =>
     _parseReply(text, streaming: streaming);
@@ -131,9 +160,49 @@ List<ReplyBlock> _parseReply(
     if (content.trim().isNotEmpty) blocks.add(MarkdownBlock(content));
   }
 
-  for (final match in _fences.allMatches(text)) {
-    final marker = match[1]!;
-    final info = match[2]!.trim();
+  Match? summary;
+  for (final match in _markers.allMatches(text)) {
+    if (match.start < start) continue;
+    final marker = match.namedGroup('fence');
+    if (marker == null) {
+      if (fence != null) continue;
+      if (summary != null) {
+        if (match.namedGroup('close') == null) continue;
+        final content = text.substring(summary.end, match.start).trim();
+        if (content.isNotEmpty) {
+          markdownUntil(opening);
+          blocks.add(DetailsBlock(summary[1]!.trim(), content));
+          start = match.end;
+        }
+        summary = null;
+      } else if (match.namedGroup('details') != null) {
+        summary = _summary.matchAsPrefix(text, match.end);
+        opening = match.start;
+      } else if (_alerts[match.namedGroup('alert')?.toUpperCase()]
+          case final level?) {
+        var end = match.end;
+        final lines = <String>[];
+        while (end < text.length) {
+          final line = _quotedLine.matchAsPrefix(text, end);
+          if (line == null || line[1]!.trimLeft().startsWith('[!')) break;
+          lines.add(line[1]!);
+          end = line.end;
+        }
+        final content = lines.join('\n').trim();
+        if (content.isEmpty) continue;
+        markdownUntil(match.start);
+        blocks.add(
+          NoticeBlock(
+            level: level,
+            title: match.namedGroup('title')!.trim(),
+            content: content,
+          ),
+        );
+        start = end;
+      }
+      continue;
+    }
+    final info = match.namedGroup('info')!.trim();
     if (fence != null) {
       if (!marker.startsWith(fence) || info.isNotEmpty) continue;
       if (body != null) {
@@ -157,7 +226,8 @@ List<ReplyBlock> _parseReply(
       fence = null;
       continue;
     }
-    if (streaming &&
+    if (summary == null &&
+        streaming &&
         match.end == text.length &&
         formats.any((name) => '```$name'.startsWith(marker + info)) &&
         !formats.contains(info)) {
@@ -169,15 +239,32 @@ List<ReplyBlock> _parseReply(
       continue;
     }
     fence = marker;
-    if (marker == '```' && formats.contains(info)) {
+    if (summary == null && marker == '```' && formats.contains(info)) {
       html = info == 'qingxu' ? null : info;
       markdownUntil(match.start);
       opening = match.start;
       body = match.end;
     }
   }
-  if (body == null) {
-    markdownUntil(text.length);
+  if (summary != null) {
+    markdownUntil(opening);
+    if (streaming) {
+      blocks.add(const PendingBlock());
+    } else {
+      blocks.add(
+        MarkdownBlock(
+          [
+            summary[1]!.trim(),
+            text.substring(summary.end).trim(),
+          ].join('\n').trim(),
+        ),
+      );
+    }
+  } else if (body == null) {
+    final partial = streaming && fence == null
+        ? _partialHeader.allMatches(text, start).firstOrNull
+        : null;
+    markdownUntil(partial?.start ?? text.length);
   } else if (streaming) {
     blocks.add(const PendingBlock());
   } else if (html != null) {
@@ -215,8 +302,8 @@ ReplyBlock _decode(String source) {
           );
         }).toList();
         return QuestionBlock(questions);
-      default:
-        return _readingBlock(data);
+      case 'metrics':
+        return _metrics(data);
     }
   } on FormatException {
     // Malformed or truncated content is text only, never interactive.
@@ -226,51 +313,19 @@ ReplyBlock _decode(String source) {
 
 String _optional(Object? value) => value is String ? value.trim() : '';
 
-ReadingBlock _readingBlock(Map data) {
-  final title = _optional(data['title']);
-  final items = data['items'];
-  switch (data['type']) {
-    case 'notice':
-      final level = _optional(data['level']);
-      return NoticeBlock(
-        level:
-            const {
-              'important',
-              'warning',
-              'success',
-              'error',
-              'summary',
-            }.contains(level)
-            ? level
-            : 'info',
-        title: title,
-        content: _text(data['content']),
-      );
-    case 'details':
-      return DetailsBlock(
-        title.isEmpty ? '查看详情' : title,
-        _text(data['content']),
-      );
-    case 'metrics':
-      return MetricsBlock(
-        title,
-        _rows(items, 12, (item) {
-          final row = _items(item, 3);
-          final value = row.elementAtOrNull(1);
-          return (
-            label: _text(row.first),
-            value: value is num && value.isFinite
-                ? value.toString()
-                : _text(value),
-            unit: _optional(row.elementAtOrNull(2)),
-          );
-        }),
-        _optional(data['caption']),
-      );
-    default:
-      throw const FormatException();
-  }
-}
+MetricsBlock _metrics(Map data) => MetricsBlock(
+  _optional(data['title']),
+  _rows(data['items'], 12, (item) {
+    final row = _items(item, 3);
+    final value = row.elementAtOrNull(1);
+    return (
+      label: _text(row.first),
+      value: value is num && value.isFinite ? value.toString() : _text(value),
+      unit: _optional(row.elementAtOrNull(2)),
+    );
+  }),
+  _optional(data['caption']),
+);
 
 // Independent items can survive a malformed sibling. Surveys still require
 // exact option positions and are validated as a whole.

@@ -1481,9 +1481,10 @@ $flow
     const reply = '''打开设置
     ↓
 选择主题
-```qingxu
-{"type":"details","title":"补充说明","content":"**可随时更改**"}
-```''';
+<details><summary>补充说明</summary>
+
+**可随时更改**
+</details>''';
     final clipboard = clipboardWrites(tester);
     final (chat, _) = await mount(
       tester,
@@ -1644,12 +1645,8 @@ $flow
   });
 
   testWidgets('流式追加的相邻组件共享卡片，已展开的说明保持原位且能独立收起', (tester) async {
-    const details = '''```qingxu
-{"type":"details","title":"补充说明","content":"带上水"}
-```''';
-    const notice = '''```qingxu
-{"type":"notice","content":"雨后路滑"}
-```''';
+    const details = '<details><summary>补充说明</summary>带上水</details>';
+    const notice = '> [!NOTE]\n> 雨后路滑';
     final sections = find.byType(ReadingSection);
     final titles = find.text('补充说明');
     await showStreamingReply(tester, details);
@@ -1657,7 +1654,7 @@ $flow
     await tester.pumpAndSettle();
     final before = tester.getTopLeft(titles);
     expect(find.text('带上水'), findsOneWidget);
-    await showStreamingReply(tester, '$details\n\n${notice.substring(0, 15)}');
+    await showStreamingReply(tester, '$details\n\n> [!NOTE]');
     expect(tester.widget<ReadingSection>(sections).blocks, hasLength(1));
     const joined = '$details\n\n$notice\n$details';
     await showStreamingReply(tester, joined);
@@ -1706,9 +1703,8 @@ $flow
 ```qingxu
 {"type":"metrics","items":[["估计里程",12.5,"公里"],["路线难度","轻松"]]}
 ```
-```qingxu
-{"type":"notice","level":"warning","content":"地面湿滑"}
-```'''),
+> [!WARNING]
+> 地面湿滑'''),
             ],
           ),
         ],

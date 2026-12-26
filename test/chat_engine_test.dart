@@ -148,21 +148,25 @@ void main() {
     expect(prompt, startsWith('你是一个 AI 助手。\n\n【默认排版】'));
     expect(prompt, isNot(contains('【离线 HTML】')));
     expect(prompt, isNot(contains('【本轮联网搜索】')));
-    expect(prompt, contains('text 代码块'));
+    expect(prompt, contains('text 代码块自动渲染为原生组件'));
+    expect(prompt, contains('每块至少两项，格式统一'));
+    expect(prompt, contains('自动渲染以下组件'));
+    expect(prompt, isNot(contains('"notice"')));
+    expect(prompt, isNot(contains('"details"')));
     expect(prompt, contains('编号步骤、圆点连线、时间线'));
     expect(prompt, contains('↓'));
     expect(prompt, isNot(contains('"steps"')));
     expect(parseReply(prompt).where((block) => block is! MarkdownBlock), [
-      isA<MetricsBlock>(),
       isA<NoticeBlock>(),
       isA<DetailsBlock>(),
+      isA<MetricsBlock>(),
       isA<QuestionBlock>(),
     ]);
   });
 
   test('旧回复中未知组件仅发送可读内容，保留用户原文、受支持组件和代码示例', () async {
     const unknown = '```qingxu\n{"type":"unknown","items":[["距离",12]]}\n```';
-    const notice = '```qingxu\n{"type":"notice","content":"带水"}\n```';
+    const notice = '> [!TIP]\n> 带水';
     const example = '````markdown\n$unknown\n````';
     const reply = '$unknown\n$notice\n$unknown\n$example';
     const history = [
