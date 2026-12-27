@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -290,7 +291,7 @@ class _DecisionPageState extends State<DecisionPage> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(score ? '评分等级（从低到高）' : '选项'),
                     subtitle: score && _optionsOpen
-                        ? const Text('最低等级为 0 分，每升一级加 1 分。')
+                        ? const Text('按列表顺序从 0 分开始计分，跳过空白等级。')
                         : _optionsOpen
                         ? null
                         : Text(
@@ -442,6 +443,15 @@ class _DecisionPageState extends State<DecisionPage> {
     final multi = _draft.mode == DecisionMode.multi;
     final score = _draft.mode == DecisionMode.score;
     final itemLabel = score ? '等级' : '选项';
+    final scores = score
+        ? {
+            for (final (points, item) in _draft.namedItems.indexed)
+              item.id: points,
+          }
+        : const <int, int>{};
+    final lastNamedIndex = items.lastIndexWhere(
+      (item) => scores.containsKey(item.id),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -451,7 +461,17 @@ class _DecisionPageState extends State<DecisionPage> {
             child: Padding(
               padding: const EdgeInsets.all(10),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (score) ...[
+                    Text(switch (scores[item.id]) {
+                      final points? => '$points 分',
+                      null when index > lastNamedIndex =>
+                        '${scores.length + index - lastNamedIndex - 1} 分',
+                      null => '未计分',
+                    }, style: Theme.of(context).textTheme.titleSmall),
+                    const SizedBox(height: 6),
+                  ],
                   Row(
                     children: [
                       Expanded(
@@ -535,7 +555,12 @@ class _DecisionPageState extends State<DecisionPage> {
                       items: [
                         ...items,
                         (
-                          id: items.last.id + 1,
+                          id:
+                              items.fold<int>(
+                                0,
+                                (highest, item) => math.max(highest, item.id),
+                              ) +
+                              1,
                           label: '',
                           when: '',
                           whenNot: '',

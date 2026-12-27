@@ -348,6 +348,64 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('评分等级显示分值，跳过空白并随排序和删除更新', (tester) async {
+    final (chat, _) = await mount(tester, width: 320);
+    Navigator.of(
+      tester.element(find.byTooltip('新对话')),
+    ).push<void>(MaterialPageRoute(builder: (_) => DecisionPage(chat: chat)));
+    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Finder name(int index) =>
+        find.widgetWithText(TextFormField, '等级 $index 名称');
+    void expectPoints(int index, String points) {
+      final card = find.ancestor(of: name(index), matching: find.byType(Card));
+      expect(
+        find.descendant(of: card, matching: find.text(points)),
+        findsOneWidget,
+      );
+    }
+
+    await tap(find.text('评分'));
+    expectPoints(1, '0 分');
+    expectPoints(2, '1 分');
+    await tap(find.text('添加等级'));
+    expectPoints(3, '2 分');
+
+    await tester.enterText(name(1), '低');
+    await tester.enterText(name(2), '  ');
+    await tester.enterText(name(3), '高');
+    await tester.pumpAndSettle();
+    expectPoints(1, '0 分');
+    expectPoints(2, '未计分');
+    expectPoints(3, '1 分');
+
+    await tester.enterText(name(2), '中');
+    await tester.pumpAndSettle();
+    expectPoints(2, '1 分');
+    expectPoints(3, '2 分');
+    await tap(find.byTooltip('上移等级 3'));
+    final high = find.widgetWithText(TextFormField, '高');
+    final highCard = find.ancestor(of: high, matching: find.byType(Card));
+    expect(
+      find.descendant(of: highCard, matching: find.text('1 分')),
+      findsOneWidget,
+    );
+    await tap(find.text('添加等级'));
+    expectPoints(4, '3 分');
+    await tap(find.byTooltip('移除等级 2'));
+    expect(find.text('高'), findsNothing);
+    expectPoints(2, '1 分');
+    expectPoints(3, '2 分');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('决策结果自动进历史，可恢复表单后编辑和再次发送', (tester) async {
     final (chat, _) = await mount(tester);
     const profile = ApiProfile(
