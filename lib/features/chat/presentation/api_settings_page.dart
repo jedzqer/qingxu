@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../decision/domain/decision.dart';
+import '../../decision/presentation/decision_details.dart';
 import '../../settings_controls.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';

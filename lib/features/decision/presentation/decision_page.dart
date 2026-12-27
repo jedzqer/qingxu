@@ -11,6 +11,7 @@ import '../../chat/presentation/attachments.dart';
 import '../data/local_decision_store.dart';
 import '../data/openrouter_decision_client.dart';
 import '../domain/decision.dart';
+import 'decision_details.dart';
 import 'decision_history_page.dart';
 import 'decision_widgets.dart';
 
@@ -114,11 +115,9 @@ class _DecisionPageState extends State<DecisionPage> {
           for (final model in models)
             ListTile(
               title: Text(model.model),
-              subtitle: Text(switch (model.capabilities.decisionImageInput) {
-                true => '${model.name} · 支持图片',
-                false => '${model.name} · 不支持图片',
-                null => model.name,
-              }),
+              subtitle: Text(
+                '${model.name} · ${decisionImageInputLabel(model.capabilities.decisionImageInput)}',
+              ),
               selected: model == current,
               trailing: model == current
                   ? const Icon(Icons.check_rounded)
@@ -194,7 +193,8 @@ class _DecisionPageState extends State<DecisionPage> {
       final theme = Theme.of(context);
       final labels = _draft.labels;
       final score = _draft.mode == DecisionMode.score;
-      final acceptsImages = _model?.capabilities.decisionImageInput != false;
+      final model = _model;
+      final acceptsImages = model?.capabilities.decisionImageInput != false;
       final duplicates =
           _draft.mode != DecisionMode.yesno &&
           labels.toSet().length != labels.length;
@@ -240,7 +240,7 @@ class _DecisionPageState extends State<DecisionPage> {
                       icon: const Icon(Icons.expand_more_rounded),
                       iconAlignment: IconAlignment.end,
                       label: Text(
-                        _model?.model ?? '配置决策模型',
+                        model?.model ?? '配置决策模型',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -274,8 +274,16 @@ class _DecisionPageState extends State<DecisionPage> {
                         _edit(_draft.copyWith(question: value)),
                   ),
                   const SizedBox(height: 18),
-                  Text('模式', style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text('模式', style: theme.textTheme.titleSmall),
+                      IconButton(
+                        tooltip: '决策模式说明',
+                        onPressed: () => showDecisionModeHelp(context),
+                        icon: const Icon(Icons.help_outline_rounded, size: 20),
+                      ),
+                    ],
+                  ),
                   _modePicker(),
                   const SizedBox(height: 8),
                   ListTile(

@@ -189,11 +189,7 @@ class _ModelChooserState extends State<_ModelChooser> {
           subtitle: exists
               ? const Text('已添加')
               : widget.decisions
-              ? Text(switch (capabilities.decisionImageInput) {
-                  true => '支持图片输入',
-                  false => '不支持图片输入',
-                  null => '目录未注明图片支持',
-                })
+              ? Text(decisionImageInputLabel(capabilities.decisionImageInput))
               : _limitSubtitle(capabilities),
           secondary: widget.decisions ? null : _CapabilityIcons(capabilities),
           value: exists || _selected.contains(id),

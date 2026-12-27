@@ -265,6 +265,89 @@ void main() {
     });
   }
 
+  testWidgets('决策模型选择列表显示各模型的图片输入能力', (tester) async {
+    final (chat, _) = await mount(tester, width: 320);
+    const profiles = [
+      ApiProfile(
+        name: 'OpenRouter',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'example/image',
+        apiKey: 'fixture',
+        kind: ModelKind.decision,
+        capabilities: ModelCapabilities(decisionImageInput: true),
+      ),
+      ApiProfile(
+        name: 'OpenRouter',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'example/text',
+        apiKey: 'fixture',
+        kind: ModelKind.decision,
+        capabilities: ModelCapabilities(decisionImageInput: false),
+      ),
+      ApiProfile(
+        name: 'OpenRouter',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'example/manual',
+        apiKey: 'fixture',
+        kind: ModelKind.decision,
+      ),
+    ];
+    await chat.saveSettings(chat.settings.copyWith(profiles: profiles));
+    Navigator.of(
+      tester.element(find.byTooltip('新对话')),
+    ).push<void>(MaterialPageRoute(builder: (_) => DecisionPage(chat: chat)));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('模型详情'), findsNothing);
+    await tester.tap(find.text(profiles.first.model));
+    await tester.pumpAndSettle();
+    for (final (id, status) in [
+      ('example/image', '支持图片输入'),
+      ('example/text', '不支持图片输入'),
+      ('example/manual', '图片输入能力未知'),
+    ]) {
+      final tile = find.widgetWithText(ListTile, id);
+      expect(
+        find.descendant(of: tile, matching: find.text('OpenRouter · $status')),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(find.widgetWithText(ListTile, 'example/text'));
+    await tester.pumpAndSettle();
+    expect(find.text('此模型不支持图片输入。'), findsOneWidget);
+    expect(find.byTooltip('模型详情'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('决策模式说明可在窄屏阅读且保留当前模式和草稿', (tester) async {
+    await mount(tester, width: 320);
+    await tester.tap(find.byTooltip('打开侧边栏'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '决策模型'));
+    await tester.pumpAndSettle();
+    final question = find.widgetWithText(TextFormField, '问题');
+    await tester.enterText(question, '给这份提案打分');
+    await tester.tap(find.text('评分'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('决策模式说明'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: dialog, matching: find.text('是否')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('从互斥的选项中选出'), findsOneWidget);
+    expect(find.textContaining('分别判断每个选项是否适用'), findsOneWidget);
+    expect(find.textContaining('按各等级的概率加权'), findsOneWidget);
+    expect(find.text('OpenRouter 决策指南'), findsOneWidget);
+    expect(find.text('OpenRouter 多标签示例'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('给这份提案打分'), findsOneWidget);
+    expect(find.text('评分等级（从低到高）'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('决策结果自动进历史，可恢复表单后编辑和再次发送', (tester) async {
     final (chat, _) = await mount(tester);
     const profile = ApiProfile(

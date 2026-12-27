@@ -492,7 +492,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                         if (!expanded)
                           Text(
                             decision
-                                ? ModelKind.decision.label
+                                ? decisionImageInputLabel(
+                                    capabilities.decisionImageInput,
+                                  )
                                 : _limitText(capabilities) ?? '配置模型类型与能力',
                             style: theme.textTheme.bodySmall,
                           ),
@@ -550,9 +552,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                           }),
                   ),
                   const SizedBox(height: 8),
-                  if (decision)
-                    const Text('在决策页使用 OpenRouter Decisions API，支持是否、单选和多选。')
-                  else ...[
+                  if (decision) ...[
+                    Text(
+                      decisionImageInputLabel(capabilities.decisionImageInput),
+                    ),
+                    ?_limitSubtitle(capabilities),
+                  ] else ...[
                     Wrap(
                       spacing: 8,
                       children: [

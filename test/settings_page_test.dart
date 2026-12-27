@@ -147,6 +147,21 @@ void main() {
     );
     expect(profile.canDecide, isTrue);
     expect(profile.capabilities.decisionImageInput, isFalse);
+    await tap(tester, find.text(profile.name));
+    await tester.scrollUntilVisible(
+      find.text(profile.model),
+      180,
+      scrollable: find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('不支持图片输入'), findsOneWidget);
+    await tap(tester, find.text(profile.model));
+    expect(find.text('不支持图片输入'), findsOneWidget);
+    expect(calls, 1);
   });
 
   testWidgets('供应商返回时保留未添加的模型名，写入失败可重试，能力恢复原值不再提示', (tester) async {
