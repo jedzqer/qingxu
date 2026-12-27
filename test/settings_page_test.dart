@@ -681,6 +681,72 @@ void main() {
     expect(models.last.capabilities.thinkingEnabled, isTrue);
   });
 
+  testWidgets('切换 Responses 保留密钥、去掉旧接口路径，换域名后需重新输入', (tester) async {
+    final store = await mount(
+      tester,
+      settings: const ApiSettings(
+        baseUrl: 'https://first.invalid/v1/chat/completions',
+        model: 'old',
+        apiKey: 'test-only',
+      ),
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('old'));
+    await tap(tester, find.text('OpenAI Chat Completions'));
+    await tap(tester, find.text('OpenAI Responses').last);
+    final fields = find.byType(TextFormField);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+      'test-only',
+    );
+    expect(
+      tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+      'https://first.invalid/v1',
+    );
+    await tester.enterText(fields.at(1), 'https://custom.invalid/v1');
+    await tap(tester, find.text('保存设置'));
+    expect(find.textContaining('API 服务地址已更换'), findsOneWidget);
+    await tester.enterText(fields.at(2), '');
+    await tester.enterText(fields.at(2), 'test-only');
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.format, ApiFormat.responses);
+    expect(store.settings.apiKey, 'test-only');
+    expect(store.settings.profiles.single.model, 'old');
+  });
+
+  testWidgets('移除供应商后可在其他地址重新添加同一密钥', (tester) async {
+    final store = await mount(tester);
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(2), 'test-only');
+    await tester.enterText(fields.last, 'alpha,beta');
+    await tap(tester, find.text('保存设置'));
+    await tap(tester, find.text('alpha'));
+    await tester.drag(
+      find.byType(CustomScrollView).last,
+      const Offset(0, -650),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('移除供应商'));
+    await tap(tester, find.text('移除'));
+    expect(store.settings.apiKey, isEmpty);
+    expect(store.settings.profiles, isEmpty);
+    await tap(tester, find.text('添加供应商'));
+    await tap(tester, find.text('OpenAI Chat Completions'));
+    await tap(tester, find.text('OpenAI Responses').last);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+      isEmpty,
+    );
+    await tester.enterText(fields.at(1), 'https://custom.invalid/v1');
+    await tester.enterText(fields.at(2), 'test-only');
+    await tester.enterText(fields.last, 'gamma');
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.model, 'gamma');
+    expect(store.settings.format, ApiFormat.responses);
+  });
+
   testWidgets('获取列表前阻止跨服务复用密钥，关闭弹窗取消在途请求', (tester) async {
     ChatCancellation? token;
     final request = Completer<Map<String, ModelCapabilities>>();

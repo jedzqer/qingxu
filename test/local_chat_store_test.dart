@@ -12,6 +12,40 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('删除当前供应商后安全存储不再包含其密钥，其他供应商保持原样', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final store = LocalChatStore();
+    await store.writeSettings(
+      ApiSettings(
+        baseUrl: 'https://first.invalid/v1',
+        model: 'alpha',
+        apiKey: 'removed-fixture',
+        profiles: [
+          for (final model in ['alpha', 'beta'])
+            ApiProfile(
+              name: 'first',
+              baseUrl: 'https://first.invalid/v1',
+              model: model,
+              apiKey: 'removed-fixture',
+            ),
+          const ApiProfile(
+            name: 'second',
+            baseUrl: 'https://second.invalid/v1',
+            model: 'gamma',
+            apiKey: 'kept-fixture',
+          ),
+        ],
+      ),
+    );
+    final catalog = ModelCatalog(await store.readSettings());
+    await store.writeSettings(catalog.update(catalog.current!, null));
+    final raw = await const FlutterSecureStorage().read(key: 'qingxu.api.v1');
+    expect(raw, isNot(contains('removed-fixture')));
+    final saved = await LocalChatStore().readSettings();
+    expect(saved.apiKey, isEmpty);
+    expect(saved.profiles.single.apiKey, 'kept-fixture');
+  });
+
   test('旧设置补全模型后保留扩展字段，清除的搜索密钥不会被合并回来', () async {
     FlutterSecureStorage.setMockInitialValues({
       'qingxu.api.v1': '''{

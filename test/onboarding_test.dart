@@ -58,36 +58,39 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('切换协议带入默认地址并清空密钥，也可使用自定义服务地址', (tester) async {
+  testWidgets('切换协议保留同一供应商的自定义地址、密钥和模型', (tester) async {
     final store = _Store()
-      ..settings = const ApiSettings(model: 'alpha', apiKey: 'placeholder');
+      ..settings = const ApiSettings(
+        baseUrl: 'https://custom.invalid/v1',
+        model: 'alpha',
+        apiKey: 'placeholder',
+      );
     await mount(tester, store, ({required bool includeProfiles}) async => null);
     await tap(tester, '设置');
     await tap(tester, '模型设置');
     await tap(tester, 'alpha');
     var previous = 'OpenAI Chat Completions';
-    for (final (next, address) in [
-      ('Anthropic Messages', 'https://api.anthropic.com/v1'),
-      ('Google Gemini', 'https://generativelanguage.googleapis.com/v1beta'),
-      ('OpenAI Responses', 'https://api.openai.com/v1'),
+    for (final next in [
+      'Anthropic Messages',
+      'Google Gemini',
+      'OpenAI Responses',
     ]) {
       await tap(tester, previous);
       await tap(tester, next);
       final fields = find.byType(TextField);
-      expect(tester.widget<TextField>(fields.at(1)).controller!.text, address);
       expect(
-        tester.widget<TextField>(fields.at(2)).controller!.text.isEmpty,
-        isTrue,
+        tester.widget<TextField>(fields.at(1)).controller!.text,
+        'https://custom.invalid/v1',
+      );
+      expect(
+        tester.widget<TextField>(fields.at(2)).controller!.text,
+        'placeholder',
       );
       previous = next;
     }
-    await tester.enterText(
-      find.byType(TextFormField).at(1),
-      'https://custom.invalid/v1',
-    );
-    await tester.enterText(find.byType(TextFormField).last, 'beta');
-    await tester.pumpAndSettle();
     await tap(tester, '保存设置');
+    expect(store.settings.apiKey, 'placeholder');
+    expect(store.settings.model, 'alpha');
     expect(store.settings.format, ApiFormat.responses);
     expect(store.settings.baseUrl, 'https://custom.invalid/v1');
   });

@@ -30,6 +30,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   final _model = TextEditingController();
   final _addressField = GlobalKey<FormFieldState<String>>();
   final _keyField = GlobalKey<FormFieldState<String>>();
+  Uri? _keyDestination;
   final _modelField = GlobalKey<FormFieldState<String>>();
   late final _initialModels = <String, ModelCapabilities>{
     ...?_original?.models,
@@ -92,14 +93,32 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   void _changeFormat(ApiFormat? format) {
     if (format == null || format == _format) return;
     setState(() {
+      final address = _url.text.trim();
+      if (_original == null &&
+          widget.preset == null &&
+          _key.text.isEmpty &&
+          address == _format.defaultUrl) {
+        _url.text = format.defaultUrl;
+      } else if (ApiSettings.isValidBaseUrl(address)) {
+        // Keep the provider's base URL. The client appends the new endpoint.
+        final suffix = switch (_format) {
+          ApiFormat.chatCompletions => RegExp(r'/chat/completions/*$'),
+          ApiFormat.responses => RegExp(r'/responses/*$'),
+          ApiFormat.anthropic => RegExp(r'/messages/*$'),
+          ApiFormat.gemini => RegExp(
+            r'/models(?:/[^/]+:(?:streamGenerateContent|generateContent))?/*$',
+          ),
+        };
+        final uri = Uri.parse(address);
+        if (suffix.hasMatch(uri.path)) {
+          _url.text = uri
+              .replace(path: uri.path.replaceFirst(suffix, ''))
+              .toString();
+        }
+      }
       _format = format;
       _hideKey = true;
-      _url.text = format.defaultUrl;
-      _model.clear();
-      _capabilities.clear();
-      _decisionModels.clear();
-      _editingModel = null;
-      _key.clear();
+      _keyDestination = null;
       _error = null;
     });
   }
@@ -411,6 +430,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     );
     if (!mounted) return;
     if (saved) {
+      if (provider == null) _key.clear();
       Navigator.pop(context);
     } else {
       setState(() {
@@ -431,19 +451,27 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     if (RegExp(r'[^!-~]').hasMatch(key)) return '密钥不能包含空格或特殊控制字符。';
     final destination = Uri.tryParse(_url.text.trim());
     if (destination == null) return null;
-    final known = widget.catalog.providers.where(
-      (provider) => provider.apiKey == key,
-    );
-    bool sameService(ModelProvider provider) {
-      final original = Uri.parse(provider.baseUrl);
+    bool sameService(Uri original) {
       return destination.scheme == original.scheme &&
           destination.authority == original.authority;
     }
 
-    if (_original?.apiKey == key
-        ? !sameService(_original!)
-        : known.isNotEmpty && !known.any(sameService)) {
-      return 'API 服务地址已更换，请填写该服务的密钥，或清空密钥。';
+    final original = _original;
+    const changedService = 'API 服务地址已更换，请填写该服务的密钥，或清空密钥。';
+    if (original != null && original.apiKey == key) {
+      if (sameService(Uri.parse(original.baseUrl))) return null;
+      if (original.format == _format) return changedService;
+      // Never carry the saved key to a new host automatically.
+      if (_keyDestination == null || !sameService(_keyDestination!)) {
+        return 'API 服务地址已更换，请核对地址后重新输入密钥。';
+      }
+    }
+    final known = widget.catalog.providers.where(
+      (provider) => provider != original && provider.apiKey == key,
+    );
+    if (known.isNotEmpty &&
+        !known.any((p) => sameService(Uri.parse(p.baseUrl)))) {
+      return changedService;
     }
     return null;
   }
@@ -737,6 +765,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       TextFormField(
         key: _keyField,
         controller: _key,
+        onChanged: (_) => _keyDestination = Uri.tryParse(_url.text.trim()),
         enabled: !_saving,
         obscureText: _hideKey,
         autocorrect: false,
