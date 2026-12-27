@@ -53,6 +53,30 @@ void main() {
     return (chat, store);
   }
 
+  testWidgets('宽屏启动首帧用侧栏背景色覆盖整个预留区域', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 720);
+    addTearDown(tester.view.reset);
+    final chat = ChatController(
+      _MemoryStore(),
+      ChatEngine(const OpenAiChatClient(), const []),
+    );
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(QingxuApp(chat: chat));
+    expect(chat.loading, isTrue);
+    final color = Theme.of(tester.element(find.byType(Scaffold).first))
+        .colorScheme
+        .surfaceContainerLow;
+    final background = find.byWidgetPredicate(
+      (widget) => widget is ColoredBox && widget.color == color,
+    );
+    final bounds = tester.getRect(background);
+    expect(bounds, const Rect.fromLTWH(0, 0, 288, 720));
+    await chat.load();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(ConversationSidebar)), bounds);
+  });
+
   testWidgets('连续点击发送不会意外停止，保护期后可正常停止', (tester) async {
     final (chat, _) = await mount(tester);
     await tester.enterText(find.byType(TextField), '你好');
@@ -257,7 +281,7 @@ void main() {
       await tester.tap(decision);
       await tester.pumpAndSettle();
       expect(find.byTooltip('决策历史'), findsOneWidget);
-      expect(find.text('配置决策模型'), findsOneWidget);
+      expect(find.text('添加决策模型'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byTooltip('决策历史'), findsNothing);
@@ -800,6 +824,15 @@ void main() {
     expect(find.text('深度思考'), findsNothing);
     expect(focus.hasFocus, isTrue);
     tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+    expect(tools, findsNothing);
+    expect(add, findsOneWidget);
+    expect(search, findsOneWidget);
+    expect(thinking, findsOneWidget);
+    expect(tester.getSize(input).width, width);
+    expect(find.text('输入草稿'), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
     expect(tools, findsOneWidget);
     await tester.tap(tools);

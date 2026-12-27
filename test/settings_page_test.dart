@@ -85,9 +85,13 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
-  testWidgets('模型设置可添加决策模型并在决策页使用', (tester) async {
+  testWidgets('决策页无可用模型时可直接添加，保存后可切换', (tester) async {
     final store = await mount(tester);
     await tap(tester, find.text('模型设置'));
+    expect(find.text('添加决策模型'), findsNothing);
+    await back(tester);
+    await back(tester);
+    await tap(tester, find.text('决策模型'));
     await tap(tester, find.text('添加决策模型'));
     await back(tester);
     expect(find.text('保存供应商设置？'), findsNothing);
@@ -101,7 +105,7 @@ void main() {
     expect(store.settings.model, isEmpty);
     expect(store.settings.profiles.single.kind, ModelKind.decision);
     expect(store.settings.profiles.single.model, defaultDecisionModel);
-    await back(tester);
+    expect(find.text('添加决策模型'), findsNothing);
     await back(tester);
     await tap(tester, find.byTooltip('选择对话模型'));
     expect(find.text('暂无可用模型'), findsOneWidget);
@@ -124,7 +128,8 @@ void main() {
         };
       },
     );
-    await tap(tester, find.text('模型设置'));
+    await back(tester);
+    await tap(tester, find.text('决策模型'));
     await tap(tester, find.text('添加决策模型'));
     await tap(tester, find.text('在线获取决策模型'));
     expect(calls, 1);
@@ -147,6 +152,7 @@ void main() {
     );
     expect(profile.canDecide, isTrue);
     expect(profile.capabilities.decisionImageInput, isFalse);
+    await tap(tester, find.byTooltip('模型设置'));
     await tap(tester, find.text(profile.name));
     await tester.scrollUntilVisible(
       find.text(profile.model),

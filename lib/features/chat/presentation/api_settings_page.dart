@@ -55,7 +55,6 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     ModelCatalog catalog, {
     ModelProvider? provider,
     ProviderPreset? preset,
-    bool addDecision = false,
   }) async {
     final chat = widget.chat;
     await Navigator.of(context).push(
@@ -65,7 +64,6 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
           catalog: catalog,
           provider: provider,
           preset: preset,
-          addDecision: addDecision,
         ),
       ),
     );
@@ -90,42 +88,6 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     }
   }
 
-  Future<void> _addDecision(ModelCatalog catalog) async {
-    final providers = catalog.providers
-        .where((provider) => ApiProfile.isOpenRouterEndpoint(provider.baseUrl))
-        .toList();
-    final ModelProvider? provider;
-    if (providers.length > 1) {
-      final index = await showDialog<int>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('选择 OpenRouter 供应商'),
-          children: [
-            for (final (index, provider) in providers.indexed)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, index),
-                child: Text('${provider.name} · ${provider.models.keys.first}'),
-              ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, -1),
-              child: const Text('添加供应商'),
-            ),
-          ],
-        ),
-      );
-      if (!mounted || index == null) return;
-      provider = index < 0 ? null : providers[index];
-    } else {
-      provider = providers.firstOrNull;
-    }
-    await _edit(
-      catalog,
-      provider: provider,
-      preset: ProviderPreset.openRouter,
-      addDecision: true,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -134,15 +96,7 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('模型设置'),
-          actions: [
-            TextButton(
-              onPressed: _saving ? null : () => _addDecision(catalog),
-              child: const Text('添加决策模型'),
-            ),
-          ],
-        ),
+        appBar: AppBar(title: const Text('模型设置')),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -334,6 +288,48 @@ class _CapabilityIcons extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> addDecisionModel(BuildContext context, ChatController chat) async {
+  final catalog = ModelCatalog(chat.settings);
+  final providers = catalog.providers
+      .where((provider) => ApiProfile.isOpenRouterEndpoint(provider.baseUrl))
+      .toList();
+  final ModelProvider? provider;
+  if (providers.length > 1) {
+    final index = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('选择 OpenRouter 供应商'),
+        children: [
+          for (final (index, provider) in providers.indexed)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, index),
+              child: Text('${provider.name} · ${provider.models.keys.first}'),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, -1),
+            child: const Text('添加供应商'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || index == null) return;
+    provider = index < 0 ? null : providers[index];
+  } else {
+    provider = providers.firstOrNull;
+  }
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => _ProviderEditor(
+        chat: chat,
+        catalog: catalog,
+        provider: provider,
+        preset: ProviderPreset.openRouter,
+        addDecision: true,
+      ),
+    ),
+  );
 }
 
 Future<void> showModelPicker(BuildContext context, ChatController chat) async {

@@ -105,8 +105,8 @@ class _DecisionPageState extends State<DecisionPage> {
 
   Future<void> _chooseModel() async {
     final models = _models.toList();
-    if (models.isEmpty) return _openSettings();
     FocusScope.of(context).unfocus();
+    if (models.isEmpty) return addDecisionModel(context, widget.chat);
     final current = _model;
     final selected = await showDialog<ApiProfile>(
       context: context,
@@ -238,10 +238,14 @@ class _DecisionPageState extends State<DecisionPage> {
                       onPressed: _locked || widget.chat.busy
                           ? null
                           : _chooseModel,
-                      icon: const Icon(Icons.expand_more_rounded),
+                      icon: Icon(
+                        model == null
+                            ? Icons.add_rounded
+                            : Icons.expand_more_rounded,
+                      ),
                       iconAlignment: IconAlignment.end,
                       label: Text(
-                        model?.model ?? '配置决策模型',
+                        model?.model ?? '添加决策模型',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),

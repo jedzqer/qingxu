@@ -40,7 +40,12 @@ class ChatPage extends StatefulWidget {
 
 class _Draft {
   _Draft(FocusOnKeyEventCallback handler)
-    : focus = FocusNode(onKeyEvent: handler);
+    : focus = FocusNode(onKeyEvent: handler) {
+    focus.addListener(() {
+      if (!focus.hasFocus) keyboardDismissed = false;
+    });
+  }
+  bool keyboardDismissed = false;
   final input = TextEditingController();
   final FocusNode focus;
   final attachments = <ChatAttachment>[];
@@ -69,6 +74,22 @@ class _ChatPageState extends State<ChatPage> {
   List<ChatAttachment> get _attachments => _draft.attachments;
 
   ChatController get _chat => widget.chat;
+
+  bool _keyboardVisible = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Theme.of(context).platform != TargetPlatform.android) return;
+    final visible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (visible == _keyboardVisible) return;
+    _keyboardVisible = visible;
+    // Android Back can hide the IME without changing the input focus.
+    final draft = _drafts[_chat.selectedId];
+    if (draft != null) {
+      draft.keyboardDismissed = !visible && draft.focus.hasFocus;
+    }
+  }
 
   late StreamSubscription<Map<String, String>> _branches;
   @override
@@ -522,7 +543,10 @@ class _ChatPageState extends State<ChatPage> {
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 800;
             final sidebar = _chat.loading
-                ? const SizedBox.shrink()
+                ? ColoredBox(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: const SizedBox.expand(),
+                  )
                 : ConversationSidebar(
                     chat: _chat,
                     onSelect: _select,
@@ -758,12 +782,12 @@ class _ChatPageState extends State<ChatPage> {
           ),
         ],
       ),
-      // Start on focus, before the keyboard moves. Hardware keyboards and
-      // keyboard inset updates should not trigger a second layout transition.
+      // Collapse on initial focus, before the keyboard starts moving.
       builder: (context, shortcuts) {
         // Desktop menus temporarily take primary focus for Tab and Esc.
         final compact =
-            _focus.hasFocus || _focus.enclosingScope?.focusedChild == _focus;
+            !_draft.keyboardDismissed &&
+            (_focus.hasFocus || _focus.enclosingScope?.focusedChild == _focus);
         return Padding(
           padding: EdgeInsets.only(bottom: 3, right: wide ? 0 : 4),
           child: Row(
