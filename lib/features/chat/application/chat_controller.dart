@@ -49,6 +49,8 @@ class ChatController extends ChangeNotifier {
   List<Conversation> _conversations = const [];
   String? _selectedId;
   String? _generatingId;
+  final _seen = <(String, String)>{};
+  Future<void>? _savingReads;
   ChatCancellation? _request;
   bool _usingTool = false;
   bool _searching = false;
@@ -64,6 +66,14 @@ class ChatController extends ChangeNotifier {
   ApiSettings get settings => _settings;
   List<Conversation> get conversations => _conversations;
   String? get selectedId => _selectedId;
+  String? get generatingId => _generatingId;
+  bool hasUnreadReply(Conversation item) {
+    if (item.id == selectedId) return false;
+    final at = item.unreadReplyAt;
+    return item.id == generatingId ||
+        at != null && !_seen.contains((item.id, at));
+  }
+
   bool get loading => _loading;
   bool get loadFailed => _loadError != null;
   String? get loadError => _loadError;
@@ -99,8 +109,10 @@ class ChatController extends ChangeNotifier {
     _loading = true;
     _notify();
     try {
+      if (_savingReads != null) await _savingReads;
       final settings = await _store.readSettings();
       _conversations = List.unmodifiable(await _store.readConversations());
+      _markSelectedRead();
       _settings = settings;
       _loadError = null;
     } on UnsupportedStorageVersion catch (error) {
@@ -125,6 +137,7 @@ class ChatController extends ChangeNotifier {
     _writing = true;
     _notify();
     try {
+      if (_savingReads != null) await _savingReads;
       final result = await commit();
       final history = result.history;
       if (history == null) return;
@@ -132,6 +145,11 @@ class ChatController extends ChangeNotifier {
       _selectedId = result.redirects[_selectedId] ?? _selectedId;
       if (selected == null) _selectedId = null;
       if (result.redirects.isNotEmpty && !_disposed) {
+        final seen = _seen.toList();
+        _seen.clear();
+        for (final (id, at) in seen) {
+          _seen.add((result.redirects[id] ?? id, at));
+        }
         final oldErrors = {..._errors};
         _errors.clear();
         for (final entry in oldErrors.entries) {
@@ -139,6 +157,7 @@ class ChatController extends ChangeNotifier {
         }
         _branchChanges.add(result.redirects);
       }
+      _markSelectedRead();
     } finally {
       _writing = false;
       _notify();
@@ -148,7 +167,48 @@ class ChatController extends ChangeNotifier {
   void select(String? conversationId) {
     if (conversationId != _selectedId) _freshImages = null;
     _selectedId = conversationId;
+    _markSelectedRead();
     _notify();
+  }
+
+  void _markSelectedRead() {
+    if (_selectedId == null) return;
+    final item = selected;
+    final at = item?.unreadReplyAt;
+    if (at != null) _seen.add((item!.id, at));
+  }
+
+  // A receipt can be followed immediately by another selection or a send.
+  // Serialize database revisions without disabling the composer on selection.
+  Future<void> _writeHistory(List<Conversation> history) async {
+    if (_savingReads != null) await _savingReads;
+    await _store.writeConversations(history);
+  }
+
+  Future<void> _saveReads(List<Conversation> history) async {
+    try {
+      await _writeHistory(history);
+      sync?.changed();
+    } catch (_) {
+      // Keep the in-memory receipt. The next history write includes it again.
+    }
+  }
+
+  // Never persist an in-progress retry or replace a newer incoming reply
+  // with the one visible when the user first opened this conversation.
+  void _flushReads() {
+    final next = _conversations.toList();
+    var changed = false;
+    for (final (i, item) in _conversations.indexed) {
+      if (_seen.contains((item.id, item.unreadReplyAt))) {
+        next[i] = item.copyWith(unreadReply: false);
+        changed = true;
+      }
+    }
+    _seen.clear();
+    if (!changed) return;
+    _conversations = List.unmodifiable(next);
+    _savingReads = _saveReads(_conversations);
   }
 
   Future<bool> completeOnboarding() =>
@@ -203,7 +263,7 @@ class ChatController extends ChangeNotifier {
     _writing = true;
     _notify();
     try {
-      await _store.writeConversations(result.history);
+      await _writeHistory(result.history);
       _conversations = result.history;
       sync?.changed();
       return result;
@@ -364,7 +424,7 @@ class ChatController extends ChangeNotifier {
     _notify();
     try {
       final next = List<Conversation>.unmodifiable([copy, ..._conversations]);
-      await _store.writeConversations(next);
+      await _writeHistory(next);
       _conversations = next;
       sync?.changed();
       return copy.id;
@@ -393,7 +453,7 @@ class ChatController extends ChangeNotifier {
     _writing = true;
     _notify();
     try {
-      await _store.writeConversations(next);
+      await _writeHistory(next);
       _conversations = List.unmodifiable(next);
       sync?.changed();
       if (item == null) {
@@ -528,7 +588,7 @@ class ChatController extends ChangeNotifier {
     _notify();
 
     try {
-      if (previous == null) await _store.writeConversations(_conversations);
+      if (previous == null) await _writeHistory(_conversations);
       request.check();
       await _engine.generate(
         settings: _settings,
@@ -613,6 +673,7 @@ class ChatController extends ChangeNotifier {
         _putFirst(
           conversation.copyWith(
             updatedAtMs: now.millisecondsSinceEpoch,
+            unreadReply: !generatingHere,
             messages: [
               ...conversation.messages,
               prior == null
@@ -627,7 +688,7 @@ class ChatController extends ChangeNotifier {
         );
         _notify();
         try {
-          await _store.writeConversations(_conversations);
+          await _writeHistory(_conversations);
           sync?.changed(upload: !reply.interrupted);
         } catch (_) {
           _errors[id] = '无法保存回复。回复仍可在当前窗口复制。';
@@ -655,6 +716,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void _notify() {
+    if (_seen.isNotEmpty && !busy) _flushReads();
     if (!_disposed) notifyListeners();
   }
 

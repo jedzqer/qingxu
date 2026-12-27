@@ -103,7 +103,6 @@ class _SettingsPageState extends State<SettingsPage> {
     await showDialog<void>(
       useRootNavigator: false,
       context: context,
-      barrierDismissible: false,
       builder: (_) => _PromptDialog(chat: widget.chat),
     );
     if (mounted) setState(() {});
@@ -384,43 +383,57 @@ class _SettingsPageState extends State<SettingsPage> {
     var minutes = selected;
     if (selected == -1) {
       final field = GlobalKey<FormFieldState<String>>();
+      final initial = _prefs.timeIntervalMinutes == 0
+          ? ''
+          : _prefs.timeIntervalMinutes.toString();
+      var draft = initial;
+      void save(BuildContext context) {
+        if (field.currentState!.validate()) {
+          Navigator.pop(context, int.parse(draft));
+        }
+      }
+
       final custom = await showDialog<int>(
-        barrierDismissible: false,
         context: context,
         useRootNavigator: false,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: const Text('自定义发送间隔'),
-          content: TextFormField(
-            key: field,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: '分钟',
-              hintText: '1–1440',
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => UnsavedChangesScope(
+            dirty: draft != initial,
+            autofocus: false,
+            title: '保存发送间隔？',
+            onSave: () => save(context),
+            child: AlertDialog(
+              scrollable: true,
+              title: const Text('自定义发送间隔'),
+              content: TextFormField(
+                key: field,
+                initialValue: initial,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                onChanged: (value) => update(() => draft = value.trim()),
+                decoration: const InputDecoration(
+                  labelText: '分钟',
+                  hintText: '1–1440',
+                ),
+                validator: (value) {
+                  final n = int.tryParse(value ?? '', radix: 10);
+                  return n != null && n >= 1 && n <= 1440
+                      ? null
+                      : '请输入 1 到 1440 的整数';
+                },
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.maybePop(context),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => save(context),
+                  child: const Text('确定'),
+                ),
+              ],
             ),
-            validator: (value) {
-              final n = int.tryParse(value ?? '', radix: 10);
-              return n != null && n >= 1 && n <= 1440
-                  ? null
-                  : '请输入 1 到 1440 的整数';
-            },
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final state = field.currentState!;
-                if (state.validate()) {
-                  Navigator.pop(context, int.parse(state.value!));
-                }
-              },
-              child: const Text('确定'),
-            ),
-          ],
         ),
       );
       if (!mounted || custom == null) return;
@@ -625,6 +638,7 @@ class _PromptDialogState extends State<_PromptDialog> {
   Widget build(BuildContext context) {
     return UnsavedChangesScope(
       dirty: _draft.trim() != widget.chat.settings.preferences.customPrompt,
+      autofocus: false,
       saving: _saving,
       title: '保存人设提示词？',
       onSave: _save,

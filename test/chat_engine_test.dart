@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qingxu/features/chat/application/chat_controller.dart';
 import 'package:qingxu/features/chat/application/chat_engine.dart';
 import 'package:qingxu/features/chat/application/message_time.dart';
 import 'package:qingxu/features/chat/data/openai_chat_client.dart';
@@ -16,6 +17,65 @@ import 'support/ping_tool.dart';
 import 'support/replay.dart';
 
 void main() {
+  test('后台生成切换后保留未读状态，读取后立即续聊不阻塞或覆盖历史', () async {
+    final store = _ReceiptStore();
+    final chat = ChatController(store, ChatEngine(_RecordingModel(), const []));
+    addTearDown(chat.dispose);
+    await chat.load();
+    expect(chat.send('第一条'), isTrue);
+    final id = chat.selectedId!;
+    expect(chat.generatingId, id);
+    expect(chat.hasUnreadReply(chat.selected!), isFalse);
+    chat.select(null);
+    expect(chat.hasUnreadReply(chat.conversations.single), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(chat.generating, isFalse);
+    expect(store.history.single.unreadReplyAt, isNotNull);
+    await chat.load();
+    expect(chat.hasUnreadReply(chat.conversations.single), isTrue);
+    final pause = store.pause = Completer<void>();
+    chat.select(id);
+    expect(chat.hasUnreadReply(chat.selected!), isFalse);
+    expect(chat.selected!.unreadReplyAt, isNull);
+    expect(chat.send('第二条'), isTrue);
+    expect(chat.generatingHere, isTrue);
+    pause.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(store.overlap, isFalse);
+    expect(store.history.single.messages, hasLength(4));
+    expect(store.history.single.unreadReplyAt, isNull);
+    chat.select(null);
+    expect(chat.hasUnreadReply(chat.conversations.single), isFalse);
+  });
+
+  test('重新生成期间查看其他未读回复，不会把中间状态写入历史', () async {
+    final store = _ReceiptStore();
+    final chat = ChatController(store, ChatEngine(_RecordingModel(), const []));
+    addTearDown(chat.dispose);
+    await chat.load();
+    expect(chat.send('第一条'), isTrue);
+    final first = chat.selectedId!;
+    chat.select(null);
+    await Future<void>.delayed(Duration.zero);
+    expect(chat.send('第二条'), isTrue);
+    final second = chat.selectedId!;
+    await Future<void>.delayed(Duration.zero);
+    chat.retry();
+    chat.select(first);
+    expect(chat.hasUnreadReply(chat.conversations.first), isTrue);
+    chat.select(null);
+    expect(chat.hasUnreadReply(chat.conversations.last), isFalse);
+    expect(store.history.first.messages.last.role, MessageRole.assistant);
+    await Future<void>.delayed(Duration.zero);
+    expect(store.history.map((item) => item.id), [second, first]);
+    expect(store.history.first.messages.last.versions, hasLength(2));
+    expect(store.history.first.unreadReplyAt, isNotNull);
+    expect(store.history.last.unreadReplyAt, isNull);
+    chat.select(second);
+    await chat.load();
+    expect(store.history.first.unreadReplyAt, isNull);
+  });
+
   test('时间按上次标记计算，跨日、时区变化和时钟回拨立即更新', () {
     const prefs = ChatPreferences();
     final history = [
@@ -1693,6 +1753,29 @@ class _ParallelSearch implements WebSearchClient {
       ],
     ),
   );
+}
+
+class _ReceiptStore implements ChatStore {
+  List<Conversation> history = const [];
+  Completer<void>? pause;
+  bool overlap = false;
+  bool writing = false;
+
+  @override
+  Future<ApiSettings> readSettings() async =>
+      const ApiSettings(baseUrl: ApiSettings.demoUrl, model: 'mock');
+  @override
+  Future<void> writeSettings(ApiSettings settings) async {}
+  @override
+  Future<List<Conversation>> readConversations() async => history;
+  @override
+  Future<void> writeConversations(List<Conversation> conversations) async {
+    if (writing) overlap = true;
+    writing = true;
+    if (pause != null) await pause!.future;
+    history = conversations;
+    writing = false;
+  }
 }
 
 class _ScriptedModel implements ModelClient {

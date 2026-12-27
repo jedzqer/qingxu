@@ -35,6 +35,7 @@ class ThreadView extends StatelessWidget {
     final preferences = chat.settings.preferences;
     if (conversation == null) {
       return MotionSwap(
+        size: MotionSize.page,
         child: _Welcome(
           configured: chat.settings.isConfigured,
           hasModels: chat.settings.hasChatModels,
@@ -80,6 +81,7 @@ class ThreadView extends StatelessWidget {
     final count = messages.length + (partial.isEmpty ? 0 : 1);
     final media = MediaQuery.of(context);
     return MotionSwap(
+      size: MotionSize.page,
       child: MediaQuery(
         key: ValueKey(conversation.id),
         data: media.copyWith(

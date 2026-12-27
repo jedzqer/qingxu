@@ -28,6 +28,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> tapOutside(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+  }
+
   Future<_Store> mount(
     WidgetTester tester, {
     double width = 1000,
@@ -82,6 +88,9 @@ void main() {
   testWidgets('模型设置可添加决策模型并在决策页使用', (tester) async {
     final store = await mount(tester);
     await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加决策模型'));
+    await back(tester);
+    expect(find.text('保存供应商设置？'), findsNothing);
     await tap(tester, find.text('添加决策模型'));
     final key = find.byWidgetPredicate(
       (widget) => widget is TextField && widget.obscureText,
@@ -188,9 +197,28 @@ void main() {
     await tester.enterText(find.byType(TextFormField), '临时输入');
     await tester.enterText(find.byType(TextFormField), '');
     await tester.pumpAndSettle();
-    await back(tester);
+    await tapOutside(tester);
     expect(find.byType(AlertDialog), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('搜索弹窗点外部可关闭，有改动才确认，继续编辑后能恢复原值', (tester) async {
+    final store = await mount(tester);
+    final search = find.text('搜索工具');
+    await tap(tester, search);
+    await tapOutside(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tap(tester, search);
+    await tester.enterText(find.byType(TextFormField), 'fixture');
+    await tapOutside(tester);
+    expect(find.text('保存搜索设置？'), findsOneWidget);
+    await tap(tester, find.text('继续编辑'));
+    final field = find.byType(TextFormField);
+    expect(tester.widget<TextFormField>(field).controller!.text, 'fixture');
+    await tester.enterText(field, '');
+    await tapOutside(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(store.settings.hasSearchKey, isFalse);
+  });
 
   testWidgets('搜索开关恢复原值直接退出，退出时保存仍校验密钥', (tester) async {
     final store = await mount(tester);
@@ -219,14 +247,18 @@ void main() {
     expect(store.settings.preferences.timeIntervalMinutes, 0);
     await tap(tester, find.text('发送间隔'));
     await tap(tester, find.text('自定义'));
+    final editor = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isTrue);
     await tester.enterText(find.byType(TextFormField), '0');
     await tap(tester, find.text('确定'));
     expect(find.text('请输入 1 到 1440 的整数'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), '17');
-    await tester.tapAt(const Offset(2, 2));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tap(tester, find.text('确定'));
+    await tapOutside(tester);
+    expect(find.text('保存发送间隔？'), findsOneWidget);
+    await tap(tester, find.text('保存并返回'));
     await tap(tester, find.text('时间感知'));
     expect(store.settings.preferences.timeAwareness, isFalse);
     expect(find.text('发送间隔'), findsNothing);
@@ -504,10 +536,9 @@ void main() {
       matching: find.byType(TextFormField),
     );
     await tester.enterText(fields.at(1), '9999');
-    await tester.tapAt(const Offset(2, 2));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tap(tester, find.text('应用'));
+    await tapOutside(tester);
+    expect(find.text('应用上下文与输出限制？'), findsOneWidget);
+    await tap(tester, find.text('应用并返回'));
     expect(find.text('不能超过上下文窗口。'), findsOneWidget);
     await tester.enterText(fields.at(1), '6400');
     await tester.enterText(fields.at(2), '');
@@ -612,10 +643,8 @@ void main() {
     await tester.enterText(search, 'reason');
     await tester.pumpAndSettle();
     await tap(tester, find.text('mock-reasoning'));
-    await tester.tapAt(const Offset(2, 2));
-    await tester.pumpAndSettle();
-    expect(find.text('添加所选（2）'), findsOneWidget);
-    await back(tester);
+    await tapOutside(tester);
+    expect(find.text('添加所选模型？'), findsOneWidget);
     await tap(tester, find.text('添加所选'));
     expect(find.text('模型（3）'), findsOneWidget);
     expect(store.settings.profiles, isEmpty);

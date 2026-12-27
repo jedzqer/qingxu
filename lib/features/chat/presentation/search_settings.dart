@@ -10,7 +10,6 @@ Future<void> showSearchSettings(BuildContext context, ChatController chat) =>
     showDialog<void>(
       useRootNavigator: false,
       context: context,
-      barrierDismissible: false,
       builder: (_) => _SearchDialog(chat: chat),
     );
 

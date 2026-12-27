@@ -520,6 +520,15 @@ class Conversation {
   final int? createdAtMs;
   final int? updatedAtMs;
 
+  // Sync the marker as conversation metadata. Reading a reply must never
+  // edit its message node (which would create a fork on another device).
+  static const _unreadKey = 'unreadReplyAt';
+  String? get unreadReplyAt {
+    final last = messages.lastOrNull;
+    if (last == null || last.role != MessageRole.assistant) return null;
+    return last.createdAt == extras[_unreadKey] ? last.createdAt : null;
+  }
+
   String get title {
     final name = customTitle?.trim();
     if (name != null && name.isNotEmpty) return name;
@@ -541,16 +550,27 @@ class Conversation {
     bool? pinned,
     Iterable<ChatMessage>? messages,
     int? updatedAtMs,
-  }) => Conversation(
-    extras: extras,
-    id: id,
-    messages: messages ?? this.messages,
-    customTitle: customTitle ?? this.customTitle,
-    pinned: pinned ?? this.pinned,
-    source: source,
-    createdAtMs: createdAtMs,
-    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
-  );
+    bool? unreadReply,
+  }) {
+    var metadata = extras;
+    if (unreadReply != null) {
+      metadata = {...extras}..remove(_unreadKey);
+      if (unreadReply) {
+        metadata[_unreadKey] =
+            (messages ?? this.messages).lastOrNull?.createdAt;
+      }
+    }
+    return Conversation(
+      extras: metadata,
+      id: id,
+      messages: messages ?? this.messages,
+      customTitle: customTitle ?? this.customTitle,
+      pinned: pinned ?? this.pinned,
+      source: source,
+      createdAtMs: createdAtMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+    );
+  }
 }
 
 /// The installed reader cannot safely interpret a newer storage contract.

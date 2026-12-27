@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../decision/presentation/decision_page.dart';
+import '../../settings_controls.dart';
 import '../application/chat_controller.dart';
 import '../application/attachment_policy.dart';
 import '../domain/chat_models.dart';
@@ -37,20 +38,35 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
+class _Draft {
+  _Draft(FocusOnKeyEventCallback handler)
+    : focus = FocusNode(onKeyEvent: handler);
+  final input = TextEditingController();
+  final FocusNode focus;
+  final attachments = <ChatAttachment>[];
+  bool picking = false;
+
+  void dispose() {
+    focus.dispose();
+    input.dispose();
+  }
+}
+
 class _ChatPageState extends State<ChatPage> {
-  final _input = TextEditingController();
-  late final _focus = FocusNode(onKeyEvent: _handleKey);
-  final _drafts = <String?, String>{};
-  final _files = <String?, List<ChatAttachment>>{};
+  final _drafts = <String?, _Draft>{};
+  _Draft get _draft =>
+      _drafts.putIfAbsent(_chat.selectedId, () => _Draft(_handleKey));
+  TextEditingController get _input => _draft.input;
+  FocusNode get _focus => _draft.focus;
+  Timer? _stopGuard;
   bool _sidebarOpen = true;
   final _localKey = GlobalKey<ScaffoldState>();
   GlobalKey<ScaffoldState> get _scaffoldKey => widget.scaffoldKey ?? _localKey;
   final _bodyKey = GlobalKey();
   bool get _drawerOpen => _scaffoldKey.currentState?.isDrawerOpen ?? false;
   double _dragDistance = 0;
-  bool _picking = false;
-
-  List<ChatAttachment> get _attachments => _files[_chat.selectedId] ?? const [];
+  bool get _picking => _draft.picking;
+  List<ChatAttachment> get _attachments => _draft.attachments;
 
   ChatController get _chat => widget.chat;
 
@@ -65,33 +81,29 @@ class _ChatPageState extends State<ChatPage> {
   void didUpdateWidget(ChatPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.chat != _chat) {
+      _clearDrafts();
       unawaited(_branches.cancel());
       _branches = _chat.branchChanges.listen(_followBranches);
     }
   }
 
   void _followBranches(Map<String, String> redirects) {
-    void moveDrafts<T>(Map<String?, T> values) {
-      final old = {...values};
-      values.clear();
-      for (final entry in old.entries) {
-        values[redirects[entry.key] ?? entry.key] = entry.value;
-      }
+    final old = {..._drafts};
+    _drafts.clear();
+    for (final entry in old.entries) {
+      _drafts[redirects[entry.key] ?? entry.key] = entry.value;
     }
-
-    moveDrafts(_drafts);
-    moveDrafts(_files);
   }
 
   void _select(String? id) {
     if (id == _chat.selectedId) return;
-    _drafts[_chat.selectedId] = _input.text;
-    _input.text = _drafts[id] ?? '';
+    _focus.unfocus();
     _chat.select(id);
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent ||
+    if (node != _focus ||
+        event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.enter) {
       return KeyEventResult.ignored;
     }
@@ -140,11 +152,19 @@ class _ChatPageState extends State<ChatPage> {
         ..showSnackBar(SnackBar(content: Text(error.message)));
       return;
     }
-    final previousId = _chat.selectedId;
-    if (_chat.send(_input.text, attachments: _attachments)) {
-      _drafts.remove(previousId);
-      _files.remove(previousId);
-      _input.clear();
+    final draft = _draft;
+    if (_chat.send(draft.input.text, attachments: [...draft.attachments])) {
+      // The first send assigns a conversation ID. Keep the keyboard attached.
+      if (_drafts[null] == draft) {
+        _drafts.remove(null);
+        _drafts[_chat.selectedId] = draft;
+      }
+      draft.input.clear();
+      draft.attachments.clear();
+      _stopGuard?.cancel();
+      _stopGuard = Timer(const Duration(milliseconds: 300), () {
+        setState(() => _stopGuard = null);
+      });
     }
   }
 
@@ -152,66 +172,77 @@ class _ChatPageState extends State<ChatPage> {
     final settings = _chat.settings;
     final levels = settings.thinkingLevels;
     var enabled = settings.useThinking;
-    var index = levels.indexOf(settings.preferredLevel ?? ThinkingEffort.none);
+    final initialIndex = levels.indexOf(
+      settings.preferredLevel ?? ThinkingEffort.none,
+    );
+    var index = initialIndex;
+    void save(BuildContext context) => Navigator.pop(
+      context,
+      settings.capabilities.copyWith(
+        thinkingEnabled: enabled,
+        effort: index < 0 ? null : levels[index],
+      ),
+    );
     final capabilities = await showDialog<ModelCapabilities>(
-      barrierDismissible: false,
+      useRootNavigator: false,
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, refresh) => AlertDialog(
-          scrollable: true,
-          title: const Text('思考设置'),
-          content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('启用思考'),
-                  value: enabled,
-                  onChanged: (v) => refresh(() => enabled = v),
-                ),
-                if (levels.isNotEmpty && enabled) ...[
-                  Text('思考级别 · ${levels[index].title}（${levels[index].label}）'),
-                  if (levels.length > 1) ...[
-                    Slider(
-                      value: index.toDouble(),
-                      max: levels.length - 1.0,
-                      divisions: levels.length - 1,
-                      label: levels[index].title,
-                      onChanged: (v) => refresh(() => index = v.round()),
+        builder: (context, refresh) => UnsavedChangesScope(
+          dirty: enabled != settings.useThinking || index != initialIndex,
+          title: '保存思考设置？',
+          onSave: () => save(context),
+          child: AlertDialog(
+            scrollable: true,
+            title: const Text('思考设置'),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('启用思考'),
+                    value: enabled,
+                    onChanged: (v) => refresh(() => enabled = v),
+                  ),
+                  if (levels.isNotEmpty && enabled) ...[
+                    Text(
+                      '思考级别 · ${levels[index].title}（${levels[index].label}）',
                     ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      children: [
-                        for (var i = 0; i < levels.length; i++)
-                          TextButton(
-                            onPressed: () => refresh(() => index = i),
-                            child: Text(levels[i].title),
-                          ),
-                      ],
-                    ),
+                    if (levels.length > 1) ...[
+                      Slider(
+                        value: index.toDouble(),
+                        max: levels.length - 1.0,
+                        divisions: levels.length - 1,
+                        label: levels[index].title,
+                        onChanged: (v) => refresh(() => index = v.round()),
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        children: [
+                          for (var i = 0; i < levels.length; i++)
+                            TextButton(
+                              onPressed: () => refresh(() => index = i),
+                              child: Text(levels[i].title),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(
-                context,
-                settings.capabilities.copyWith(
-                  thinkingEnabled: enabled,
-                  effort: index < 0 ? null : levels[index],
-                ),
               ),
-              child: const Text('确定'),
             ),
-          ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.maybePop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => save(context),
+                child: const Text('确定'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -258,15 +289,13 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _pick() async {
-    final id = _chat.selectedId;
-    setState(() => _picking = true);
+    final draft = _draft;
+    setState(() => draft.picking = true);
     try {
-      final added = await pickAttachments(context, existing: _attachments);
-      if (mounted && added.isNotEmpty && id == _chat.selectedId) {
-        _files[id] = [..._attachments, ...added];
-      }
+      final added = await pickAttachments(context, existing: draft.attachments);
+      draft.attachments.addAll(added);
     } finally {
-      if (mounted) setState(() => _picking = false);
+      if (mounted) setState(() => draft.picking = false);
     }
   }
 
@@ -357,36 +386,46 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _rename(Conversation conversation) async {
     var title = conversation.title;
+    final field = GlobalKey<FormFieldState<String>>();
+    void save(BuildContext context) {
+      if (field.currentState!.validate()) Navigator.pop(context, title);
+    }
+
     final name = await showDialog<String>(
-      barrierDismissible: false,
       useRootNavigator: false,
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          scrollable: true,
-          title: const Text('重命名对话'),
-          content: TextFormField(
-            autofocus: true,
-            initialValue: conversation.title,
-            decoration: const InputDecoration(labelText: '对话标题'),
-            maxLength: 60,
-            onChanged: (value) => update(() => title = value.trim()),
-            onFieldSubmitted: (_) {
-              if (title.isNotEmpty) Navigator.pop(context, title);
-            },
+        builder: (context, update) => UnsavedChangesScope(
+          dirty: title != conversation.title,
+          autofocus: false,
+          title: '保存对话标题？',
+          message: '标题尚未保存，放弃后将保留原来的标题。',
+          onSave: () => save(context),
+          child: AlertDialog(
+            scrollable: true,
+            title: const Text('重命名对话'),
+            content: TextFormField(
+              key: field,
+              autofocus: true,
+              initialValue: conversation.title,
+              decoration: const InputDecoration(labelText: '对话标题'),
+              maxLength: 60,
+              onChanged: (value) => update(() => title = value.trim()),
+              validator: (_) => title.isEmpty ? '请输入对话标题' : null,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              onFieldSubmitted: (_) => save(context),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.maybePop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: title.isEmpty ? null : () => save(context),
+                child: const Text('保存'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: title.isEmpty
-                  ? null
-                  : () => Navigator.pop(context, title),
-              child: const Text('保存'),
-            ),
-          ],
         ),
       ),
     );
@@ -431,26 +470,29 @@ class _ChatPageState extends State<ChatPage> {
     );
     if (!mounted || approved != true) return;
     if (!_chat.conversations.contains(conversation)) return _changedElsewhere();
-    final wasSelected = _chat.selectedId == conversation.id;
     final deleted = await _chat.delete(conversation.id);
     if (!mounted) return;
     if (deleted) {
-      _drafts.remove(conversation.id);
-      _files.remove(conversation.id);
-      if (wasSelected && _chat.selectedId == null) {
-        _input.text = _drafts[null] ?? '';
-      }
+      _drafts.remove(conversation.id)?.dispose();
     } else {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('未能删除对话。')));
     }
   }
 
+  void _clearDrafts() {
+    _stopGuard?.cancel();
+    _stopGuard = null;
+    for (final draft in _drafts.values) {
+      draft.dispose();
+    }
+    _drafts.clear();
+  }
+
   @override
   void dispose() {
     unawaited(_branches.cancel());
-    _input.dispose();
-    _focus.dispose();
+    _clearDrafts();
     super.dispose();
   }
 
@@ -520,7 +562,13 @@ class _ChatPageState extends State<ChatPage> {
                         ),
                       ),
                     ),
-                    child: SizedBox(width: 288, child: sidebar),
+                    child: ExcludeFocus(
+                      excluding: !_sidebarOpen,
+                      child: IgnorePointer(
+                        ignoring: !_sidebarOpen,
+                        child: SizedBox(width: 288, child: sidebar),
+                      ),
+                    ),
                   ),
                 Expanded(child: page),
               ],
@@ -630,40 +678,42 @@ class _ChatPageState extends State<ChatPage> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: loading
-                        ? const SizedBox.shrink()
-                        : GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            supportedDevices: const {PointerDeviceKind.touch},
-                            dragStartBehavior: DragStartBehavior.down,
-                            onHorizontalDragStart: wide
-                                ? null
-                                : (_) => _dragDistance = 0,
-                            onHorizontalDragUpdate: wide
-                                ? null
-                                : (details) {
-                                    _dragDistance += details.delta.dx;
-                                    if (_dragDistance >= 56 && !_drawerOpen) {
-                                      _scaffoldKey.currentState?.openDrawer();
-                                    }
-                                  },
-                            child: ThreadView(
-                              chat: _chat,
-                              onSettings: _chooseOrConfigure,
-                              onBranch: (id, index) =>
-                                  _duplicate(id, through: index),
-                              onVersion: (id, index, version) => _saveEdit(
-                                _chat.selectVersion(id, index, version),
+              child: LayoutBuilder(
+                builder: (context, bounds) => Column(
+                  children: [
+                    Expanded(
+                      child: loading
+                          ? const SizedBox.shrink()
+                          : GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              supportedDevices: const {PointerDeviceKind.touch},
+                              dragStartBehavior: DragStartBehavior.down,
+                              onHorizontalDragStart: wide
+                                  ? null
+                                  : (_) => _dragDistance = 0,
+                              onHorizontalDragUpdate: wide
+                                  ? null
+                                  : (details) {
+                                      _dragDistance += details.delta.dx;
+                                      if (_dragDistance >= 56 && !_drawerOpen) {
+                                        _scaffoldKey.currentState?.openDrawer();
+                                      }
+                                    },
+                              child: ThreadView(
+                                chat: _chat,
+                                onSettings: _chooseOrConfigure,
+                                onBranch: (id, index) =>
+                                    _duplicate(id, through: index),
+                                onVersion: (id, index, version) => _saveEdit(
+                                  _chat.selectVersion(id, index, version),
+                                ),
+                                onRetry: _retry,
                               ),
-                              onRetry: _retry,
                             ),
-                          ),
-                  ),
-                  _composer(wide),
-                ],
+                    ),
+                    _composer(wide, bounds.maxHeight),
+                  ],
+                ),
               ),
             ),
           ),
@@ -673,178 +723,371 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _composerTools(bool wide) {
-    final hidden = !wide && MediaQuery.viewInsetsOf(context).bottom > 0;
+    final settings = _chat.settings;
+    final pick = _chat.loading || _picking ? null : _pick;
+    final blocked = _chat.busy || _picking;
+    final search = blocked ? null : _toggleSearch;
+    final configure = blocked ? null : () => showSearchSettings(context, _chat);
+    final thinking = blocked || !settings.capabilities.reasoning
+        ? null
+        : _editThinking;
     Widget button(Widget child) =>
         wide ? child : SizedBox(width: 36, child: child);
-    return Padding(
-      padding: EdgeInsets.only(bottom: 3, right: wide ? 0 : 4),
+    return ListenableBuilder(
+      listenable: _focus,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           button(
-            IconButton(
-              tooltip: '添加附件',
-              onPressed: _chat.loading || _picking ? null : _pick,
-              icon: const Icon(Icons.add_rounded),
+            _SearchButton(
+              settings: settings,
+              onPressed: search,
+              onSettings: configure,
             ),
           ),
-          TweenAnimationBuilder<double>(
-            tween: Tween(end: hidden ? 0 : 1),
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            builder: (context, factor, child) => factor == 0
-                ? const SizedBox.shrink()
-                : ClipRect(
-                    child: Align(
-                      widthFactor: factor,
-                      alignment: Alignment.centerRight,
-                      child: Opacity(opacity: factor, child: child),
-                    ),
-                  ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                button(
-                  _SearchButton(
-                    settings: _chat.settings,
-                    onPressed: _chat.busy || _picking ? null : _toggleSearch,
-                    onSettings: _chat.loading
-                        ? null
-                        : () => showSearchSettings(context, _chat),
-                  ),
-                ),
-                if (wide) const SizedBox(width: 4),
-                if (_chat.settings.capabilities.reasoning)
-                  button(
-                    IconButton(
-                      tooltip: '思考设置',
-                      isSelected: _chat.settings.useThinking,
-                      icon: ThinkingIcon(enabled: _chat.settings.useThinking),
-                      onPressed: _chat.busy || _picking ? null : _editThinking,
-                    ),
-                  ),
-              ],
+          if (wide) const SizedBox(width: 4),
+          button(
+            IconButton(
+              tooltip: settings.capabilities.reasoning
+                  ? '思考设置'
+                  : '深度思考 · 当前模型不支持',
+              isSelected: settings.useThinking,
+              icon: ThinkingIcon(enabled: settings.useThinking),
+              onPressed: thinking,
             ),
           ),
         ],
       ),
+      // Start on focus, before the keyboard moves. Hardware keyboards and
+      // keyboard inset updates should not trigger a second layout transition.
+      builder: (context, shortcuts) {
+        // Desktop menus temporarily take primary focus for Tab and Esc.
+        final compact =
+            _focus.hasFocus || _focus.enclosingScope?.focusedChild == _focus;
+        return Padding(
+          padding: EdgeInsets.only(bottom: 3, right: wide ? 0 : 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              button(
+                TextFieldTapRegion(
+                  child: Builder(
+                    builder: (anchor) => IconButton(
+                      tooltip: compact ? '工具菜单' : '添加附件',
+                      onPressed: !compact
+                          ? pick
+                          : () => _showTools(
+                              anchor,
+                              settings: settings,
+                              pick: pick,
+                              search: search,
+                              configure: configure,
+                              thinking: thinking,
+                            ),
+                      icon: MotionSwap(
+                        size: MotionSize.icon,
+                        child: Icon(
+                          compact
+                              ? Icons.add_rounded
+                              : Icons.attach_file_rounded,
+                          key: ValueKey(compact),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: compact ? 0 : 1),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                builder: (context, factor, child) => factor == 0
+                    ? const SizedBox.shrink()
+                    : ClipRect(
+                        child: Align(
+                          widthFactor: factor,
+                          alignment: Alignment.centerLeft,
+                          child: Opacity(opacity: factor, child: child),
+                        ),
+                      ),
+                child: ExcludeFocus(
+                  excluding: compact,
+                  child: IgnorePointer(ignoring: compact, child: shortcuts),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget _composer(bool wide) {
+  Widget _sendButton(bool wide, bool enterToSend) {
+    final scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder(
+      valueListenable: _input,
+      builder: (context, value, _) {
+        final stop = _chat.generatingHere;
+        final guarded = stop && _stopGuard != null;
+        final canSend =
+            !_chat.busy &&
+            !_picking &&
+            (value.text.trim().isNotEmpty || _attachments.isNotEmpty);
+        return IconButton.filled(
+          tooltip: stop
+              ? '停止生成'
+              : !wide
+              ? '发送'
+              : enterToSend
+              ? '发送（Enter）'
+              : '发送（Ctrl + Enter）',
+          onPressed: stop
+              ? (_chat.stopping || guarded ? null : _chat.stop)
+              : (canSend ? _send : null),
+          style: IconButton.styleFrom(
+            animationDuration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 150),
+            backgroundColor: stop ? scheme.secondaryContainer : null,
+            foregroundColor: stop ? scheme.onSecondaryContainer : null,
+            disabledBackgroundColor: guarded ? scheme.secondaryContainer : null,
+            disabledForegroundColor: guarded
+                ? scheme.onSecondaryContainer
+                : null,
+          ),
+          icon: MotionSwap(
+            size: MotionSize.icon,
+            child: Icon(
+              stop ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+              key: ValueKey(stop),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _composer(bool wide, double height) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final enterToSend = _chat.settings.preferences.enterToSend;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 20 : 14, 8, wide ? 20 : 14, 12),
-      child: Column(
-        children: [
-          if (_attachments.isNotEmpty)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 112),
-              child: SingleChildScrollView(
-                child: AttachmentList(
-                  attachments: _attachments,
-                  onRemove: (index) =>
-                      setState(() => _attachments.removeAt(index)),
-                ),
-              ),
-            ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: theme.brightness == Brightness.dark
-                  ? scheme.surfaceContainer
-                  : Colors.white,
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: .55),
-              ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x090C2219),
-                  blurRadius: 14,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(5, 2, 5, 2),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _composerTools(wide),
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 6,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      decoration: const InputDecoration(
-                        hintText: '输入消息',
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(vertical: 14),
-                      ),
+    final backgroundId = _chat.generatingHere ? null : _chat.generatingId;
+    final compact = height < 250;
+    // Leave some conversation visible above the IME. TextField scrolls its
+    // own contents once this budget is reached, including at large font sizes.
+    final filesHeight = _attachments.isEmpty
+        ? 0.0
+        : (height * .24).clamp(42.0, 112.0);
+    final lineHeight =
+        MediaQuery.textScalerOf(context)
+            .scale(theme.textTheme.bodyLarge?.fontSize ?? 16) *
+        1.5;
+    final available =
+        height * .70 - filesHeight - (backgroundId == null ? 0 : 48);
+    // A single-line TextField filters newlines out of an existing draft.
+    final lines = ((available - 32) / lineHeight).floor().clamp(2, 6);
+    return ConstrainedBox(
+      key: ObjectKey(_draft),
+      constraints: BoxConstraints(maxHeight: height),
+      child: SingleChildScrollView(
+        primary: false,
+        reverse: true,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(wide ? 20 : 14, 8, wide ? 20 : 14, 12),
+          child: Column(
+            children: [
+              if (_attachments.isNotEmpty)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: filesHeight),
+                  child: SingleChildScrollView(
+                    child: AttachmentList(
+                      attachments: _attachments,
+                      onRemove: (index) =>
+                          setState(() => _attachments.removeAt(index)),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: ValueListenableBuilder(
-                      valueListenable: _input,
-                      builder: (context, value, _) => MotionSwap(
-                        child: _chat.generating
-                            ? IconButton.filledTonal(
-                                key: const ValueKey('stop'),
-                                onPressed: _chat.stopping ? null : _chat.stop,
-                                tooltip: '停止生成',
-                                icon: const Icon(Icons.stop_rounded),
-                              )
-                            : IconButton.filled(
-                                onPressed:
-                                    _chat.busy ||
-                                        _picking ||
-                                        value.text.trim().isEmpty &&
-                                            _attachments.isEmpty
-                                    ? null
-                                    : _send,
-                                tooltip: !wide
-                                    ? '发送'
-                                    : enterToSend
-                                    ? '发送（Enter）'
-                                    : '发送（Ctrl + Enter）',
-                                icon: const Icon(Icons.arrow_upward_rounded),
-                              ),
+                ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.brightness == Brightness.dark
+                      ? scheme.surfaceContainer
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: .55),
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x090C2219),
+                      blurRadius: 14,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(5, 2, 5, 2),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _composerTools(wide),
+                      Expanded(
+                        child: TextField(
+                          controller: _input,
+                          focusNode: _focus,
+                          minLines: 1,
+                          maxLines: lines,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          decoration: const InputDecoration(
+                            hintText: '输入消息',
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(vertical: 14),
+                          ),
+                        ),
                       ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: _sendButton(wide, enterToSend),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (backgroundId != null)
+                TextButton.icon(
+                  onPressed: () => _select(backgroundId),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                  label: const Text('另一段对话正在生成，点击前往'),
+                )
+              else if (wide && !compact)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    enterToSend
+                        ? 'Enter 发送 · Shift + Enter 换行'
+                        : 'Ctrl + Enter 发送 · Enter 换行',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
-            ),
+                ),
+            ],
           ),
-          if (wide || _chat.generating && !_chat.generatingHere)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                _chat.generating && !_chat.generatingHere
-                    ? '另一段对话正在生成'
-                    : enterToSend
-                    ? 'Enter 发送 · Shift + Enter 换行'
-                    : 'Ctrl + Enter 发送 · Enter 换行',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
+}
+
+const _searchHint = '右键或长按打开设置';
+
+String _searchStatus(ApiSettings settings) {
+  if (!settings.hasSearchKey) return '配置 Tavily 后使用';
+  if (settings.isOffline) return '离线模型不联网';
+  if (!settings.searchEnabled) return '已关闭，点按开启';
+  return settings.imageSearchEnabled ? '已开启网页和图片搜索' : '仅搜索网页';
+}
+
+String _thinkingStatus(ApiSettings settings) {
+  if (!settings.capabilities.reasoning) return '当前模型不支持';
+  if (!settings.useThinking) return '已关闭，点按设置';
+  final level = settings.thinkingLevel;
+  return level == null ? '已开启' : '已开启 · ${level.label}';
+}
+
+Future<void> _showTools(
+  BuildContext anchor, {
+  required ApiSettings settings,
+  required VoidCallback? pick,
+  required VoidCallback? search,
+  required VoidCallback? configure,
+  required VoidCallback? thinking,
+}) async {
+  final button = anchor.findRenderObject()! as RenderBox;
+  final position = button.localToGlobal(Offset.zero);
+  final screen = MediaQuery.of(Navigator.of(anchor).context);
+  final bottomGap =
+      screen.size.height - screen.viewInsets.bottom - position.dy + 8;
+  final windows = Theme.of(anchor).platform == TargetPlatform.windows;
+  final action = await showDialog<VoidCallback>(
+    context: anchor,
+    useRootNavigator: false,
+    // Preserve the Android IME. Windows needs focus for keyboard navigation.
+    requestFocus: windows,
+    useSafeArea: false,
+    barrierColor: Colors.transparent,
+    animationStyle: MediaQuery.disableAnimationsOf(anchor)
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(duration: Duration(milliseconds: 140)),
+    builder: (context) {
+      const menuWidth = 280.0;
+      final screenWidth = MediaQuery.sizeOf(context).width;
+      final left = (screenWidth - menuWidth - 8).clamp(8.0, position.dx);
+      VoidCallback? choose(VoidCallback? action) =>
+          action == null ? null : () => Navigator.pop(context, action);
+      final openSettings = choose(configure);
+      return Dialog(
+        alignment: Alignment.bottomLeft,
+        insetAnimationDuration: Duration.zero,
+        insetPadding: EdgeInsets.fromLTRB(
+          left,
+          MediaQuery.paddingOf(context).top + 8,
+          8,
+          bottomGap,
+        ),
+        constraints: const BoxConstraints(maxWidth: menuWidth),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        elevation: 6,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.attach_file_rounded),
+                title: const Text('添加附件'),
+                subtitle: const Text('图片、PDF、文本或代码'),
+                enabled: pick != null,
+                onTap: choose(pick),
+              ),
+              GestureDetector(
+                onSecondaryTap: windows ? openSettings : null,
+                child: ListTile(
+                  leading: const Icon(Icons.language_rounded),
+                  title: const Text('联网搜索'),
+                  subtitle: Text(_searchStatus(settings)),
+                  selected: settings.hasSearchKey && settings.searchEnabled,
+                  enabled: search != null,
+                  onTap: choose(search),
+                  onLongPress: openSettings,
+                  trailing: IconButton(
+                    tooltip: windows ? '联网搜索设置 · $_searchHint' : '联网搜索设置',
+                    icon: const Icon(Icons.settings_outlined, size: 20),
+                    onPressed: openSettings,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: ThinkingIcon(enabled: settings.useThinking),
+                title: const Text('深度思考'),
+                subtitle: Text(_thinkingStatus(settings)),
+                selected: settings.useThinking,
+                enabled: thinking != null,
+                onTap: choose(thinking),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  if (anchor.mounted) action?.call();
 }
 
 class _SearchButton extends StatelessWidget {
@@ -864,53 +1107,58 @@ class _SearchButton extends StatelessWidget {
     final active = settings.hasSearchKey && settings.searchEnabled;
     final color = active ? scheme.primary : scheme.onSurfaceVariant;
     final action = active ? '关闭联网搜索' : '开启联网搜索';
-    return IconButton(
-      tooltip: !settings.hasSearchKey
-          ? '配置联网搜索'
-          : settings.isOffline
-          ? '$action（离线模型不联网）'
-          : action,
-      isSelected: settings.hasSearchKey ? active : null,
-      onPressed: onPressed,
-      onLongPress: onSettings,
-      style: IconButton.styleFrom(
-        foregroundColor: color,
-        disabledForegroundColor: color.withValues(alpha: .6),
-        backgroundColor: active
-            ? color.withValues(alpha: .10)
-            : Colors.transparent,
-        disabledBackgroundColor: active
-            ? color.withValues(alpha: .06)
-            : Colors.transparent,
-        animationDuration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 160),
-      ),
-      icon: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Icon(
-            Icons.language_rounded,
-            size: 21,
-            semanticLabel: !settings.canSearch
-                ? null
-                : settings.canSearchImages
-                ? '已开启网页和图片搜索'
-                : '仅搜索网页',
-          ),
-          if (settings.canSearchImages)
-            Positioned(
-              right: -5,
-              bottom: -4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: scheme.surface,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: const Icon(Icons.image_rounded, size: 14),
-              ),
+    final windows = Theme.of(context).platform == TargetPlatform.windows;
+    final label = !settings.hasSearchKey
+        ? '配置联网搜索'
+        : settings.isOffline
+        ? '$action（离线模型不联网）'
+        : action;
+    return GestureDetector(
+      onSecondaryTap: windows ? onSettings : null,
+      child: IconButton(
+        tooltip: windows ? '$label · $_searchHint' : label,
+        isSelected: settings.hasSearchKey ? active : null,
+        onPressed: onPressed,
+        onLongPress: onSettings,
+        style: IconButton.styleFrom(
+          foregroundColor: color,
+          disabledForegroundColor: color.withValues(alpha: .6),
+          backgroundColor: active
+              ? color.withValues(alpha: .10)
+              : Colors.transparent,
+          disabledBackgroundColor: active
+              ? color.withValues(alpha: .06)
+              : Colors.transparent,
+          animationDuration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+        ),
+        icon: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(
+              Icons.language_rounded,
+              size: 21,
+              semanticLabel: !settings.canSearch
+                  ? null
+                  : settings.canSearchImages
+                  ? '已开启网页和图片搜索'
+                  : '仅搜索网页',
             ),
-        ],
+            if (settings.canSearchImages)
+              Positioned(
+                right: -5,
+                bottom: -4,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surface,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Icon(Icons.image_rounded, size: 14),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

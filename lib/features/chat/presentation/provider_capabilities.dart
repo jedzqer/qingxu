@@ -19,78 +19,90 @@ Future<ModelCapabilities?> _editLimits(
   ModelCapabilities model,
 ) {
   final form = GlobalKey<FormState>();
-  final values = [
-    model.contextLength,
-    model.maxInputTokens,
-    model.maxOutputTokens,
+  final initial = [
+    model.contextLength?.toString() ?? '',
+    model.maxInputTokens?.toString() ?? '',
+    model.maxOutputTokens?.toString() ?? '',
   ];
+  final draft = [...initial];
+  int? limit(int i) => int.tryParse(draft[i], radix: 10);
+  void apply(BuildContext context) {
+    if (!form.currentState!.validate()) return;
+    Navigator.pop(
+      context,
+      model.copyWith(
+        replaceLimits: true,
+        contextLength: limit(0),
+        maxInputTokens: limit(1),
+        maxOutputTokens: limit(2),
+      ),
+    );
+  }
+
   const labels = ['上下文窗口', '输入上限', '输出上限'];
   return showDialog<ModelCapabilities>(
-    barrierDismissible: false,
     context: context,
     useRootNavigator: false,
-    builder: (context) => AlertDialog(
-      scrollable: true,
-      title: const Text('上下文与输出限制'),
-      content: SizedBox(
-        width: 360,
-        child: Form(
-          key: form,
-          child: Column(
-            children: [
-              const Text('单位为 token。接近上限时会压缩发送给模型的历史，原对话保持完整。不确定的项目可留空。'),
-              for (var i = 0; i < labels.length; i++) ...[
-                const SizedBox(height: 18),
-                TextFormField(
-                  initialValue: values[i]?.toString(),
-                  keyboardType: TextInputType.number,
-                  textInputAction: i == labels.length - 1
-                      ? TextInputAction.done
-                      : TextInputAction.next,
-                  decoration: InputDecoration(
-                    labelText: labels[i],
-                    errorMaxLines: 2,
-                  ),
-                  onChanged: (text) =>
-                      values[i] = int.tryParse(text, radix: 10),
-                  validator: (text) {
-                    if (text == null || text.isEmpty) return null;
-                    final value = ModelCapabilities.tokenLimit(values[i]);
-                    if (value == null) return '请输入 1 到 100000000 之间的整数。';
-                    if (i != 0 &&
-                        values.first != null &&
-                        value > values.first!) {
-                      return '不能超过上下文窗口。';
-                    }
-                    return null;
-                  },
-                ),
-              ],
-            ],
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => UnsavedChangesScope(
+        dirty: !listEquals(draft, initial),
+        title: '应用上下文与输出限制？',
+        message: '限制已更改。应用后还需保存供应商设置。',
+        confirmLabel: '应用并返回',
+        onSave: () => apply(context),
+        child: AlertDialog(
+          scrollable: true,
+          title: const Text('上下文与输出限制'),
+          content: SizedBox(
+            width: 360,
+            child: Form(
+              key: form,
+              child: Column(
+                children: [
+                  const Text('单位为 token。接近上限时会压缩发送给模型的历史，原对话保持完整。不确定的项目可留空。'),
+                  for (var i = 0; i < labels.length; i++) ...[
+                    const SizedBox(height: 18),
+                    TextFormField(
+                      initialValue: initial[i],
+                      keyboardType: TextInputType.number,
+                      textInputAction: i == labels.length - 1
+                          ? TextInputAction.done
+                          : TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: labels[i],
+                        errorMaxLines: 2,
+                      ),
+                      onChanged: (text) => update(() => draft[i] = text.trim()),
+                      validator: (text) {
+                        if (draft[i].isEmpty) return null;
+                        final value = ModelCapabilities.tokenLimit(limit(i));
+                        if (value == null) return '请输入 1 到 100000000 之间的整数。';
+                        final contextLength = limit(0);
+                        if (i != 0 &&
+                            contextLength != null &&
+                            value > contextLength) {
+                          return '不能超过上下文窗口。';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.maybePop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => apply(context),
+              child: const Text('应用'),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (!form.currentState!.validate()) return;
-            Navigator.pop(
-              context,
-              model.copyWith(
-                replaceLimits: true,
-                contextLength: values[0],
-                maxInputTokens: values[1],
-                maxOutputTokens: values[2],
-              ),
-            );
-          },
-          child: const Text('应用'),
-        ),
-      ],
     ),
   );
 }

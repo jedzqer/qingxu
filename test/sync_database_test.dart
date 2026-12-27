@@ -75,6 +75,38 @@ void main() {
     expect(a.prepare('another').device, isNot(a.prepare(target).device));
   });
 
+  test('未读回复随会话同步，已读仅更新元数据并保留另一端的置顶', () {
+    final a = open(), b = open();
+    const at = '2026-12-27T14:01:00Z';
+    final unread = Conversation(
+      id: 'unread',
+      extras: const {'other': 1},
+      updatedAtMs: 25,
+      messages: const [
+        ChatMessage(MessageRole.user, '提问'),
+        ChatMessage(MessageRole.assistant, '收到的回复', createdAt: at),
+      ],
+    ).copyWith(unreadReply: true);
+    write(a, [unread]);
+    copy(a, b);
+    final pulled = b.read().$1.single;
+    expect(pulled.unreadReplyAt, at);
+    write(a, [unread.copyWith(pinned: true)]);
+    write(b, [pulled.copyWith(unreadReply: false)]);
+    expect(b.prepare(target).pending, 1);
+    expect(jsonEncode(unpack(b.outgoing(target, 1))), isNot(contains('收到的回复')));
+    copy(b, a);
+    copy(a, b);
+    for (final db in [a, b]) {
+      final merged = db.read().$1.single;
+      expect(merged.unreadReplyAt, isNull);
+      expect(merged.extras, {'other': 1});
+      expect(merged.updatedAtMs, 25);
+      expect(merged.pinned, isTrue);
+      expect(merged.messages.last.text, '收到的回复');
+    }
+  });
+
   test('同步增量和快照不携带回放记录，远端改标题保留本机回放', () {
     final a = open(), b = open();
     final local = item.withMessages([

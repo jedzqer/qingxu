@@ -235,22 +235,34 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                         itemCount: _results.length,
                         itemBuilder: (context, index) {
                           final item = _results[index];
+                          final unread = widget.chat.hasUnreadReply(item);
+                          final status = widget.chat.generatingId == item.id
+                              ? '正在生成'
+                              : '有未读回复';
                           return ListTile(
                             key: ValueKey(item.id),
                             dense: true,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            leading: item.pinned
-                                ? const Icon(
-                                    Icons.push_pin_rounded,
-                                    size: 17,
-                                    semanticLabel: '已置顶',
-                                  )
-                                : const Icon(
-                                    Icons.chat_bubble_outline_rounded,
-                                    size: 17,
-                                  ),
+                            leading: Semantics(
+                              label: unread ? status : null,
+                              child: Badge(
+                                isLabelVisible: unread,
+                                backgroundColor: scheme.primary,
+                                smallSize: 8,
+                                child: item.pinned
+                                    ? const Icon(
+                                        Icons.push_pin_rounded,
+                                        size: 17,
+                                        semanticLabel: '已置顶',
+                                      )
+                                    : const Icon(
+                                        Icons.chat_bubble_outline_rounded,
+                                        size: 17,
+                                      ),
+                              ),
+                            ),
                             title: Text(
                               item.title,
                               maxLines: 1,

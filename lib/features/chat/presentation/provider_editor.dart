@@ -31,18 +31,20 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   final _addressField = GlobalKey<FormFieldState<String>>();
   final _keyField = GlobalKey<FormFieldState<String>>();
   final _modelField = GlobalKey<FormFieldState<String>>();
-  late final _capabilities = <String, ModelCapabilities>{
+  late final _initialModels = <String, ModelCapabilities>{
     ...?_original?.models,
     if (widget.addDecision &&
         !(_original?.models.containsKey(defaultDecisionModel) ?? false))
       defaultDecisionModel: const ModelCapabilities(decisionImageInput: true),
   };
-  late final _decisionModels = <String>{
+  late final _initialDecisionModels = <String>{
     ...?_original?.decisionModels,
     if (widget.addDecision &&
         !(_original?.models.containsKey(defaultDecisionModel) ?? false))
       defaultDecisionModel,
   };
+  late final _capabilities = {..._initialModels};
+  late final _decisionModels = {..._initialDecisionModels};
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format =
@@ -68,18 +70,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         _model.text.trim().isNotEmpty) {
       return true;
     }
-    final models = original?.models ?? const <String, ModelCapabilities>{};
-    if (!setEquals(
-      _decisionModels,
-      original?.decisionModels ?? const <String>{},
-    )) {
-      return true;
-    }
-    if (_capabilities.length != models.length) return true;
-    final ids = models.keys.iterator;
+    if (!setEquals(_decisionModels, _initialDecisionModels)) return true;
+    if (_capabilities.length != _initialModels.length) return true;
+    final ids = _initialModels.keys.iterator;
     for (final entry in _capabilities.entries) {
       if (!ids.moveNext() || ids.current != entry.key) return true;
-      final before = models[entry.key]!;
+      final before = _initialModels[entry.key]!;
       final after = entry.value;
       if (identical(before, after)) continue;
       if (before.metadata != after.metadata ||
@@ -215,7 +211,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   }) async {
     FocusScope.of(context).unfocus();
     final added = await showDialog<Map<String, ModelCapabilities>>(
-      barrierDismissible: false,
       context: context,
       useRootNavigator: false,
       builder: (_) => _ModelChooser(
@@ -261,60 +256,70 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       };
       final apply = await showDialog<bool>(
         context: context,
+        useRootNavigator: false,
         builder: (context) => StatefulBuilder(
-          builder: (context, refresh) => AlertDialog(
-            title: const Text('确认相似模型'),
-            content: SizedBox(
-              width: 440,
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  const Text('请选择能力来源。模型 ID 保持不变，保存设置后生效。'),
-                  for (final entry in suggestions.entries) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      entry.key,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    DropdownButton<CapabilityCandidate>(
-                      isExpanded: true,
-                      value: selected[entry.key],
-                      hint: const Text('跳过'),
-                      items: [
-                        const DropdownMenuItem<CapabilityCandidate>(
-                          child: Text('跳过'),
-                        ),
-                        for (final c in entry.value)
-                          DropdownMenuItem(
-                            value: c,
-                            child: Text(
-                              '${c.provider} · ${c.id}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (value) => refresh(() {
-                        if (value == null) {
-                          selected.remove(entry.key);
-                        } else {
-                          selected[entry.key] = value;
-                        }
-                      }),
-                    ),
-                  ],
-                ],
-              ),
+          builder: (context, refresh) => UnsavedChangesScope(
+            dirty: suggestions.entries.any(
+              (entry) => selected[entry.key] != entry.value.first,
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('仅精确匹配'),
+            title: '应用所选模型能力？',
+            message: '能力来源已更改。应用后还需保存供应商设置。',
+            confirmLabel: '应用所选',
+            onSave: () => Navigator.pop(context, true),
+            child: AlertDialog(
+              title: const Text('确认相似模型'),
+              content: SizedBox(
+                width: 440,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    const Text('请选择能力来源。模型 ID 保持不变，保存设置后生效。'),
+                    for (final entry in suggestions.entries) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        entry.key,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      DropdownButton<CapabilityCandidate>(
+                        isExpanded: true,
+                        value: selected[entry.key],
+                        hint: const Text('跳过'),
+                        items: [
+                          const DropdownMenuItem<CapabilityCandidate>(
+                            child: Text('跳过'),
+                          ),
+                          for (final c in entry.value)
+                            DropdownMenuItem(
+                              value: c,
+                              child: Text(
+                                '${c.provider} · ${c.id}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) => refresh(() {
+                          if (value == null) {
+                            selected.remove(entry.key);
+                          } else {
+                            selected[entry.key] = value;
+                          }
+                        }),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('应用所选'),
-              ),
-            ],
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('仅精确匹配'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('应用所选'),
+                ),
+              ],
+            ),
           ),
         ),
       );

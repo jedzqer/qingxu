@@ -53,6 +53,82 @@ void main() {
     return (chat, store);
   }
 
+  testWidgets('连续点击发送不会意外停止，保护期后可正常停止', (tester) async {
+    final (chat, _) = await mount(tester);
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.pumpAndSettle();
+    final point = tester.getCenter(find.byTooltip('发送'));
+    await tester.tapAt(point);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    await tester.tapAt(point);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(chat.generatingHere, isTrue);
+    expect(chat.stopping, isFalse);
+    await tester.tap(find.byTooltip('停止生成'));
+    await tester.pumpAndSettle();
+    expect(chat.selected!.messages.last.interrupted, isTrue);
+  });
+
+  testWidgets('小屏六行输入在键盘上方滚动，保留发送按钮', (tester) async {
+    await mount(tester, width: 320);
+    tester.view.physicalSize = const Size(320, 540);
+    await tester.enterText(find.byType(TextField), '1\n2\n3\n4\n5\n6');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getBottomRight(find.byTooltip('发送')).dy,
+      lessThanOrEqualTo(240),
+    );
+    expect(find.byTooltip('发送').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('工具菜单'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('深度思考'));
+    await tester.pumpAndSettle();
+    expect(find.text('深度思考').hitTestable(), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '一\n二\n三');
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '一\n二\n三',
+    );
+  });
+
+  testWidgets('收起侧栏释放搜索焦点，Tab 不会进入隐藏的搜索框', (tester) async {
+    await mount(tester, width: 960);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await tester.pumpAndSettle();
+    final box = find.descendant(
+      of: find.byType(ConversationSidebar),
+      matching: find.byType(EditableText),
+    );
+    final node = tester.widget<EditableText>(box).focusNode;
+    expect(node.hasFocus, isTrue);
+    await tester.tap(find.byTooltip('收起侧边栏'));
+    await tester.pumpAndSettle();
+    expect(node.hasFocus, isFalse);
+    expect(node.canRequestFocus, isFalse);
+    await tester.tap(find.byTooltip('展开侧边栏'));
+    await tester.pumpAndSettle();
+    expect(node.canRequestFocus, isTrue);
+  });
+
+  testWidgets('搜索设置中正在淡出的开关不可点击', (tester) async {
+    final (chat, _) = await mount(tester, width: 960);
+    await chat.saveSearchSettings(apiKey: 'fixture', enabled: true);
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byIcon(Icons.language_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除密钥'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.text('启用联网搜索'), findsOneWidget);
+    expect(find.text('启用联网搜索').hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('长短消息混排时回到顶部保留实测滚动范围', (tester) async {
     final (chat, _) = await mount(
       tester,
@@ -117,6 +193,7 @@ void main() {
       await tester.pump();
       final send = find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded);
       expect(tester.widget<IconButton>(send).onPressed, isNull);
+      await tester.pumpAndSettle();
       final rect = tester.getRect(field);
       await chat.load();
       await tester.pumpAndSettle();
@@ -536,7 +613,7 @@ void main() {
     expect(model.lastPrompt, contains('[消息时间：'));
   });
 
-  testWidgets('窄屏键盘弹出时工具并入加号，收起时恢复，点击外部保留草稿', (tester) async {
+  testWidgets('聚焦后工具合并，键盘升降不打断输入，菜单可打开设置或点按外部关闭', (tester) async {
     final (chat, _) = await mount(tester, width: 320);
     await chat.saveSettings(
       chat.settings.copyWith(
@@ -547,36 +624,117 @@ void main() {
     final add = find.byTooltip('添加附件');
     final search = find.byTooltip('配置联网搜索');
     final thinking = find.byTooltip('思考设置');
+    final tools = find.byTooltip('工具菜单');
     final input = find.byType(TextField);
     final focus = tester.widget<TextField>(input).focusNode!;
     final width = tester.getSize(input).width;
     expect(tester.getCenter(search).dx - tester.getCenter(add).dx, 36);
     expect(tester.getCenter(thinking).dx - tester.getCenter(search).dx, 36);
     await tester.enterText(input, '输入草稿');
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
-    expect(add, findsOneWidget);
+    expect(tools, findsOneWidget);
+    expect(add, findsNothing);
     expect(search, findsNothing);
     expect(thinking, findsNothing);
-    expect(tester.getSize(input).width, greaterThan(width));
+    final expanded = tester.getSize(input).width;
+    expect(expanded, greaterThan(width));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(input).width, expanded);
     await tester.dragFrom(const Offset(310, 180), const Offset(-140, 0));
     await tester.pumpAndSettle();
     expect(focus.hasFocus, isTrue);
-    tester.view.resetViewInsets();
+    await tester.tap(tools);
     await tester.pumpAndSettle();
     expect(focus.hasFocus, isTrue);
-    expect(search, findsOneWidget);
-    expect(thinking, findsOneWidget);
+    expect(find.text('添加附件'), findsOneWidget);
+    expect(find.text('联网搜索'), findsOneWidget);
+    expect(find.text('深度思考'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.text('深度思考')).dy,
+      lessThan(tester.getTopLeft(tools).dy),
+    );
+    await tester.tapAt(const Offset(4, 100));
+    await tester.pumpAndSettle();
+    expect(find.text('深度思考'), findsNothing);
+    expect(focus.hasFocus, isTrue);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(tools, findsOneWidget);
+    await tester.tap(tools);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('深度思考'));
+    await tester.pumpAndSettle();
+    expect(find.text('启用思考'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
     await tester.tapAt(const Offset(30, 180));
     await tester.pumpAndSettle();
     expect(focus.hasFocus, isFalse);
+    expect(add, findsOneWidget);
+    expect(search, findsOneWidget);
+    expect(thinking, findsOneWidget);
     expect(find.text('输入草稿'), findsOneWidget);
   });
+
+  testWidgets('Windows 右键与长按可从地球和工具菜单打开搜索设置', (tester) async {
+    final (chat, _) = await mount(tester, width: 960);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        baseUrl: 'https://model.invalid/v1',
+        tavilyApiKey: 'fixture',
+        searchEnabled: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final globe = find.byTooltip('开启联网搜索 · 右键或长按打开设置');
+    Future<void> openSettings(Finder target, {required bool rightClick}) async {
+      if (rightClick) {
+        await tester.tap(
+          target,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+      } else {
+        await tester.longPress(target);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Tavily 联网搜索'), findsOneWidget);
+      expect(chat.settings.searchEnabled, isFalse);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+    }
+
+    await openSettings(globe, rightClick: true);
+    await openSettings(globe, rightClick: false);
+    await tester.enterText(find.byType(TextField), '草稿');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('工具菜单'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('联网搜索'), findsNothing);
+    expect(find.byTooltip('工具菜单'), findsOneWidget);
+    for (final rightClick in [true, false]) {
+      await tester.tap(find.byTooltip('工具菜单'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前模型不支持'), findsOneWidget);
+      await openSettings(find.text('联网搜索'), rightClick: rightClick);
+    }
+    await tester.tap(find.byTooltip('工具菜单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('联网搜索'));
+    await tester.pumpAndSettle();
+    expect(chat.settings.searchEnabled, isTrue);
+    expect(find.text('草稿'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   for (final width in [320.0, 960.0]) {
     testWidgets('输入框按当前模型显示思考档位并保存选择 $width', (tester) async {
       final (chat, store) = await mount(tester, width: width);
       expect(find.byTooltip('思考设置'), findsNothing);
+      expect(find.byTooltip('深度思考 · 当前模型不支持'), findsOneWidget);
       await chat.saveSettings(
         chat.settings.copyWith(
           profiles: const [
@@ -612,11 +770,11 @@ void main() {
       expect(tester.widget<Slider>(find.byType(Slider)).divisions, 2);
       expect(find.text('Medium'), findsNothing);
       await tester.drag(find.byType(Slider), const Offset(200, 0));
+      await tester.pumpAndSettle();
       await tester.tapAt(const Offset(2, 2));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('确定'));
+      expect(find.text('保存思考设置？'), findsOneWidget);
+      await tester.tap(find.text('保存并返回'));
       await tester.pumpAndSettle();
       expect(store.settings.thinkingLevel, ThinkingEffort.max);
       await tester.tap(find.byTooltip('思考设置'));
@@ -1413,11 +1571,11 @@ void main() {
       isNull,
     );
     await tester.enterText(find.byType(TextFormField), '  骑行计划  ');
+    await tester.pump();
     await tester.tapAt(const Offset(2, 2));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.pump();
-    await tester.tap(find.text('保存'));
+    expect(find.text('保存对话标题？'), findsOneWidget);
+    await tester.tap(find.text('保存并返回'));
     await tester.pumpAndSettle();
     expect(store.history.last.title, '骑行计划');
     await menu(tester, '置顶对话');
@@ -1450,6 +1608,31 @@ void main() {
     expect(store.history.single.id, 'a');
   });
 
+  testWidgets('切换会话时隔离输入控制器、光标位置和焦点', (tester) async {
+    final (chat, _) = await mount(tester, width: 960, history: examples());
+    chat.select('a');
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    await tester.enterText(field, '第一个草稿');
+    final first = tester.widget<TextField>(field);
+    first.controller!.selection = const TextSelection.collapsed(offset: 2);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '旅行'));
+    await tester.pumpAndSettle();
+    final second = tester.widget<TextField>(field);
+    expect(second.controller, isNot(same(first.controller)));
+    expect(second.focusNode!.hasFocus, isFalse);
+    expect(second.controller!.text, isEmpty);
+    await tester.enterText(field, '第二个草稿');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '新计划'));
+    await tester.pumpAndSettle();
+    final restored = tester.widget<TextField>(field);
+    expect(restored.controller, same(first.controller));
+    expect(restored.controller!.text, '第一个草稿');
+    expect(restored.controller!.selection.baseOffset, 2);
+  });
+
   testWidgets('生成中搜索并切换对话，停止时片段仍属于原会话', (tester) async {
     final (chat, store) = await mount(tester, width: 900, history: examples());
     chat.select('b');
@@ -1471,9 +1654,31 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(chat.selectedId, 'a');
     expect(chat.partialReply, isEmpty);
-    expect(find.text('另一段对话正在生成'), findsOneWidget);
+    expect(find.byTooltip('停止生成'), findsNothing);
+    expect(
+      tester
+          .widgetList<Badge>(find.byType(Badge))
+          .where((b) => b.isLabelVisible),
+      hasLength(1),
+    );
+    await tester.enterText(find.byType(TextField), '新计划的草稿');
+    await tester.pump();
+    await tester.tap(find.text('另一段对话正在生成，点击前往'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(chat.selectedId, 'b');
+    expect(find.text('新计划的草稿'), findsNothing);
+    expect(
+      tester
+          .widgetList<Badge>(find.byType(Badge))
+          .where((b) => b.isLabelVisible),
+      isEmpty,
+    );
     await tester.tap(find.byTooltip('停止生成'));
     await tester.pumpAndSettle();
+    chat.select('a');
+    await tester.pumpAndSettle();
+    expect(find.text('新计划的草稿'), findsOneWidget);
     expect(chat.selected!.messages, hasLength(1));
     expect(store.history.first.id, 'b');
     expect(store.history.first.title, '旅行');
@@ -2313,6 +2518,9 @@ https://example.org/news
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '草稿');
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(30, 180));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('配置联网搜索'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'fixture');

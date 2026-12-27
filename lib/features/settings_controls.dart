@@ -10,6 +10,7 @@ class UnsavedChangesScope extends StatelessWidget {
     required this.onSave,
     required this.child,
     this.saving = false,
+    this.autofocus = true,
     this.title = '保存更改？',
     this.message = '更改尚未保存，放弃后将保留原来的设置。',
     this.confirmLabel = '保存并返回',
@@ -17,6 +18,10 @@ class UnsavedChangesScope extends StatelessWidget {
 
   final bool dirty;
   final bool saving;
+
+  /// Set to false when a text field inside the dialog takes initial focus.
+  final bool autofocus;
+
   final VoidCallback onSave;
   final Widget child;
   final String title;
@@ -71,7 +76,7 @@ class UnsavedChangesScope extends StatelessWidget {
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             Navigator.maybePop(context),
       },
-      child: Focus(autofocus: true, skipTraversal: true, child: child),
+      child: Focus(autofocus: autofocus, skipTraversal: true, child: child),
     ),
   );
 }
