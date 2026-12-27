@@ -27,14 +27,40 @@ Future<Map<String, ModelCapabilities>> fetchProviderModels(
       'mock-reasoning': ModelCapabilities(reasoning: true),
     };
   }
+  return _fetchModelList(
+    root.replace(path: '${root.path}/models'),
+    settings,
+    cancellation,
+  );
+}
+
+Future<Map<String, ModelCapabilities>> fetchOpenRouterDecisionModels(
+  ChatCancellation cancellation,
+) => _fetchModelList(
+  Uri.https('openrouter.ai', '/api/v1/models', {
+    'output_modalities': 'decisions',
+  }),
+  const ApiSettings(),
+  cancellation,
+  decisions: true,
+);
+
+Future<Map<String, ModelCapabilities>> _fetchModelList(
+  Uri endpoint,
+  ApiSettings settings,
+  ChatCancellation cancellation, {
+  bool decisions = false,
+}) async {
+  cancellation.check();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   try {
     return await Future.any([
       _listPages(
         client,
-        root.replace(path: '${root.path}/models'),
+        endpoint,
         settings,
         cancellation,
+        decisions: decisions,
       ),
       cancellation.whenStopped.then<Never>((_) => throw const RequestStopped()),
     ]).timeout(const Duration(seconds: 30));
@@ -59,8 +85,9 @@ Future<Map<String, ModelCapabilities>> _listPages(
   HttpClient client,
   Uri endpoint,
   ApiSettings settings,
-  ChatCancellation cancellation,
-) async {
+  ChatCancellation cancellation, {
+  required bool decisions,
+}) async {
   const tooLarge = ChatException('模型列表过大，请手动填写模型 ID。');
   final gemini = settings.format == ApiFormat.gemini;
   final models = <String, ModelCapabilities>{};
@@ -71,6 +98,7 @@ Future<Map<String, ModelCapabilities>> _listPages(
     cancellation.check();
     // Only the cursor may change, never the origin, path or credentials.
     final query = <String, String>{
+      ...endpoint.queryParameters,
       if (gemini) 'pageSize': '100',
       if (settings.format == ApiFormat.anthropic) 'limit': '100',
       (gemini ? 'pageToken' : 'after'): ?cursor,
@@ -132,7 +160,17 @@ Future<Map<String, ModelCapabilities>> _listPages(
       if (id.isEmpty || id == key || key.length >= 8 && id.contains(key)) {
         continue;
       }
-      models.putIfAbsent(id, () => _listedCapabilities(row));
+      if (decisions) {
+        final architecture = row['architecture'];
+        final outputs = architecture is Map
+            ? architecture['output_modalities']
+            : null;
+        if (outputs is List && !outputs.contains('decisions')) continue;
+      }
+      models.putIfAbsent(
+        id,
+        () => _listedCapabilities(row, decisions: decisions),
+      );
       if (models.length > 2000) throw tooLarge;
     }
     final next = payload[gemini ? 'nextPageToken' : 'last_id'];
@@ -149,7 +187,7 @@ Future<Map<String, ModelCapabilities>> _listPages(
   throw tooLarge;
 }
 
-ModelCapabilities _listedCapabilities(Map row) {
+ModelCapabilities _listedCapabilities(Map row, {required bool decisions}) {
   final capabilities = row['capabilities'];
   final parameters = row['supported_parameters'];
   final architecture = row['architecture'];
@@ -185,6 +223,9 @@ ModelCapabilities _listedCapabilities(Map row) {
         supports('vision') ||
         supports('image_input') ||
         inputs is List && inputs.any((m) => m == 'image' || m == 'IMAGE'),
+    decisionImageInput: decisions && inputs is List
+        ? inputs.contains('image')
+        : null,
     reasoning:
         supports('reasoning') ||
         supports('reasoning_effort') ||

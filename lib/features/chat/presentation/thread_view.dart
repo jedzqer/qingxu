@@ -37,7 +37,7 @@ class ThreadView extends StatelessWidget {
       return MotionSwap(
         child: _Welcome(
           configured: chat.settings.isConfigured,
-          hasModels: chat.settings.profiles.any((p) => p.enabled),
+          hasModels: chat.settings.hasChatModels,
           onSettings: onSettings,
         ),
       );

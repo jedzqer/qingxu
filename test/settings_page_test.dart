@@ -12,6 +12,7 @@ import 'package:qingxu/features/chat/data/openai_chat_client.dart';
 import 'package:qingxu/features/chat/domain/chat_models.dart';
 import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/presentation/settings_page.dart';
+import 'package:qingxu/features/decision/domain/decision.dart';
 import 'package:qingxu/previews/chat_preview.dart';
 
 void main() {
@@ -22,10 +23,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> back(WidgetTester tester) async {
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+  }
+
   Future<_Store> mount(
     WidgetTester tester, {
     double width = 1000,
     ModelListLoader listModels = fetchProviderModels,
+    DecisionModelListLoader? listDecisionModels,
     ModelCapabilityLoader? loadCapabilities,
     ApiSettings settings = const ApiSettings(),
   }) async {
@@ -37,6 +44,7 @@ void main() {
       store,
       ChatEngine(_UnusedClient(), const []),
       listModels: listModels,
+      listDecisionModels: listDecisionModels,
       loadCapabilities: loadCapabilities,
     );
     addTearDown(chat.dispose);
@@ -71,10 +79,66 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
-  Future<void> back(WidgetTester tester) async {
-    await tester.binding.handlePopRoute();
+  testWidgets('模型设置可添加决策模型并在决策页使用', (tester) async {
+    final store = await mount(tester);
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加决策模型'));
+    final key = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.obscureText,
+    );
+    await tester.ensureVisible(key);
+    await tester.enterText(key, 'fixture');
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.model, isEmpty);
+    expect(store.settings.profiles.single.kind, ModelKind.decision);
+    expect(store.settings.profiles.single.model, defaultDecisionModel);
+    await back(tester);
+    await back(tester);
+    await tap(tester, find.byTooltip('选择对话模型'));
+    expect(find.text('暂无可用模型'), findsOneWidget);
+    await tap(tester, find.text('取消'));
+    await tap(tester, find.text('决策模型'));
+    expect(find.text(defaultDecisionModel), findsOneWidget);
+    await tap(tester, find.text(defaultDecisionModel));
+    expect(find.text('选择决策模型'), findsOneWidget);
+  });
+
+  testWidgets('无需先填密钥即可查询决策模型目录，保存后保留模型类型和图片能力', (tester) async {
+    var calls = 0;
+    final store = await mount(
+      tester,
+      listDecisionModels: (_) async {
+        calls++;
+        return const {
+          'example/text': ModelCapabilities(decisionImageInput: false),
+          'example/image': ModelCapabilities(decisionImageInput: true),
+        };
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加决策模型'));
+    await tap(tester, find.text('在线获取决策模型'));
+    expect(calls, 1);
+    expect(find.text('OpenRouter 决策模型目录'), findsOneWidget);
+    expect(find.text('不支持图片输入'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '搜索模型 ID'), 'text');
     await tester.pumpAndSettle();
-  }
+    expect(find.text('example/image'), findsNothing);
+    await tap(tester, find.widgetWithText(CheckboxListTile, 'example/text'));
+    await tap(tester, find.text('添加所选（1）'));
+    expect(store.settings.profiles, isEmpty);
+    final key = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.obscureText,
+    );
+    await tester.ensureVisible(key);
+    await tester.enterText(key, 'fixture');
+    await tap(tester, find.text('保存设置'));
+    final profile = store.settings.profiles.singleWhere(
+      (profile) => profile.model == 'example/text',
+    );
+    expect(profile.canDecide, isTrue);
+    expect(profile.capabilities.decisionImageInput, isFalse);
+  });
 
   testWidgets('供应商返回时保留未添加的模型名，写入失败可重试，能力恢复原值不再提示', (tester) async {
     final store = await mount(tester, width: 320);
@@ -536,7 +600,7 @@ void main() {
     await tap(tester, find.text('全选当前结果'));
     await tap(tester, find.byType(CloseButton));
     await tap(tester, find.text('放弃更改'));
-    expect(find.text('对话模型（1）'), findsOneWidget);
+    expect(find.text('模型（1）'), findsOneWidget);
     await tap(tester, find.text('获取模型列表'));
     final search = find.descendant(
       of: find.byType(Dialog),
@@ -553,7 +617,7 @@ void main() {
     expect(find.text('添加所选（2）'), findsOneWidget);
     await back(tester);
     await tap(tester, find.text('添加所选'));
-    expect(find.text('对话模型（3）'), findsOneWidget);
+    expect(find.text('模型（3）'), findsOneWidget);
     expect(store.settings.profiles, isEmpty);
     await tap(tester, find.text('保存设置'));
     final models = store.settings.profiles;
@@ -599,7 +663,7 @@ void main() {
     expect(token!.isStopped, isTrue);
     request.complete({'delayed': const ModelCapabilities()});
     await tester.pumpAndSettle();
-    expect(find.text('对话模型（1）'), findsOneWidget);
+    expect(find.text('模型（1）'), findsOneWidget);
   });
 
   testWidgets('停用当前供应商清空当前模型和密钥，启用恢复，保存失败保留原值', (tester) async {

@@ -15,6 +15,11 @@ typedef ModelListLoader = Future<Map<String, ModelCapabilities>> Function(
   ChatCancellation cancellation,
 );
 
+typedef DecisionModelListLoader =
+    Future<Map<String, ModelCapabilities>> Function(
+      ChatCancellation cancellation,
+    );
+
 class ChatException implements Exception {
   const ChatException(this.message);
 

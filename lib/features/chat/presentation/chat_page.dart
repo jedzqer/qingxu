@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../decision/presentation/decision_page.dart';
 import '../application/chat_controller.dart';
 import '../application/attachment_policy.dart';
 import '../domain/chat_models.dart';
@@ -333,7 +334,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _chooseOrConfigure() {
-    if (_chat.settings.profiles.any((p) => p.enabled)) {
+    if (_chat.settings.hasChatModels) {
       showModelPicker(context, _chat);
     } else {
       _openSettings();
@@ -345,6 +346,13 @@ class _ChatPageState extends State<ChatPage> {
     FocusScope.of(context).unfocus();
     final page = SettingsPage(chat: _chat, pickBackup: widget.pickBackup);
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
+  void _openDecision() {
+    FocusScope.of(context).unfocus();
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => DecisionPage(chat: _chat)));
   }
 
   Future<void> _rename(Conversation conversation) async {
@@ -477,6 +485,7 @@ class _ChatPageState extends State<ChatPage> {
                     chat: _chat,
                     onSelect: _select,
                     onSettings: _openSettings,
+                    onDecision: _openDecision,
                     onAction: (conversation, action) {
                       switch (action) {
                         case 'rename':

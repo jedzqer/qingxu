@@ -6,11 +6,13 @@ class _ProviderEditor extends StatefulWidget {
     required this.catalog,
     this.provider,
     this.preset,
+    this.addDecision = false,
   });
   final ChatController chat;
   final ModelCatalog catalog;
   final ModelProvider? provider;
   final ProviderPreset? preset;
+  final bool addDecision;
 
   @override
   State<_ProviderEditor> createState() => _ProviderEditorState();
@@ -29,7 +31,18 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   final _addressField = GlobalKey<FormFieldState<String>>();
   final _keyField = GlobalKey<FormFieldState<String>>();
   final _modelField = GlobalKey<FormFieldState<String>>();
-  late final _capabilities = <String, ModelCapabilities>{...?_original?.models};
+  late final _capabilities = <String, ModelCapabilities>{
+    ...?_original?.models,
+    if (widget.addDecision &&
+        !(_original?.models.containsKey(defaultDecisionModel) ?? false))
+      defaultDecisionModel: const ModelCapabilities(decisionImageInput: true),
+  };
+  late final _decisionModels = <String>{
+    ...?_original?.decisionModels,
+    if (widget.addDecision &&
+        !(_original?.models.containsKey(defaultDecisionModel) ?? false))
+      defaultDecisionModel,
+  };
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format =
@@ -56,6 +69,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       return true;
     }
     final models = original?.models ?? const <String, ModelCapabilities>{};
+    if (!setEquals(
+      _decisionModels,
+      original?.decisionModels ?? const <String>{},
+    )) {
+      return true;
+    }
     if (_capabilities.length != models.length) return true;
     final ids = models.keys.iterator;
     for (final entry in _capabilities.entries) {
@@ -64,6 +83,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       final after = entry.value;
       if (identical(before, after)) continue;
       if (before.metadata != after.metadata ||
+          before.decisionImageInput != after.decisionImageInput ||
           before.thinkingEnabled != after.thinkingEnabled ||
           before.manualEfforts != after.manualEfforts ||
           before.effort != after.effort) {
@@ -81,6 +101,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       _url.text = format.defaultUrl;
       _model.clear();
       _capabilities.clear();
+      _decisionModels.clear();
       _editingModel = null;
       _key.clear();
       _error = null;
@@ -116,6 +137,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       .where((id) => id.isNotEmpty)
       .toSet();
 
+  Set<String> get _savedDecisionModels => {
+    ..._decisionModels,
+    if (widget.addDecision)
+      ..._pending.where((id) => !_capabilities.containsKey(id)),
+  };
+
   String? _validateModels(String? _) {
     final ids = _pending;
     if (ids.isEmpty && _capabilities.isEmpty) return '请输入模型 ID 或从列表中添加模型。';
@@ -126,13 +153,27 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     return null;
   }
 
-  void _addModels(Map<String, ModelCapabilities> additions) {
+  void _addModels(
+    Map<String, ModelCapabilities> additions, {
+    bool decisions = false,
+  }) {
     final fresh = additions.keys
         .where((id) => !_capabilities.containsKey(id))
         .toList();
     setState(() {
       for (final id in fresh) {
         _capabilities[id] = additions[id]!;
+      }
+      if (decisions) {
+        for (final entry in additions.entries) {
+          final images = entry.value.decisionImageInput;
+          if (images != null && _decisionModels.contains(entry.key)) {
+            _capabilities[entry.key] = _capabilities[entry.key]!.copyWith(
+              decisionImageInput: images,
+            );
+          }
+        }
+        _decisionModels.addAll(fresh);
       }
       _editingModel = fresh.firstOrNull ?? additions.keys.firstOrNull;
       _error = null;
@@ -145,7 +186,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final ids = _pending;
     if (ids.isEmpty) return;
     _model.clear();
-    _addModels({for (final id in ids) id: const ModelCapabilities()});
+    _addModels({
+      for (final id in ids) id: const ModelCapabilities(),
+    }, decisions: widget.addDecision);
   }
 
   Future<void> _fetchModels() async {
@@ -163,17 +206,32 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       baseUrl: _url.text.trim(),
       apiKey: _key.text.trim(),
     );
+    await _pickModels((cancellation) => load(settings, cancellation));
+  }
+
+  Future<void> _pickModels(
+    DecisionModelListLoader load, {
+    bool decisions = false,
+  }) async {
+    FocusScope.of(context).unfocus();
     final added = await showDialog<Map<String, ModelCapabilities>>(
       barrierDismissible: false,
       context: context,
       useRootNavigator: false,
       builder: (_) => _ModelChooser(
         load: load,
-        settings: settings,
-        existing: {..._capabilities.keys, ..._pending},
+        existing: decisions
+            ? {
+                for (final entry in _capabilities.entries)
+                  if (!_decisionModels.contains(entry.key) ||
+                      entry.value.decisionImageInput != null)
+                    entry.key,
+              }
+            : {..._capabilities.keys, ..._pending},
+        decisions: decisions,
       ),
     );
-    if (mounted && added != null) _addModels(added);
+    if (mounted && added != null) _addModels(added, decisions: decisions);
   }
 
   Future<void> _supplement(ProviderPreset? preset) async {
@@ -188,6 +246,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final suggestions = <String, List<CapabilityCandidate>>{};
     late final index = CapabilitySuggestions(catalog);
     for (final id in _capabilities.keys) {
+      if (_decisionModels.contains(id)) continue;
       final exact = catalog.lookup(id, provider: preset?.id);
       if (exact != null) {
         matches[id] = exact;
@@ -299,6 +358,15 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       return;
     }
     final url = _url.text.trim();
+    final decisionModels = _savedDecisionModels;
+    if (decisionModels.isNotEmpty && !ApiProfile.isOpenRouterEndpoint(url)) {
+      setState(() => _error = '决策模型需要使用 OpenRouter 的 HTTPS 服务地址。');
+      await Scrollable.ensureVisible(
+        _addressField.currentContext!,
+        alignment: .35,
+      );
+      return;
+    }
     final provider = ModelProvider(
       name: _name.text.trim().isEmpty ? Uri.parse(url).host : _name.text.trim(),
       format: _format,
@@ -310,6 +378,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       },
       apiKey: _key.text.trim(),
       enabled: _enabled,
+      decisionModels: Set.unmodifiable(decisionModels),
     );
     // The active model in legacy settings has no provider ID. Keep its
     // combination of endpoint, protocol, credential and model unambiguous.
@@ -348,7 +417,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
 
   String? _validateKey(String? value) {
     final key = (value ?? '').trim();
-    if (key.isEmpty) return null;
+    if (key.isEmpty) {
+      return _savedDecisionModels.isEmpty ? null : '请输入 OpenRouter API Key。';
+    }
     if (key == widget.chat.settings.tavilyApiKey) {
       return '这是 Tavily 搜索密钥，请填写模型服务的密钥。';
     }
@@ -384,6 +455,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   Widget _modelCard(String model) {
     final capabilities = _capabilities[model]!;
     final expanded = _editingModel == model;
+    final decision = _decisionModels.contains(model);
     void setCapabilities(ModelCapabilities value) =>
         setState(() => _capabilities[model] = value);
     final theme = Theme.of(context);
@@ -414,13 +486,15 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                         ),
                         if (!expanded)
                           Text(
-                            _limitText(capabilities) ?? '配置模型能力',
+                            decision
+                                ? ModelKind.decision.label
+                                : _limitText(capabilities) ?? '配置模型类型与能力',
                             style: theme.textTheme.bodySmall,
                           ),
                       ],
                     ),
                   ),
-                  if (!expanded) _CapabilityIcons(capabilities),
+                  if (!expanded && !decision) _CapabilityIcons(capabilities),
                   Icon(
                     expanded
                         ? Icons.expand_less_rounded
@@ -434,6 +508,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                     ),
                     onPressed: () => setState(() {
                       _capabilities.remove(model);
+                      _decisionModels.remove(model);
                       if (expanded) _editingModel = null;
                     }),
                   ),
@@ -448,97 +523,124 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      FilterChip(
-                        label: const Text('视觉'),
-                        selected: capabilities.vision,
-                        onSelected: _saving
-                            ? null
-                            : (v) => setCapabilities(
-                                capabilities.copyWith(vision: v),
-                              ),
-                      ),
-                      FilterChip(
-                        label: const Text('思考'),
-                        selected: capabilities.reasoning,
-                        onSelected: _saving
-                            ? null
-                            : (v) => setCapabilities(
-                                capabilities.copyWith(
-                                  reasoning: v,
-                                  thinkingEnabled: v,
-                                ),
-                              ),
-                      ),
+                  DropdownButtonFormField<ModelKind>(
+                    key: ValueKey((model, decision)),
+                    initialValue: decision
+                        ? ModelKind.decision
+                        : ModelKind.chat,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: '模型类型'),
+                    items: [
+                      for (final kind in ModelKind.values)
+                        DropdownMenuItem(value: kind, child: Text(kind.label)),
                     ],
+                    onChanged: _saving
+                        ? null
+                        : (kind) => setState(() {
+                            if (kind == ModelKind.decision) {
+                              _decisionModels.add(model);
+                            } else {
+                              _decisionModels.remove(model);
+                            }
+                          }),
                   ),
-                  if (capabilities.reasoning)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('启用思考'),
-                      subtitle: const Text('请求模型深入推理，可能增加耗时和费用。'),
-                      value: capabilities.thinkingEnabled,
-                      onChanged: _saving
-                          ? null
-                          : (v) => setCapabilities(
-                              capabilities.copyWith(thinkingEnabled: v),
-                            ),
-                    ),
-                  if (capabilities.reasoning) ...[
-                    const Text('支持的思考级别'),
+                  const SizedBox(height: 8),
+                  if (decision)
+                    const Text('在决策页使用 OpenRouter Decisions API，支持是否、单选和多选。')
+                  else ...[
                     Wrap(
-                      spacing: 6,
+                      spacing: 8,
                       children: [
-                        for (final level in ThinkingEffort.values)
-                          FilterChip(
-                            label: Text(level.title),
-                            selected: capabilities.efforts.contains(level),
-                            onSelected: _saving
-                                ? null
-                                : (selected) {
-                                    final levels = capabilities.efforts.toSet();
-                                    if (selected) {
-                                      levels.add(level);
-                                    } else {
-                                      levels.remove(level);
-                                    }
-                                    setCapabilities(
-                                      capabilities.copyWith(
-                                        efforts: ThinkingEffort.values
-                                            .where(levels.contains)
-                                            .toList(),
-                                        manualEfforts: true,
-                                      ),
-                                    );
-                                  },
-                          ),
+                        FilterChip(
+                          label: const Text('视觉'),
+                          selected: capabilities.vision,
+                          onSelected: _saving
+                              ? null
+                              : (v) => setCapabilities(
+                                  capabilities.copyWith(vision: v),
+                                ),
+                        ),
+                        FilterChip(
+                          label: const Text('思考'),
+                          selected: capabilities.reasoning,
+                          onSelected: _saving
+                              ? null
+                              : (v) => setCapabilities(
+                                  capabilities.copyWith(
+                                    reasoning: v,
+                                    thinkingEnabled: v,
+                                  ),
+                                ),
+                        ),
                       ],
                     ),
-                    const Text('按服务商文档勾选。None 表示支持显式关闭思考。'),
-                    if (capabilities.manualEfforts)
-                      TextButton(
-                        onPressed: _saving
+                    if (capabilities.reasoning)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('启用思考'),
+                        subtitle: const Text('请求模型深入推理，可能增加耗时和费用。'),
+                        value: capabilities.thinkingEnabled,
+                        onChanged: _saving
                             ? null
-                            : () => setCapabilities(
-                                capabilities.copyWith(manualEfforts: false),
+                            : (v) => setCapabilities(
+                                capabilities.copyWith(thinkingEnabled: v),
                               ),
-                        child: const Text('允许下次从目录更新级别'),
                       ),
-                  ],
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('上下文与输出限制'),
-                    subtitle: Text(
-                      _limitText(capabilities) ?? '按模型文档填写，单位为 token',
+                    if (capabilities.reasoning) ...[
+                      const Text('支持的思考级别'),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final level in ThinkingEffort.values)
+                            FilterChip(
+                              label: Text(level.title),
+                              selected: capabilities.efforts.contains(level),
+                              onSelected: _saving
+                                  ? null
+                                  : (selected) {
+                                      final levels = capabilities.efforts
+                                          .toSet();
+                                      if (selected) {
+                                        levels.add(level);
+                                      } else {
+                                        levels.remove(level);
+                                      }
+                                      setCapabilities(
+                                        capabilities.copyWith(
+                                          efforts: ThinkingEffort.values
+                                              .where(levels.contains)
+                                              .toList(),
+                                          manualEfforts: true,
+                                        ),
+                                      );
+                                    },
+                            ),
+                        ],
+                      ),
+                      const Text('按服务商文档勾选。None 表示支持显式关闭思考。'),
+                      if (capabilities.manualEfforts)
+                        TextButton(
+                          onPressed: _saving
+                              ? null
+                              : () => setCapabilities(
+                                  capabilities.copyWith(manualEfforts: false),
+                                ),
+                          child: const Text('允许下次从目录更新级别'),
+                        ),
+                    ],
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('上下文与输出限制'),
+                      subtitle: Text(
+                        _limitText(capabilities) ?? '按模型文档填写，单位为 token',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () async {
+                        final edited = await _editLimits(context, capabilities);
+                        if (mounted && edited != null) setCapabilities(edited);
+                      },
                     ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () async {
-                      final edited = await _editLimits(context, capabilities);
-                      if (mounted && edited != null) setCapabilities(edited);
-                    },
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -565,6 +667,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                     _capabilities
                       ..clear()
                       ..['mock'] = const ModelCapabilities();
+                    _decisionModels.clear();
                     _editingModel = 'mock';
                     _key.clear();
                     setState(() {
@@ -654,7 +757,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       const SizedBox(height: 12),
       SwitchListTile(
         title: const Text('启用供应商'),
-        subtitle: const Text('在聊天页显示此供应商的模型'),
+        subtitle: const Text('在对应页面显示此供应商的模型'),
         value: _enabled,
         onChanged: _saving ? null : (value) => setState(() => _enabled = value),
       ),
@@ -670,14 +773,27 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            '对话模型（${_capabilities.length}）',
+            '模型（${_capabilities.length}）',
             style: theme.textTheme.titleMedium,
           ),
-          TextButton.icon(
-            onPressed: widget.chat.listModels == null ? null : _fetchModels,
-            icon: const Icon(Icons.cloud_download_outlined, size: 18),
-            label: const Text('获取模型列表'),
-          ),
+          if (!widget.addDecision)
+            TextButton.icon(
+              onPressed: widget.chat.listModels == null ? null : _fetchModels,
+              icon: const Icon(Icons.cloud_download_outlined, size: 18),
+              label: const Text('获取模型列表'),
+            ),
+          if (widget.chat.listDecisionModels case final load?)
+            ValueListenableBuilder(
+              valueListenable: _url,
+              builder: (context, value, _) =>
+                  ApiProfile.isOpenRouterEndpoint(value.text.trim())
+                  ? TextButton.icon(
+                      onPressed: () => _pickModels(load, decisions: true),
+                      icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                      label: const Text('在线获取决策模型'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
         ],
       ),
       const SizedBox(height: 10),
@@ -706,8 +822,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       ),
       const SizedBox(height: 14),
       if (_capabilities.isNotEmpty)
-        Text('点开模型，按供应商说明分别设置能力。', style: theme.textTheme.bodySmall),
-      if (_capabilities.isNotEmpty && widget.chat.loadCapabilities != null)
+        Text('点开模型，设置模型类型与能力。', style: theme.textTheme.bodySmall),
+      if (_capabilities.length > _decisionModels.length &&
+          widget.chat.loadCapabilities != null)
         ValueListenableBuilder(
           valueListenable: _url,
           builder: (context, value, _) {

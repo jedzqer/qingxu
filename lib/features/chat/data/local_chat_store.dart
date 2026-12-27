@@ -67,6 +67,7 @@ class LocalChatStore implements ChatStore {
             extras: extraFields(profile, const {
               'name',
               'format',
+              'kind',
               'baseUrl',
               'model',
               'apiKey',
@@ -81,6 +82,10 @@ class LocalChatStore implements ChatStore {
             enabled: profile['enabled'] != false,
             capabilities: _readCapabilities(profile),
             format: _format(profile['format']),
+            kind: profile['kind'] == null
+                ? ModelKind.chat
+                : ModelKind.values.asNameMap()[profile['kind']] ??
+                      (throw const UnsupportedStorageVersion()),
           ),
       ]),
       preferences: _readPreferences(json['preferences']),
@@ -116,6 +121,7 @@ class LocalChatStore implements ChatStore {
             if (!profile.capabilities.legacy)
               'capabilities': _encodeCapabilities(profile.capabilities),
             'format': profile.format.name,
+            if (profile.kind != ModelKind.chat) 'kind': profile.kind.name,
           },
       ],
       'preferences': _encodePreferences(settings.preferences),
@@ -136,6 +142,7 @@ class LocalChatStore implements ChatStore {
         'maxInputTokens',
         'maxOutputTokens',
         'vision',
+        'decisionImageInput',
         'tools',
         'reasoning',
         'thinkingEnabled',
@@ -144,6 +151,10 @@ class LocalChatStore implements ChatStore {
         'effort',
       }),
       vision: flags['vision'] == true,
+      decisionImageInput: switch (flags['decisionImageInput']) {
+        final bool supported => supported,
+        _ => null,
+      },
       reasoning: flags['reasoning'] == true,
       thinkingEnabled: flags['thinkingEnabled'] != false,
       manualEfforts: flags['manualEfforts'] == true,
@@ -158,6 +169,7 @@ class LocalChatStore implements ChatStore {
     'maxInputTokens': ?value.maxInputTokens,
     'maxOutputTokens': ?value.maxOutputTokens,
     'vision': value.vision,
+    'decisionImageInput': ?value.decisionImageInput,
     'reasoning': value.reasoning,
     'thinkingEnabled': value.thinkingEnabled,
     if (value.manualEfforts) 'manualEfforts': true,

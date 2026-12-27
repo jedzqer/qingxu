@@ -23,6 +23,7 @@ void main() {
       search: const TavilySearchClient(),
     ),
     listModels: fetchProviderModels,
+    listDecisionModels: fetchOpenRouterDecisionModels,
     sync: SyncController(store),
     loadCapabilities: fetchModelCapabilities,
   );

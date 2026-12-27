@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show setEquals;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../decision/domain/decision.dart';
 import '../../settings_controls.dart';
 import '../application/chat_controller.dart';
 import '../domain/chat_models.dart';
@@ -52,6 +54,7 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     ModelCatalog catalog, {
     ModelProvider? provider,
     ProviderPreset? preset,
+    bool addDecision = false,
   }) async {
     final chat = widget.chat;
     await Navigator.of(context).push(
@@ -61,6 +64,7 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
           catalog: catalog,
           provider: provider,
           preset: preset,
+          addDecision: addDecision,
         ),
       ),
     );
@@ -85,6 +89,42 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     }
   }
 
+  Future<void> _addDecision(ModelCatalog catalog) async {
+    final providers = catalog.providers
+        .where((provider) => ApiProfile.isOpenRouterEndpoint(provider.baseUrl))
+        .toList();
+    final ModelProvider? provider;
+    if (providers.length > 1) {
+      final index = await showDialog<int>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('选择 OpenRouter 供应商'),
+          children: [
+            for (final (index, provider) in providers.indexed)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, index),
+                child: Text('${provider.name} · ${provider.models.keys.first}'),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, -1),
+              child: const Text('添加供应商'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || index == null) return;
+      provider = index < 0 ? null : providers[index];
+    } else {
+      provider = providers.firstOrNull;
+    }
+    await _edit(
+      catalog,
+      provider: provider,
+      preset: ProviderPreset.openRouter,
+      addDecision: true,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -93,7 +133,15 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(title: const Text('模型设置')),
+        appBar: AppBar(
+          title: const Text('模型设置'),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => _addDecision(catalog),
+              child: const Text('添加决策模型'),
+            ),
+          ],
+        ),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -111,7 +159,7 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                         Text(
                           providers.isEmpty
                               ? '添加提供模型的服务，或通过离线测试体验对话。'
-                              : '点击卡片编辑服务和模型。已启用的模型可在聊天页顶部选择。',
+                              : '点击卡片编辑服务和模型。对话模型和决策模型在各自的页面选择。',
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -225,7 +273,10 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                _CapabilityIcons(provider.models[preview]!),
+                                if (provider.decisionModels.contains(preview))
+                                  Text('决策', style: theme.textTheme.labelMedium)
+                                else
+                                  _CapabilityIcons(provider.models[preview]!),
                                 const SizedBox(width: 8),
                                 Text(
                                   '${provider.models.length} 个模型',
@@ -295,7 +346,9 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
   }
 
   final catalog = ModelCatalog(chat.settings);
-  final enabled = catalog.providers.where((p) => p.enabled).toList();
+  final enabled = catalog.providers
+      .where((p) => p.enabled && p.chatModels.isNotEmpty)
+      .toList();
   if (enabled.isEmpty) {
     await showDialog<void>(
       useRootNavigator: false,
@@ -315,7 +368,7 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
     return;
   }
   var query = '';
-  final search = enabled.expand((p) => p.models.keys).length > 8;
+  final search = enabled.expand((p) => p.chatModels).length > 8;
   final selection = await showDialog<ApiSettings>(
     useRootNavigator: false,
     context: context,
@@ -325,8 +378,8 @@ Future<void> showModelPicker(BuildContext context, ChatController chat) async {
         final rows = <(ModelProvider, String?)>[];
         for (final provider in enabled) {
           final matches = provider.name.toLowerCase().contains(query)
-              ? provider.models.keys
-              : provider.models.keys.where(
+              ? provider.chatModels
+              : provider.chatModels.where(
                   (m) => m.toLowerCase().contains(query),
                 );
           if (matches.isEmpty) continue;

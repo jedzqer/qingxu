@@ -21,6 +21,8 @@ import 'package:qingxu/features/chat/presentation/reading_table.dart';
 import 'package:qingxu/features/chat/presentation/reply_code.dart';
 import 'package:qingxu/features/chat/presentation/streaming_markdown.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
+import 'package:qingxu/features/decision/domain/decision.dart';
+import 'package:qingxu/features/decision/presentation/decision_page.dart';
 import 'package:qingxu/features/sync/sync_config.dart';
 import 'package:qingxu/features/sync/sync_controller.dart';
 import 'package:qingxu/previews/chat_preview.dart';
@@ -158,6 +160,91 @@ void main() {
     expect(find.text(greetingForHour(DateTime.now().hour)), findsOneWidget);
     expect(find.text('帮我梳理思路'), findsNothing);
     expect(find.text('帮我润色文字'), findsNothing);
+  });
+
+  for (final width in [390.0, 960.0]) {
+    testWidgets('决策入口和新建对话图标在窄屏与宽屏均可用 $width', (tester) async {
+      await mount(tester, width: width);
+      if (width < 800) {
+        await tester.tap(find.byTooltip('打开侧边栏'));
+        await tester.pumpAndSettle();
+      }
+      final create = find.byTooltip('新建对话');
+      final heading = find.text('本地对话');
+      expect(
+        tester.getCenter(create).dy,
+        closeTo(tester.getCenter(heading).dy, 1),
+      );
+      final decision = find.widgetWithText(ListTile, '决策模型');
+      expect(tester.widget<ListTile>(decision).trailing, isA<Icon>());
+      await tester.tap(decision);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('决策历史'), findsOneWidget);
+      expect(find.text('配置决策模型'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('决策历史'), findsNothing);
+      expect(create, width < 800 ? findsNothing : findsOneWidget);
+    });
+  }
+
+  testWidgets('决策结果自动进历史，可恢复表单后编辑和再次发送', (tester) async {
+    final (chat, _) = await mount(tester);
+    const profile = ApiProfile(
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: defaultDecisionModel,
+      apiKey: 'fixture',
+      kind: ModelKind.decision,
+    );
+    await chat.saveSettings(chat.settings.copyWith(profiles: [profile]));
+    final store = _TestDecisionStore();
+    final client = _TestDecisionClient();
+    Navigator.of(tester.element(find.byTooltip('新对话'))).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DecisionPage(chat: chat, store: store, client: client),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder field(String label) => find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.decoration?.labelText == label,
+    );
+    Future<void> send() async {
+      final button = find.widgetWithText(FilledButton, '发送');
+      await tester.scrollUntilVisible(
+        button,
+        120,
+        scrollable: find
+            .descendant(
+              of: find.byType(DecisionPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(field('问题'), '今天出门吗？');
+    await tester.enterText(field('情景'), '外面下雨');
+    await send();
+    expect(client.profile, profile);
+    expect(store.records.single.draft.situation, '外面下雨');
+    await tester.tap(find.byTooltip('决策历史'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('今天出门吗？'));
+    await tester.pumpAndSettle();
+    expect(find.text('75.0%'), findsOneWidget);
+    await tester.tap(find.text('恢复到编辑页'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field('问题')).controller!.text, '今天出门吗？');
+    await tester.enterText(field('问题'), '下午出门吗？');
+    await send();
+    expect(store.records.map((record) => record.draft.question), [
+      '下午出门吗？',
+      '今天出门吗？',
+    ]);
   });
 
   Future<void> mouseButton(WidgetTester tester, int button) async {
@@ -1272,7 +1359,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(search, '另一个词');
     await tester.pump();
-    await tester.tap(find.text('新对话'));
+    await tester.tap(find.byTooltip('新建对话'));
     await tester.pumpAndSettle();
     expect(chat.selected, isNull);
     expect(search, findsNothing);
@@ -2487,7 +2574,7 @@ https://example.org/news
     await tester.pumpAndSettle();
     tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('新对话'));
+    await tester.tap(find.byTooltip('新建对话'));
     await tester.pumpAndSettle();
     expect(find.byType(ReplyBody), findsNothing);
     await tester.enterText(find.byType(TextField), '你好');
@@ -2964,6 +3051,56 @@ class _Sync extends ChangeNotifier implements SyncController {
   void changed({bool upload = true}) {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestDecisionStore implements DecisionStore {
+  final records = <DecisionRecord>[];
+
+  @override
+  Future<void> save(DecisionDraft draft, DecisionOutcome outcome) async {
+    records.insert(0, (
+      summary: (
+        id: records.length + 1,
+        createdAt: DateTime(2026),
+        mode: draft.mode,
+        question: draft.question,
+        photoCount: draft.photos.length,
+      ),
+      draft: draft,
+      outcome: outcome,
+    ));
+  }
+
+  @override
+  Future<List<DecisionSummary>> list() async =>
+      records.map((record) => record.summary).toList();
+
+  @override
+  Future<DecisionRecord?> read(int id) async =>
+      records.where((record) => record.summary.id == id).firstOrNull;
+
+  @override
+  Future<void> delete(int id) async =>
+      records.removeWhere((record) => record.summary.id == id);
+
+  @override
+  Future<void> clear() async => records.clear();
+}
+
+class _TestDecisionClient implements DecisionClient {
+  ApiProfile? profile;
+
+  @override
+  Future<DecisionOutcome> decide(
+    DecisionDraft draft,
+    ApiProfile profile,
+  ) async {
+    this.profile = profile;
+    return DecisionOutcome([
+      (label: draft.labels[0], probability: .75),
+      (label: draft.labels[1], probability: .25),
+    ]);
+  }
 }
 
 class _MemoryStore implements ChatStore {

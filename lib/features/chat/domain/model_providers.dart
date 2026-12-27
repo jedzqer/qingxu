@@ -16,6 +16,12 @@ class ProviderPreset {
   final String baseUrl;
   final ApiFormat format;
 
+  static const openRouter = ProviderPreset(
+    'openrouter',
+    'OpenRouter',
+    'https://openrouter.ai/api/v1',
+  );
+
   static const all = [
     ProviderPreset('deepseek', 'DeepSeek', 'https://api.deepseek.com/v1'),
     ProviderPreset(
@@ -44,7 +50,7 @@ class ProviderPreset {
       'https://generativelanguage.googleapis.com/v1beta',
       ApiFormat.gemini,
     ),
-    ProviderPreset('openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1'),
+    openRouter,
     ProviderPreset('xai', 'xAI', 'https://api.x.ai/v1'),
     ProviderPreset('mistral', 'Mistral', 'https://api.mistral.ai/v1'),
   ];
@@ -196,6 +202,7 @@ class ModelProvider {
     required this.apiKey,
     required this.models,
     required this.enabled,
+    this.decisionModels = const {},
   });
 
   final String name;
@@ -204,6 +211,10 @@ class ModelProvider {
   final String apiKey;
   final Map<String, ModelCapabilities> models;
   final bool enabled;
+  final Set<String> decisionModels;
+
+  Iterable<String> get chatModels =>
+      models.keys.where((model) => !decisionModels.contains(model));
 
   ModelProvider withEnabled(bool value) => ModelProvider(
     name: name,
@@ -212,6 +223,7 @@ class ModelProvider {
     apiKey: apiKey,
     models: models,
     enabled: value,
+    decisionModels: decisionModels,
   );
 
   Iterable<ApiProfile> get profiles => models.entries.map(
@@ -223,6 +235,9 @@ class ModelProvider {
       capabilities: entry.value,
       apiKey: apiKey,
       enabled: enabled,
+      kind: decisionModels.contains(entry.key)
+          ? ModelKind.decision
+          : ModelKind.chat,
     ),
   );
 }
@@ -249,7 +264,10 @@ class ModelCatalog {
           first.format == settings.format &&
           first.baseUrl == settings.baseUrl &&
           first.apiKey == settings.apiKey &&
-          group.any((item) => item.model == settings.model);
+          group.any(
+            (item) =>
+                item.model == settings.model && item.kind == ModelKind.chat,
+          );
       final provider = ModelProvider(
         name: first.name,
         format: first.format,
@@ -262,6 +280,10 @@ class ModelCatalog {
                 : item.capabilities,
         }),
         enabled: selected || first.enabled,
+        decisionModels: Set.unmodifiable([
+          for (final item in group)
+            if (item.kind == ModelKind.decision) item.model,
+        ]),
       );
       providers.add(provider);
       if (selected) current = provider;
@@ -290,7 +312,7 @@ class ModelCatalog {
   ApiSettings choose(ModelProvider provider, String model) {
     if (!providers.contains(provider) ||
         !provider.enabled ||
-        !provider.models.containsKey(model)) {
+        !provider.chatModels.contains(model)) {
       throw ArgumentError('请选择已启用供应商的模型。');
     }
     return _settings(providers, provider, model);
@@ -320,12 +342,15 @@ class ModelCatalog {
     ModelProvider? selected,
     String model,
   ) {
-    final active = selected != null && selected.enabled ? selected : null;
+    final active =
+        selected != null && selected.enabled && selected.chatModels.isNotEmpty
+        ? selected
+        : null;
     final modelId = active == null
         ? ''
-        : active.models.containsKey(model)
+        : active.chatModels.contains(model)
         ? model
-        : active.models.keys.first;
+        : active.chatModels.first;
     // A provider card groups a flat list. Keep each model's opaque metadata
     // when rebuilding that list, scoped to its original endpoint and account.
     (String, ApiFormat, String, String, String) identity(ApiProfile p) =>

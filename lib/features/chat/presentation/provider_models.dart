@@ -4,12 +4,12 @@ part of 'api_settings_page.dart';
 class _ModelChooser extends StatefulWidget {
   const _ModelChooser({
     required this.load,
-    required this.settings,
     required this.existing,
+    this.decisions = false,
   });
-  final ModelListLoader load;
-  final ApiSettings settings;
+  final DecisionModelListLoader load;
   final Set<String> existing;
+  final bool decisions;
 
   @override
   State<_ModelChooser> createState() => _ModelChooserState();
@@ -31,7 +31,7 @@ class _ModelChooserState extends State<_ModelChooser> {
 
   Future<void> _fetch() async {
     try {
-      final results = await widget.load(widget.settings, _request);
+      final results = await widget.load(_request);
       if (mounted) setState(() => _results = results);
     } on RequestStopped {
       return;
@@ -86,7 +86,10 @@ class _ModelChooserState extends State<_ModelChooser> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text('选择要添加的模型', style: theme.textTheme.titleMedium),
+                    child: Text(
+                      widget.decisions ? 'OpenRouter 决策模型目录' : '选择要添加的模型',
+                      style: theme.textTheme.titleMedium,
+                    ),
                   ),
                   const CloseButton(),
                 ],
@@ -178,12 +181,21 @@ class _ModelChooserState extends State<_ModelChooser> {
         }
         final id = matches[index - 1];
         final exists = widget.existing.contains(id);
+        final capabilities = results[id]!;
         return CheckboxListTile(
           key: ValueKey(id),
           controlAffinity: ListTileControlAffinity.leading,
           title: Text(id),
-          subtitle: exists ? const Text('已添加') : _limitSubtitle(results[id]!),
-          secondary: _CapabilityIcons(results[id]!),
+          subtitle: exists
+              ? const Text('已添加')
+              : widget.decisions
+              ? Text(switch (capabilities.decisionImageInput) {
+                  true => '支持图片输入',
+                  false => '不支持图片输入',
+                  null => '目录未注明图片支持',
+                })
+              : _limitSubtitle(capabilities),
+          secondary: widget.decisions ? null : _CapabilityIcons(capabilities),
           value: exists || _selected.contains(id),
           onChanged: exists
               ? null

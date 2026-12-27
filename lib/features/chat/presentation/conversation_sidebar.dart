@@ -13,6 +13,7 @@ class ConversationSidebar extends StatefulWidget {
     required this.onSelect,
     required this.onAction,
     required this.onSettings,
+    required this.onDecision,
     required this.dismissOnSelect,
   });
 
@@ -20,6 +21,7 @@ class ConversationSidebar extends StatefulWidget {
   final void Function(Conversation, String) onAction;
   final ValueChanged<String?> onSelect;
   final VoidCallback onSettings;
+  final VoidCallback onDecision;
   final bool dismissOnSelect;
 
   @override
@@ -95,6 +97,11 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    final newConversation = IconButton(
+      tooltip: '新建对话',
+      onPressed: () => _select(null),
+      icon: const Icon(Icons.add_comment_outlined, size: 22),
+    );
     return Material(
       color: scheme.surfaceContainerLow,
       child: SafeArea(
@@ -110,27 +117,48 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   slivers: [
-                    SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (!_searching)
+                    if (!_searching)
+                      SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                             _Brand(canDismiss: widget.dismissOnSelect),
-                          FilledButton.tonalIcon(
-                            onPressed: () => _select(null),
-                            icon: const Icon(Icons.add_rounded),
-                            label: const Text('新对话'),
-                          ),
-                        ],
+                            ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              leading: const Icon(Icons.rule_rounded, size: 22),
+                              title: const Text('决策模型'),
+                              subtitle: const Text('比较选项，查看概率与评分'),
+                              trailing: const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                              ),
+                              onTap: () {
+                                if (widget.dismissOnSelect) {
+                                  Navigator.pop(context);
+                                }
+                                widget.onDecision();
+                              },
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
                     PinnedHeaderSliver(
                       child: Material(
                         color: scheme.surfaceContainerLow,
                         child: Padding(
                           padding: const EdgeInsets.only(top: 12, bottom: 6),
                           child: _searching
-                              ? _searchBox()
+                              ? Row(
+                                  children: [
+                                    Expanded(child: _searchBox()),
+                                    newConversation,
+                                  ],
+                                )
                               : Row(
                                   children: [
                                     const SizedBox(width: 10),
@@ -184,6 +212,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                                         size: 21,
                                       ),
                                     ),
+                                    newConversation,
                                   ],
                                 ),
                         ),

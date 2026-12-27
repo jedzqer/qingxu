@@ -25,11 +25,13 @@ class ChatController extends ChangeNotifier {
     this._store,
     this._engine, {
     this.listModels,
+    this.listDecisionModels,
     this.loadCapabilities,
     this.sync,
   });
 
   final ModelListLoader? listModels;
+  final DecisionModelListLoader? listDecisionModels;
   final ModelCapabilityLoader? loadCapabilities;
   final ChatStore _store;
   final SyncController? sync;
@@ -70,6 +72,7 @@ class ChatController extends ChangeNotifier {
       !loadFailed &&
       !_settings.onboardingCompleted &&
       _conversations.isEmpty &&
+      !_settings.hasDecisionModels &&
       !_settings.isConfigured;
   bool get busy => loading || loadFailed || _writing || _request != null;
   bool get generating => _request != null;
@@ -171,7 +174,9 @@ class ChatController extends ChangeNotifier {
     _writing = true;
     _notify();
     try {
-      if (settings.isConfigured || _settings.onboardingCompleted) {
+      if (settings.isConfigured ||
+          settings.hasDecisionModels ||
+          _settings.onboardingCompleted) {
         settings = settings.copyWith(onboardingCompleted: true);
       }
       await _store.writeSettings(settings);
@@ -283,7 +288,9 @@ class ChatController extends ChangeNotifier {
     if (added.isEmpty && updated == 0) return (added: 0, updated: 0);
     final active = _settings.isConfigured
         ? null
-        : added.where((item) => item.enabled).firstOrNull;
+        : added
+              .where((item) => item.enabled && item.kind == ModelKind.chat)
+              .firstOrNull;
     final next = _settings.copyWith(
       format: active?.format,
       capabilities: active?.capabilities ?? capabilities,

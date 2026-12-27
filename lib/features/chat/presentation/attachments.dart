@@ -15,22 +15,36 @@ import '../domain/model_client.dart';
 Future<List<ChatAttachment>> pickAttachments(
   BuildContext context, {
   List<ChatAttachment> existing = const [],
+  int limit = maxAttachments,
+  bool imagesOnly = false,
 }) async {
   List<PlatformFile> picked = const [];
   try {
     // Android's MIME filters can hide source files with unknown extensions.
     picked = await FilePicker.pickFiles(
-      dialogTitle: '选择图片、PDF 或文本文件',
-      type: Platform.isAndroid ? FileType.any : FileType.custom,
-      allowedExtensions: Platform.isAndroid ? null : attachmentExtensions,
+      dialogTitle: imagesOnly ? '选择情景图片' : '选择图片、PDF 或文本文件',
+      type: imagesOnly
+          ? FileType.image
+          : Platform.isAndroid
+          ? FileType.any
+          : FileType.custom,
+      allowedExtensions: imagesOnly || Platform.isAndroid
+          ? null
+          : attachmentExtensions,
+      compressionQuality: imagesOnly ? 60 : 0,
     );
     if (picked.isEmpty) return const [];
-    if (picked.length + existing.length > maxAttachments) {
-      throw const ChatException('每条消息最多添加 $maxAttachments 个附件。');
+    if (picked.length + existing.length > limit) {
+      throw ChatException(
+        imagesOnly ? '最多添加 $limit 张图片。' : '每条消息最多添加 $limit 个附件。',
+      );
     }
     final added = <ChatAttachment>[];
     for (final file in picked) {
       final type = attachmentMimeType(file.extension?.toLowerCase());
+      if (imagesOnly && type != 'image/jpeg' && type != 'image/png') {
+        throw const ChatException('请选择 JPG 或 PNG 图片。');
+      }
       if (type == null) {
         throw const ChatException('支持 JPG、PNG、WebP、PDF 和 UTF-8 文本或代码文件。');
       }

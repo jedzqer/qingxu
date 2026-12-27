@@ -92,6 +92,14 @@ class ImportedBackup {
 
 enum ApiFormat { chatCompletions, responses, anthropic, gemini }
 
+enum ModelKind {
+  chat('对话模型'),
+  decision('决策模型');
+
+  const ModelKind(this.label);
+  final String label;
+}
+
 enum ThinkingEffort {
   none('关闭思考'),
   standard('默认'),
@@ -116,6 +124,7 @@ enum ThinkingEffort {
 class ModelCapabilities {
   const ModelCapabilities({
     this.vision = false,
+    this.decisionImageInput,
     this.reasoning = false,
     bool? thinkingEnabled,
     this.efforts = const [],
@@ -131,6 +140,7 @@ class ModelCapabilities {
   const ModelCapabilities.legacy()
     : legacy = true,
       vision = false,
+      decisionImageInput = null,
       reasoning = false,
       thinkingEnabled = false,
       efforts = const [],
@@ -143,6 +153,8 @@ class ModelCapabilities {
 
   final bool legacy;
   final bool vision;
+  // Null when a manually entered model has no Decisions catalogue metadata.
+  final bool? decisionImageInput;
   final bool reasoning;
   final bool thinkingEnabled;
   final List<ThinkingEffort> efforts;
@@ -161,6 +173,7 @@ class ModelCapabilities {
 
   ModelCapabilities copyWith({
     bool? vision,
+    bool? decisionImageInput,
     bool? reasoning,
     bool? thinkingEnabled,
     List<ThinkingEffort>? efforts,
@@ -172,6 +185,7 @@ class ModelCapabilities {
     bool replaceLimits = false,
   }) => ModelCapabilities(
     vision: vision ?? this.vision,
+    decisionImageInput: decisionImageInput ?? this.decisionImageInput,
     reasoning: reasoning ?? this.reasoning,
     thinkingEnabled:
         (reasoning ?? this.reasoning) &&
@@ -202,6 +216,7 @@ class ApiProfile {
     this.enabled = true,
     this.capabilities = const ModelCapabilities(),
     this.format = ApiFormat.chatCompletions,
+    this.kind = ModelKind.chat,
   });
 
   final Map<String, Object?> extras;
@@ -212,6 +227,22 @@ class ApiProfile {
   final bool enabled;
   final ModelCapabilities capabilities;
   final ApiFormat format;
+  final ModelKind kind;
+
+  bool get canDecide =>
+      enabled &&
+      kind == ModelKind.decision &&
+      model.trim().isNotEmpty &&
+      apiKey.trim().isNotEmpty &&
+      isOpenRouterEndpoint(baseUrl);
+
+  static bool isOpenRouterEndpoint(String value) {
+    if (!ApiSettings.isValidBaseUrl(value)) return false;
+    final uri = Uri.parse(value);
+    return uri.scheme == 'https' &&
+        uri.host == 'openrouter.ai' &&
+        uri.port == 443;
+  }
 
   ApiProfile copyWith({
     Map<String, Object?>? extras,
@@ -224,6 +255,7 @@ class ApiProfile {
     model: model,
     apiKey: apiKey,
     format: format,
+    kind: kind,
     enabled: enabled ?? this.enabled,
     capabilities: capabilities ?? this.capabilities,
   );
@@ -264,6 +296,10 @@ class ApiSettings {
   final ChatPreferences preferences;
 
   bool get hasSearchKey => tavilyApiKey.trim().isNotEmpty;
+  bool get hasChatModels => profiles.any(
+    (profile) => profile.enabled && profile.kind == ModelKind.chat,
+  );
+  bool get hasDecisionModels => profiles.any((profile) => profile.canDecide);
   bool get isOffline => Uri.tryParse(baseUrl)?.host == 'mock.invalid';
   bool get canSearch => searchEnabled && hasSearchKey && !isOffline;
   bool get canSearchImages => canSearch && imageSearchEnabled;
