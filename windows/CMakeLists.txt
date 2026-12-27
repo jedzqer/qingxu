@@ -55,6 +55,11 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+# flutter_inappwebview_windows 0.7.0-beta.3 passes DEPENDS to the TARGET form
+# of add_custom_command. Keep CMake's legacy handling until the plugin fixes it.
+if(POLICY CMP0175 AND NOT DEFINED CMAKE_POLICY_DEFAULT_CMP0175)
+  set(CMAKE_POLICY_DEFAULT_CMP0175 OLD)
+endif()
 include(flutter/generated_plugins.cmake)
 
 
