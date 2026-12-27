@@ -83,6 +83,11 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/../docs/third-party/common/Qingxu-Notices.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../docs/third-party/windows/Qingxu-Windows-Notices.txt"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/third-party" COMPONENT Runtime)
+
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 

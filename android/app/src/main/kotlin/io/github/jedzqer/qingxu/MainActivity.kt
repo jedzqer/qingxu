@@ -1,4 +1,4 @@
-package com.example.qingxu
+package io.github.jedzqer.qingxu
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities

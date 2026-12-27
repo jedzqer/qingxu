@@ -5,9 +5,14 @@ plugins {
 }
 
 android {
-    namespace = "com.example.qingxu"
+    namespace = "io.github.jedzqer.qingxu"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    sourceSets.getByName("main").assets.srcDirs(
+        "../../docs/third-party/common",
+        "../../docs/third-party/android",
+    )
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -15,8 +20,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.qingxu"
+        applicationId = "io.github.jedzqer.qingxu"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

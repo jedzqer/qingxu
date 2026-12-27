@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Android
+            runner: ubuntu-latest
+          - target: Windows
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        if: matrix.target == 'Android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: NuGet/setup-nuget@v2
+        if: matrix.target == 'Windows'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - if: matrix.target == 'Android'
+        run: dart format --output=none --set-exit-if-changed lib test
+      - if: matrix.target == 'Android'
+        run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - name: Build Android and verify notices
+        if: matrix.target == 'Android'
+        run: |
+          flutter build apk --debug --no-pub
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          for file in docs/third-party/{common,android}/*.txt; do
+            unzip -p "$apk" "assets/$(basename "$file")" | cmp "$file" -
+          done
+      - name: Build Windows and verify notices
+        if: matrix.target == 'Windows'
+        run: |
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = 'build/windows/x64/runner/Release/data/third-party'
+          foreach ($file in Get-ChildItem docs/third-party/common/*.txt, docs/third-party/windows/*.txt) {
+            $copy = Join-Path $output $file.Name
+            if ((Get-FileHash $copy).Hash -ne (Get-FileHash $file.FullName).Hash) {
+              throw "Notice missing or out of date in $copy"
+            }
+          }

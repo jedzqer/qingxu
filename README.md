@@ -6,6 +6,8 @@
 
 [查看发布版本](https://github.com/jedzqer/qingxu/releases) · [核心体验](#核心体验) · [云同步](#webdav-增量同步) · [离线试用](#离线试用) · [接入模型](#开始聊天) · [导入 RikkaHub 备份](#从-rikkahub-导入) · [从源码运行](#本地运行)
 
+> **Android 旧版用户请先保留原应用。** 从 `com.example.qingxu` 切换到 `io.github.jedzqer.qingxu` 后，两个版本可同时安装，新版无法直接读取旧版数据。需要迁移对话时，先在旧版通过 [WebDAV](#webdav-增量同步) 上传，核对附件开关并保管好同步密钥。再在新版使用相同目录和加密设置拉取，重新配置模型和密钥。偏好、草稿和部分原始记录不会同步，请确认所需数据已保留后再决定是否卸载旧版。
+
 ## 核心体验
 
 从查一份旅行攻略、整理一组操作步骤，到对比几个方案、追着出处读长文，轻叙想做好同一件事：**让 AI 的回答更好读，也更好用。**
@@ -259,8 +261,12 @@ flutter build windows --release
 
 Android 调试安装包位于 `build/app/outputs/flutter-apk/app-debug.apk`。Windows 运行 `build/windows/x64/runner/Release/qingxu.exe`，与同目录的 DLL 和 `data/` 一起使用。
 
-Android 工程暂用 `com.example.qingxu` 和调试签名，正式发布前需配置自己的应用 ID 和发布签名。
+Android 的命名空间和应用 ID 均为 `io.github.jedzqer.qingxu`。调试构建使用调试签名。正式构建使用用户目录下 `.android/qingxu-release/` 中的独立签名配置，详见 [Gradle 配置](android/app/build.gradle.kts)。
+
+[反馈问题或建议](https://github.com/jedzqer/qingxu/issues/new/choose) 时请勿附上密钥、私人对话或未脱敏的日志。
 
 ## 开源许可
 
 轻叙采用 [MIT 许可证](LICENSE) 开源。你可以使用、修改、分发和商用本项目，分发软件副本或其实质性部分时须保留版权声明和许可声明。
+
+第三方依赖及资源的许可见 [第三方声明](THIRD_PARTY_NOTICES.md)。
