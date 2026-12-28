@@ -55,18 +55,65 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _save(ChatPreferences next) async {
+  Future<void> _save(ChatPreferences next) =>
+      _saveSettings(widget.chat.settings.copyWith(preferences: next));
+
+  Future<void> _saveSettings(ApiSettings settings) async {
     if (_saving) return;
     setState(() => _saving = true);
-    final ok = await widget.chat.saveSettings(
-      widget.chat.settings.copyWith(preferences: next),
-    );
+    final ok = await widget.chat.saveSettings(settings);
     if (!mounted) return;
     setState(() => _saving = false);
     if (!ok) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('未能保存偏好，已保留原设置。')));
     }
+  }
+
+  Future<void> _chooseTitleModel() async {
+    final settings = widget.chat.settings;
+    final profiles = settings.profiles;
+    final selected = settings.titleProfile;
+    final result = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('自动命名标题模型'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text('首轮回复成功后，将首条问题的文字发送给所选模型生成标题，可能产生额外费用。不发送附件和回复。'),
+          ),
+          ListTile(
+            title: const Text('直接使用用户问题'),
+            trailing: selected == null ? const Icon(Icons.check) : null,
+            onTap: () => Navigator.pop(context, -1),
+          ),
+          for (final (index, profile) in profiles.indexed)
+            if (profile.canName)
+              ListTile(
+                title: Text(profile.model),
+                subtitle: Text(
+                  '${profile.name} · ${Uri.parse(profile.baseUrl).host}',
+                ),
+                trailing: profile == selected ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(context, index),
+              ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 12, 24, 8),
+            child: Text('可在「模型设置」中添加并启用聊天模型。'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || result == null || widget.chat.settings != settings) return;
+    await _saveSettings(
+      settings.copyWith(
+        profiles: List.unmodifiable([
+          for (final (index, p) in profiles.indexed)
+            p.copyWith(titleModel: index == result),
+        ]),
+      ),
+    );
   }
 
   Future<void> _reset() async {
@@ -445,6 +492,15 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _chat() {
     final prefs = _prefs;
     return _section(Icons.chat_bubble_outline_rounded, '对话设置', '发送方式、链接与时间感知', [
+      ListTile(
+        title: const Text('自动命名标题模型'),
+        subtitle: Text(switch (widget.chat.settings.titleProfile) {
+          final profile? => '${profile.name} · ${profile.model}',
+          null => '直接使用用户问题',
+        }),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _chooseTitleModel,
+      ),
       SwitchListTile(
         title: const Text('Enter 发送'),
         subtitle: Text(

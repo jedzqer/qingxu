@@ -217,6 +217,7 @@ class ApiProfile {
     this.capabilities = const ModelCapabilities(),
     this.format = ApiFormat.chatCompletions,
     this.kind = ModelKind.chat,
+    this.titleModel = false,
   });
 
   final Map<String, Object?> extras;
@@ -228,6 +229,12 @@ class ApiProfile {
   final ModelCapabilities capabilities;
   final ApiFormat format;
   final ModelKind kind;
+  final bool titleModel;
+  bool get canName =>
+      enabled &&
+      kind == ModelKind.chat &&
+      model.isNotEmpty &&
+      ApiSettings.isValidBaseUrl(baseUrl);
 
   bool get canDecide =>
       enabled &&
@@ -245,6 +252,7 @@ class ApiProfile {
   }
 
   ApiProfile copyWith({
+    bool? titleModel,
     Map<String, Object?>? extras,
     bool? enabled,
     ModelCapabilities? capabilities,
@@ -256,6 +264,7 @@ class ApiProfile {
     apiKey: apiKey,
     format: format,
     kind: kind,
+    titleModel: titleModel ?? this.titleModel,
     enabled: enabled ?? this.enabled,
     capabilities: capabilities ?? this.capabilities,
   );
@@ -296,6 +305,8 @@ class ApiSettings {
   final ChatPreferences preferences;
 
   bool get hasSearchKey => tavilyApiKey.trim().isNotEmpty;
+  ApiProfile? get titleProfile =>
+      profiles.where((p) => p.titleModel && p.canName).firstOrNull;
   bool get hasChatModels => profiles.any(
     (profile) => profile.enabled && profile.kind == ModelKind.chat,
   );
@@ -533,39 +544,12 @@ class Conversation {
     final name = customTitle?.trim();
     if (name != null && name.isNotEmpty) return name;
     if (messages.isEmpty) return '新对话';
-    String? fallback;
-    for (final message in messages) {
-      if (message.role != MessageRole.user || message.answer != null) continue;
-      for (final line in message.text.split('\n')) {
-        final raw = line.trim();
-        if (raw.isEmpty) continue;
-        fallback ??= raw;
-        final subject = raw
-            .replaceFirst(_opening, '')
-            .split(_sentenceEnd)
-            .first
-            .trim();
-        if (subject.isEmpty || _greeting.hasMatch(subject)) continue;
-        return _shortTitle(subject);
-      }
-      if (message.attachments.firstOrNull case final file?) return file.name;
-    }
-    return _shortTitle(fallback ?? '新对话');
-  }
-
-  static final _opening = RegExp(
-    r'^(?:#{1,6}\s+)?(?:(?:你好|您好)[，,！!\s]+)?(?:请问|麻烦你|能不能|可不可以|请(?=帮我|给我|为我))?(?:帮我|给我|为我)?\s*',
-  );
-  static final _sentenceEnd = RegExp(r'[。！？!?]|[.](?:\s|$)');
-  static final _greeting = RegExp(
-    r'^(你好|您好|嗨|hello|hi)$',
-    caseSensitive: false,
-  );
-
-  static String _shortTitle(String firstLine) {
-    final characters = firstLine.runes;
-    if (characters.length <= 30) return firstLine;
-    return '${String.fromCharCodes(characters.take(30))}…';
+    final first = messages.where((m) => m.role == MessageRole.user).firstOrNull;
+    if (first == null) return '新对话';
+    final question = first.text.trim();
+    return question.isEmpty
+        ? first.attachments.firstOrNull?.name ?? '新对话'
+        : question;
   }
 
   Conversation withMessages(Iterable<ChatMessage> messages) =>

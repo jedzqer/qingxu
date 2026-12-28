@@ -45,6 +45,7 @@ class ChatController extends ChangeNotifier {
       _rounds.isEmpty ? const {} : {'toolRounds': List.unmodifiable(_rounds)};
   final _reply = StringBuffer();
   final _errors = <String, String>{};
+  final _titleRequests = <ChatCancellation>{};
   ApiSettings _settings = const ApiSettings();
   List<Conversation> _conversations = const [];
   String? _selectedId;
@@ -242,6 +243,11 @@ class ChatController extends ChangeNotifier {
         settings = settings.copyWith(onboardingCompleted: true);
       }
       await _store.writeSettings(settings);
+      if (!_sameTitleModel(_settings.titleProfile, settings.titleProfile)) {
+        for (final request in _titleRequests) {
+          request.stop();
+        }
+      }
       _settings = settings;
       if (!settings.canSearchImages || !settings.autoLoadSearchImages) {
         _freshImages = null;
@@ -694,6 +700,15 @@ class ChatController extends ChangeNotifier {
         try {
           await _writeHistory(_conversations);
           sync?.changed(upload: !reply.interrupted);
+          final profile = _settings.titleProfile;
+          if (profile != null &&
+              !reply.interrupted &&
+              previous == null &&
+              conversation.customTitle == null &&
+              conversation.messages.length == 1 &&
+              conversation.messages.first.text.trim().isNotEmpty) {
+            unawaited(_nameConversation(conversation, profile));
+          }
         } catch (_) {
           _errors[id] = '无法保存回复。回复仍可在当前窗口复制。';
         }
@@ -712,6 +727,54 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  bool _sameTitleModel(ApiProfile? a, ApiProfile? b) =>
+      a?.baseUrl == b?.baseUrl &&
+      a?.format == b?.format &&
+      a?.model == b?.model &&
+      a?.apiKey == b?.apiKey;
+
+  Future<void> _nameConversation(
+    Conversation original,
+    ApiProfile profile,
+  ) async {
+    if (_disposed) return;
+    final request = ChatCancellation();
+    _titleRequests.add(request);
+    try {
+      final question = original.messages.first.text;
+      final title = await _engine.generateTitle(profile, question, request);
+      if (title == null || _disposed || request.isStopped) return;
+      // Another chat may be generating. Apply the result to the latest
+      // revision only when normal history edits are safe again.
+      void applyTitle() {
+        if (busy) return;
+        removeListener(applyTitle);
+        if (_disposed || !_sameTitleModel(profile, _settings.titleProfile)) {
+          return;
+        }
+        final current = _conversations
+            .where((c) => c.id == original.id)
+            .firstOrNull;
+        if (current == null ||
+            current.customTitle != null ||
+            current.messages.firstOrNull?.text != question) {
+          return;
+        }
+        unawaited(rename(current.id, title));
+      }
+
+      if (busy) {
+        addListener(applyTitle);
+      } else {
+        applyTitle();
+      }
+    } catch (_) {
+      // The question remains the title if the optional model is unavailable.
+    } finally {
+      _titleRequests.remove(request);
+    }
+  }
+
   void _putFirst(Conversation conversation) {
     _conversations = List.unmodifiable([
       conversation,
@@ -727,6 +790,9 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final request in _titleRequests) {
+      request.stop();
+    }
     unawaited(_branchChanges.close());
     sync?.dispose();
     _request?.stop();

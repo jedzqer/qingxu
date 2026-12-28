@@ -359,10 +359,15 @@ class ModelCatalog {
       for (final p in settings.profiles)
         if (p.extras.isNotEmpty) identity(p): p.extras,
     };
+    final title = settings.titleProfile;
     return settings.copyWith(
       profiles: List.unmodifiable([
         for (final p in next.expand((provider) => provider.profiles))
-          p.copyWith(extras: extras[identity(p)]),
+          p.copyWith(
+            extras: extras[identity(p)],
+            titleModel:
+                p.canName && title != null && identity(p) == identity(title),
+          ),
       ]),
       format: active?.format ?? ApiFormat.chatCompletions,
       baseUrl: active?.baseUrl ?? const ApiSettings().baseUrl,

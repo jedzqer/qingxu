@@ -1637,6 +1637,58 @@ void main() {
     expect(reply.usage?.cachedTokens, 2048);
   });
 
+  for (final mode in ['自动命名', '手动改名', '请求失败', '关闭命名']) {
+    test('标题小模型独立执行且只处理首条问题：$mode', () async {
+      final store = _ReceiptStore();
+      final model = _RecordingModel()..title = Completer<ModelReply>();
+      final chat = ChatController(store, ChatEngine(model, const []));
+      addTearDown(chat.dispose);
+      await chat.load();
+      await chat.saveSettings(
+        chat.settings.copyWith(
+          profiles: const [
+            ApiProfile(
+              name: '小模型',
+              model: 'title-8b',
+              baseUrl: 'https://small.invalid/v1',
+              apiKey: '',
+              titleModel: true,
+            ),
+          ],
+        ),
+      );
+      const question = '请帮我规划杭州三日游。想去西湖。';
+      expect(chat.send(question), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(chat.busy, isFalse);
+      expect(chat.selected!.title, question);
+      expect(model.requests.last.map((m) => m.role), [
+        MessageRole.system,
+        MessageRole.user,
+      ]);
+      expect(model.requests.last.last.text, question);
+      if (mode == '手动改名') await chat.rename(chat.selected!.id, '假期');
+      if (mode == '关闭命名') {
+        await chat.saveSettings(chat.settings.copyWith(profiles: const []));
+      }
+      if (mode == '请求失败') {
+        model.title!.completeError(const ChatException('不可用'));
+      } else {
+        model.title!.complete(const ModelReply('杭州之行', []));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(store.history.single.title, switch (mode) {
+        '自动命名' => '杭州之行',
+        '手动改名' => '假期',
+        _ => question,
+      });
+      expect(chat.responseError, isNull);
+      expect(chat.send('增加一天'), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(model.requests.length, 3);
+    });
+  }
+
   test('意外断流后续写保留原问题和已收到的正文，连续续写不丢失前文', () async {
     final model = _RecordingModel()..interruptFirst = true;
     final chat = ChatController(_ReceiptStore(), ChatEngine(model, const []));
@@ -1862,6 +1914,7 @@ class _Search implements WebSearchClient {
 }
 
 class _RecordingModel implements ModelClient {
+  Completer<ModelReply>? title;
   final requests = <List<ModelMessage>>[];
   bool interruptFirst = false;
 
@@ -1876,6 +1929,7 @@ class _RecordingModel implements ModelClient {
     expect(settings.tavilyApiKey, isEmpty);
     expect(tools, isEmpty);
     requests.add(messages);
+    if (settings.model == 'title-8b') return title!.future;
     if (interruptFirst && requests.length == 1) {
       onText('小猫走到');
       throw const ChatException('连接中断');

@@ -32,6 +32,7 @@ void main() {
             name: 'second',
             baseUrl: 'https://second.invalid/v1',
             model: 'gamma',
+            titleModel: true,
             apiKey: 'kept-fixture',
           ),
         ],
@@ -43,6 +44,7 @@ void main() {
     expect(raw, isNot(contains('removed-fixture')));
     final saved = await LocalChatStore().readSettings();
     expect(saved.apiKey, isEmpty);
+    expect(saved.titleProfile?.model, 'gamma');
     expect(saved.profiles.single.apiKey, 'kept-fixture');
   });
 

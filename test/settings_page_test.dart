@@ -65,6 +65,32 @@ void main() {
     return store;
   }
 
+  testWidgets('可独立选择标题模型并切回直接使用问题', (tester) async {
+    final store = await mount(
+      tester,
+      width: 390,
+      settings: const ApiSettings(
+        model: 'main',
+        profiles: [
+          ApiProfile(
+            name: '小模型',
+            baseUrl: 'https://small.invalid/v1',
+            model: 'title-8b',
+            apiKey: '',
+          ),
+        ],
+      ),
+    );
+    await tap(tester, find.text('对话设置'));
+    await tap(tester, find.text('自动命名标题模型'));
+    await tap(tester, find.text('title-8b'));
+    expect(store.settings.titleProfile?.model, 'title-8b');
+    expect(store.settings.model, 'main');
+    await tap(tester, find.text('自动命名标题模型'));
+    await tap(tester, find.text('直接使用用户问题'));
+    expect(store.settings.titleProfile, isNull);
+  });
+
   testWidgets('关于展示项目介绍和 GitHub 入口', (tester) async {
     await mount(tester, width: 360);
     await tap(tester, find.text('关于'));
