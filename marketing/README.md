@@ -29,12 +29,12 @@ python tools/marketing/render.py --font /path/to/regular.ttf --bold-font /path/t
 
 `docs/reading-examples.svg` 保留为自包含兼容副本，README 使用 PNG 以便跨平台稳定展示。更换宣传内容后修改生成脚本，再运行即可更新所有尺寸。
 
-仓库还提供 `Generate marketing images` GitHub Actions 工作流，可手动运行并下载包含图片和文案的 `qingxu-marketing` 产物。工作流不提交文件、不发帖、不调用收费图像服务。需先将这些改动推送到 GitHub 才能运行，当前仅完成本地验证。
+仓库还提供 `Generate marketing images` GitHub Actions 工作流，可手动运行并下载包含图片和文案的 `qingxu-marketing` 产物。工作流不提交文件、不发帖、不调用收费图像服务。首次云端运行已通过，记录见[推广进度](submissions/README.md)。
 
 ## 首轮发布安排
 
-优先在已有账号的 V2EX「分享创造」、酷安和 Linux.do 合适栏目分享。使用开发者身份，按当地规则检查自荐限制、账号资格和图片要求，适当调整文章长度。以上为候选渠道，尚未逐站核实当前投稿规则，尚未对外发布。发布时把 Markdown 相对图片路径换为平台上传后的图片地址。
+已通过 HelloGitHub 的开源项目推荐入口提交作者自荐，当前等待审核。V2EX「分享创造」、酷安和 Linux.do 为后续候选渠道，尚未逐站核实当前投稿规则，也尚未发布。使用开发者身份，按各平台规则检查自荐限制、账号资格和图片要求，适当调整文章长度。发布时把 Markdown 相对图片路径换为平台上传后的图片地址。
 
 先发一篇介绍并收集反馈，再根据实际使用问题写后续教程。可围绕「手机上怎样读长表格」「AI 旅行回答里的配图与时间线」「流式输出时保持阅读位置」分别制作内容。避免重复群发或自动回复无关帖子。
 
-本机 Git 配置了 Git Credential Manager，已通过 `git push --dry-run origin HEAD` 检查当前仓库的远程推送连接，检查未实际推送改动。GitHub CLI 未安装、浏览器未登录不代表 Git 没有认证权限。当前宣传改动尚未提交或推送，也尚未在社区发帖。GitHub API、仓库设置和其他社区的发布权限需分别确认。不要把凭据写入此目录。
+后续发布前检查对应平台的授权、现有投稿和自荐规则，避免重复提交。不要把凭据写入此目录。

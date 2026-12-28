@@ -4,7 +4,7 @@
 
 轻叙是一款面向 **Android 和 Windows** 的开源 AI 聊天客户端。
 
-[下载轻叙](https://github.com/jedzqer/qingxu/releases) · [免密钥试用](#离线试用) · [接入模型](#开始聊天) · [更新日志](CHANGELOG.md)
+[下载轻叙](https://github.com/jedzqer/qingxu/releases) · [项目展示](https://jedzqer.github.io/qingxu/) · [免密钥试用](#离线试用) · [接入模型](#开始聊天) · [更新日志](CHANGELOG.md)
 
 ## 核心功能
 
