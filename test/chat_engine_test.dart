@@ -1645,7 +1645,7 @@ void main() {
     expect(chat.send('写一个故事'), isTrue);
     await Future<void>.delayed(Duration.zero);
     expect(chat.selected!.messages.last.interrupted, isTrue);
-    for (final prompt in ['请接着写！', '继续']) {
+    for (final prompt in ['请接着写 ！', '继续']) {
       expect(chat.send(prompt), isTrue);
       await Future<void>.delayed(Duration.zero);
       final sent = model.requests.last;

@@ -15,7 +15,7 @@ part 'chat_prompts.dart';
 part 'search_tools.dart';
 
 final _continueReply = RegExp(
-  r'^(?:(?:请|麻烦你?)?(?:继续|接着|续写|接上文|接着上文)(?:写|说|讲|回答|输出|生成|往下写|下去|吧|一下)?|continue|go on)[s。！!，,.…]*$',
+  r'^(?:(?:请|麻烦你?)?(?:继续|接着|续写|接上文|接着上文)(?:写|说|讲|回答|输出|生成|往下写|下去|吧|一下)?|continue|go on)[\s。！!，,.…]*$',
   caseSensitive: false,
 );
 
