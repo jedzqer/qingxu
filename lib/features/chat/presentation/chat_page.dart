@@ -72,8 +72,8 @@ class _ChatPageState extends State<ChatPage> {
   GlobalKey<ScaffoldState> get _scaffoldKey => widget.scaffoldKey ?? _localKey;
   final _bodyKey = GlobalKey();
   bool get _drawerOpen => _scaffoldKey.currentState?.isDrawerOpen ?? false;
-  double _dragDistance = 0;
-  bool _fromEdge = false;
+  double? _dragDistance;
+
   bool get _picking => _draft.picking;
   List<ChatAttachment> get _attachments => _draft.attachments;
 
@@ -733,23 +733,23 @@ class _ChatPageState extends State<ChatPage> {
                               dragStartBehavior: DragStartBehavior.down,
                               onHorizontalDragStart: wide
                                   ? null
-                                  : (details) {
-                                      _dragDistance = 0;
-                                      _fromEdge =
-                                          details.globalPosition.dx < 32;
-                                    },
+                                  : (_) => _dragDistance = 0,
                               onHorizontalDragUpdate: wide
                                   ? null
                                   : (details) {
-                                      _dragDistance += details.delta.dx;
-                                      if (_dragDistance >= 56 && !_drawerOpen) {
-                                        _dragDistance = double.negativeInfinity;
-                                        if (files && !_fromEdge) {
-                                          openFiles();
-                                        } else {
-                                          _scaffoldKey.currentState
-                                              ?.openDrawer();
-                                        }
+                                      final previous = _dragDistance;
+                                      if (previous == null || _drawerOpen) {
+                                        return;
+                                      }
+                                      final distance =
+                                          previous + details.delta.dx;
+                                      _dragDistance = distance;
+                                      if (distance >= 56) {
+                                        _dragDistance = null;
+                                        _scaffoldKey.currentState?.openDrawer();
+                                      } else if (files && distance <= -56) {
+                                        _dragDistance = null;
+                                        openFiles();
                                       }
                                     },
                               child: ThreadView(

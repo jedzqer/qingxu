@@ -620,7 +620,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('有附件时右滑进入对话文件，可按来源筛选并查看旧版本图片', (tester) async {
+  testWidgets('有附件时右滑打开抽屉，左滑进入对话文件，可按来源筛选并查看旧版本图片', (tester) async {
     final (chat, _) = await mount(
       tester,
       history: [
@@ -656,6 +656,11 @@ void main() {
     chat.select('files');
     await tester.pumpAndSettle();
     await tester.dragFrom(const Offset(120, 360), const Offset(180, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(300, 360), const Offset(-180, 0));
     await tester.pumpAndSettle();
     expect(find.text('对话文件'), findsOneWidget);
     expect(find.text('说明.txt'), findsOneWidget);
