@@ -52,6 +52,7 @@ class ChatEngine {
     required void Function(String) onText,
     required void Function(bool) onToolActivity,
     void Function(int searches, int tools)? onToolRound,
+    void Function(ModelTurn)? onToolResults,
     void Function(SearchResults)? onSearchResults,
     void Function(bool)? onSearchActivity,
     void Function(int)? onContextCompacted,
@@ -354,6 +355,14 @@ class ChatEngine {
             ),
           );
         }
+        onToolResults?.call(
+          ModelTurn(
+            scope,
+            List.unmodifiable(messages.skip(turnStart)),
+            account: account,
+            sentAttachments: attachments.isNotEmpty,
+          ),
+        );
       } finally {
         onToolActivity(false);
       }

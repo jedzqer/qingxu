@@ -11,6 +11,7 @@ import 'reading_components.dart';
 import 'reading_flow.dart';
 import 'reading_table.dart';
 import 'reply_code.dart';
+import 'reply_details.dart';
 import 'reply_questions.dart';
 import 'reply_html.dart';
 import 'reply_image.dart';
@@ -306,6 +307,7 @@ class _ReplyBodyState extends State<ReplyBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.message.modelTurn case final turn?) ReplyDetails(turn),
         for (final (index, block, end) in _sections) ...[
           if (_hints[index] case final label?)
             hint(label)

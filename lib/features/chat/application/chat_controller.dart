@@ -95,6 +95,8 @@ class ChatController extends ChangeNotifier {
   bool autoLoadImagesFor(SearchResults? results) =>
       results != null && identical(results, _freshImages);
   String get partialReply => generatingHere ? _reply.toString() : '';
+  ModelTurn? _partialTurn;
+  ModelTurn? get partialTurn => generatingHere ? _partialTurn : null;
   String? get responseError => _errors[_selectedId];
 
   Conversation? get selected {
@@ -636,6 +638,7 @@ class ChatController extends ChangeNotifier {
             'tools': tools,
           });
         },
+        onToolResults: (turn) => _partialTurn = turn,
         onToolActivity: (active) {
           _usingTool = active;
           _notify();
@@ -650,6 +653,7 @@ class ChatController extends ChangeNotifier {
     } finally {
       final text = _reply.toString();
       _reply.clear();
+      _partialTurn = null;
       if (request.isStopped || _errors.containsKey(id) || text.trim().isEmpty) {
         _freshImages = null;
       }

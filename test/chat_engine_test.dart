@@ -151,6 +151,7 @@ void main() {
     void Function(SearchResults)? results,
     void Function(bool)? activity,
     void Function(int, int)? round,
+    void Function(ModelTurn)? toolResults,
     void Function(int)? compacted,
   }) => ChatEngine(model, const [], search: search).generate(
     settings: settings,
@@ -160,6 +161,7 @@ void main() {
     onToolActivity: (_) {},
     onSearchResults: results,
     onToolRound: round,
+    onToolResults: toolResults,
     onSearchActivity: activity,
     onContextCompacted: compacted,
   );
@@ -486,12 +488,14 @@ void main() {
     final model = _ScriptedModel(calls);
     final activity = <bool>[];
     final rounds = <(int, int)>[];
+    final snapshots = <ModelTurn>[];
     final results = <SearchResults>[];
     final run = generate(
       model,
       search: search,
       activity: activity.add,
       round: (searches, tools) => rounds.add((searches, tools)),
+      toolResults: snapshots.add,
       results: results.add,
     );
     await search.ready.future.timeout(const Duration(seconds: 2));
@@ -503,6 +507,10 @@ void main() {
     await run;
     expect(activity, [true, false]);
     expect(rounds, [(3, 0)]);
+    expect(snapshots.single.messages.skip(1).map((m) => m.toolName), [
+      'web_search',
+      'image_search',
+    ]);
     expect(results.single.sources.map((s) => s.title), ['甲', '共用', '乙']);
     expect(results.single.images.map((s) => s.description), ['乙', '丙']);
     expect(model.requests, hasLength(2));
