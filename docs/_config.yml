@@ -1,0 +1,10 @@
+title: 轻叙 · Qingxu
+description: 让 AI 回复像一篇好读的文章。面向 Android 和 Windows 的开源 AI 聊天客户端，注重图文混排与阅读体验。
+theme: jekyll-theme-cayman
+lang: zh-CN
+url: https://jedzqer.github.io
+baseurl: /qingxu
+plugins:
+  - jekyll-sitemap
+exclude:
+  - third-party

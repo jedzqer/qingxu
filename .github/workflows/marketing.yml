@@ -1,0 +1,33 @@
+name: Generate marketing images
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install image renderer
+        run: python -m pip install -r tools/marketing/requirements.txt
+      - name: Render images
+        run: python tools/marketing/render.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qingxu-marketing
+          if-no-files-found: error
+          path: |
+            docs/reading-examples.png
+            docs/reading-examples.svg
+            marketing/assets/reading-poster.png
+            marketing/assets/reading-share.jpg
+            marketing/posts/
