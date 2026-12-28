@@ -111,15 +111,35 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
-  testWidgets('通过统一入口添加画图模型，选择后才在对话中启用，切回对话类型后自动关闭工具', (tester) async {
+  testWidgets('手动输入的模型默认用于对话，切换模型类型可启用和关闭画图工具', (tester) async {
     final store = await mount(tester, width: 390);
+    final model = find.text('art-test');
+    Future<void> changeModelKind(String label) async {
+      await tap(tester, model);
+      await tester.scrollUntilVisible(
+        model,
+        180,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tap(tester, model);
+      await tap(tester, find.byType(DropdownButtonFormField<ModelKind>));
+      await tap(tester, find.text(label).last);
+      await tap(tester, find.text('保存设置'));
+    }
+
     await tap(tester, find.text('模型设置'));
     expect(find.text('添加画图模型'), findsNothing);
     await tap(tester, find.text('添加供应商'));
-    await tap(tester, find.byType(DropdownButton<ModelKind>));
-    await tap(tester, find.text('画图模型').last);
+    expect(find.text('新模型类型'), findsNothing);
     await tester.enterText(find.byType(TextFormField).last, 'art-test');
     await tap(tester, find.text('保存设置'));
+    expect(store.settings.profiles.single.kind, ModelKind.chat);
+    await changeModelKind('画图模型');
     expect(store.settings.profiles.single.canDraw, isTrue);
     expect(store.settings.hasChatModels, isFalse);
     expect(store.settings.hasDecisionModels, isFalse);
@@ -127,36 +147,26 @@ void main() {
     expect(store.settings.drawingEnabled, isFalse);
     await back(tester);
     await tap(tester, find.text('对话画图工具'));
-    await tap(tester, find.text('art-test'));
+    await tap(tester, model);
     expect(store.settings.drawingProfile?.model, 'art-test');
     await tap(tester, find.text('对话画图工具'));
     await tap(tester, find.text('关闭画图工具'));
     expect(store.settings.drawingEnabled, isFalse);
     await tap(tester, find.text('对话画图工具'));
-    await tap(tester, find.text('art-test'));
+    await tap(tester, model);
     await tap(tester, find.text('模型设置'));
-    await tap(tester, find.text('art-test'));
-    await tap(tester, find.byTooltip('添加模型'));
-    await tap(tester, find.text('art-test'));
-    await tap(tester, find.byType(DropdownButtonFormField<ModelKind>));
-    await tap(tester, find.text('对话模型').last);
-    await tap(tester, find.text('保存设置'));
+    await changeModelKind('对话模型');
     expect(store.settings.model, 'art-test');
     expect(store.settings.drawingEnabled, isFalse);
     expect(store.settings.hasDrawingModels, isFalse);
-    await tap(tester, find.text('art-test'));
-    await tap(tester, find.byTooltip('添加模型'));
-    await tap(tester, find.text('art-test'));
-    await tap(tester, find.byType(DropdownButtonFormField<ModelKind>));
-    await tap(tester, find.text('画图模型').last);
-    await tap(tester, find.text('保存设置'));
+    await changeModelKind('画图模型');
     expect(store.settings.hasChatModels, isFalse);
     expect(store.settings.hasDrawingModels, isTrue);
     expect(store.settings.isConfigured, isFalse);
     expect(store.settings.drawingEnabled, isFalse);
   });
 
-  testWidgets('同一供应商可手动添加对话模型，再从统一列表批量添加画图模型', (tester) async {
+  testWidgets('手动添加和从列表批量添加的模型均默认为对话模型', (tester) async {
     final store = await mount(
       tester,
       listModels: (_, _) async => const {
@@ -168,16 +178,21 @@ void main() {
     await tap(tester, find.text('添加供应商'));
     await tester.enterText(find.byType(TextFormField).last, 'chat-one');
     await tap(tester, find.byTooltip('添加模型'));
-    await tap(tester, find.byType(DropdownButton<ModelKind>).first);
-    await tap(tester, find.text('画图模型').last);
     await tap(tester, find.text('获取模型列表'));
     await tap(tester, find.text('全选当前结果'));
     await tap(tester, find.text('添加所选（2）'));
     await tap(tester, find.text('保存设置'));
     expect(store.settings.model, 'chat-one');
     expect(
-      store.settings.profiles.where((p) => p.canDraw).map((p) => p.model),
-      unorderedEquals(['art-one', 'art-two']),
+      {
+        for (final profile in store.settings.profiles)
+          profile.model: profile.kind,
+      },
+      {
+        'chat-one': ModelKind.chat,
+        'art-one': ModelKind.chat,
+        'art-two': ModelKind.chat,
+      },
     );
   });
 
@@ -264,36 +279,6 @@ void main() {
     await tap(tester, find.text(profile.model));
     expect(find.text('不支持图片输入'), findsOneWidget);
     expect(calls, 1);
-  });
-
-  testWidgets('编辑已有供应商只切换新模型类型也保护草稿，恢复原值后直接退出', (tester) async {
-    final store = await mount(
-      tester,
-      width: 390,
-      settings: const ApiSettings(model: 'sample'),
-    );
-    await tap(tester, find.text('模型设置'));
-    await tap(tester, find.text('sample'));
-    expect(find.text('编辑供应商'), findsOneWidget);
-    final selector = find.byType(DropdownButton<ModelKind>);
-    await tap(tester, selector);
-    await tap(tester, find.text('画图模型').last);
-    await tap(tester, find.byType(BackButton));
-    expect(find.text('保存供应商设置？'), findsOneWidget);
-    await tap(tester, find.text('继续编辑'));
-    expect(
-      tester.widget<DropdownButton<ModelKind>>(selector).value,
-      ModelKind.drawing,
-    );
-    await back(tester);
-    await tap(tester, find.text('保存并返回'));
-    expect(find.text('请输入画图模型 ID 或从列表中添加模型。'), findsOneWidget);
-    await tap(tester, selector);
-    await tap(tester, find.text('对话模型').last);
-    await back(tester);
-    expect(find.text('保存供应商设置？'), findsNothing);
-    expect(find.text('添加供应商'), findsOneWidget);
-    expect(store.settings.model, 'sample');
   });
 
   testWidgets('编辑已有供应商的名称和模型类型，返回时可以放弃或保存', (tester) async {
@@ -540,14 +525,13 @@ void main() {
     await tap(tester, find.text('减少动画'));
     expect(MediaQuery.disableAnimationsOf(context()), isTrue);
     await tap(tester, find.text('对话设置'));
-    await tap(tester, find.text('Enter 发送'));
+    expect(find.text('Enter 发送'), findsNothing);
     expect(find.textContaining('用系统默认浏览器打开'), findsOneWidget);
     await tap(tester, find.text('使用内置浏览器'));
     expect(find.textContaining('在轻叙内打开'), findsOneWidget);
     final prefs = store.settings.preferences;
     expect(prefs.useInAppBrowser, isTrue);
     expect(prefs.showBubbles, isFalse);
-    expect(prefs.enterToSend, isTrue);
     expect(store.settings.isConfigured, isFalse);
     tester.view.physicalSize = const Size(800, 640);
     await tester.pumpAndSettle();

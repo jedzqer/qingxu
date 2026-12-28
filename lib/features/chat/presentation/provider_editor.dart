@@ -47,7 +47,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   late final _capabilities = {..._initialModels};
   late final _decisionModels = {..._initialDecisionModels};
   late final _drawingModels = <String>{...?_original?.drawingModels};
-  bool _newDrawing = false;
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format =
@@ -59,7 +58,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
 
   late final _fields = Listenable.merge([_name, _url, _key, _model]);
 
-  bool get _providerChanged {
+  bool get _dirty {
     final original = _original;
     final preset = widget.preset;
     final format =
@@ -166,17 +165,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       ..._pending.where((id) => !_capabilities.containsKey(id)),
   };
 
-  Set<String> get _savedDrawingModels => {
-    ..._drawingModels,
-    if (_newDrawing) ..._pending.where((id) => !_capabilities.containsKey(id)),
-  };
-
   String? _validateModels(String? _) {
     final ids = _pending;
-    // The type selector alone is a draft, not a saved provider preference.
-    if (_newDrawing && ids.isEmpty && !_providerChanged) {
-      return '请输入画图模型 ID 或从列表中添加模型。';
-    }
     if (ids.isEmpty && _capabilities.isEmpty) return '请输入模型 ID 或从列表中添加模型。';
     if (ids.any((id) => id.length > 512)) return '模型 ID 最长为 512 个字符。';
     if (ids.any((id) => RegExp(r'[\x00-\x1f]').hasMatch(id))) {
@@ -206,8 +196,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
           }
         }
         _decisionModels.addAll(fresh);
-      } else if (_newDrawing) {
-        _drawingModels.addAll(fresh);
       }
       _editingModel = fresh.firstOrNull ?? additions.keys.firstOrNull;
       _error = null;
@@ -402,8 +390,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     }
     final url = _url.text.trim();
     final decisionModels = _savedDecisionModels;
-    final drawingModels = _savedDrawingModels;
-    if (drawingModels.isNotEmpty && !ApiProfile.supportsDrawing(_format, url)) {
+    if (_drawingModels.isNotEmpty &&
+        !ApiProfile.supportsDrawing(_format, url)) {
       setState(
         () => _error =
             '画图需要使用 OpenRouter 或兼容 OpenAI 图片生成接口的服务，请选择 OpenAI 协议并检查地址。',
@@ -434,7 +422,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       apiKey: _key.text.trim(),
       enabled: _enabled,
       decisionModels: Set.unmodifiable(decisionModels),
-      drawingModels: Set.unmodifiable(drawingModels),
+      drawingModels: Set.unmodifiable(_drawingModels),
     );
     // The active model in legacy settings has no provider ID. Keep its
     // combination of endpoint, protocol, credential and model unambiguous.
@@ -476,7 +464,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final key = (value ?? '').trim();
     if (key.isEmpty) {
       if (_savedDecisionModels.isNotEmpty ||
-          (_savedDrawingModels.isNotEmpty &&
+          (_drawingModels.isNotEmpty &&
               ApiProfile.isOpenRouterEndpoint(_url.text.trim()))) {
         return '请输入 OpenRouter API Key。';
       }
@@ -758,7 +746,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                       ..['mock'] = const ModelCapabilities();
                     _decisionModels.clear();
                     _drawingModels.clear();
-                    _newDrawing = false;
                     _editingModel = 'mock';
                     _key.clear();
                     setState(() {
@@ -888,39 +875,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
             ),
         ],
       ),
-      if (!widget.addDecision)
-        Row(
-          children: [
-            const Text('新模型类型'),
-            const SizedBox(width: 16),
-            Expanded(
-              child: DropdownButton<ModelKind>(
-                value: _newDrawing ? ModelKind.drawing : ModelKind.chat,
-                isExpanded: true,
-                items: [
-                  for (final kind in [ModelKind.chat, ModelKind.drawing])
-                    DropdownMenuItem(value: kind, child: Text(kind.label)),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (kind) {
-                        setState(() {
-                          _newDrawing = kind == ModelKind.drawing;
-                          _error = null;
-                        });
-                        if (_modelField.currentState?.hasError == true) {
-                          _modelField.currentState!.validate();
-                        }
-                      },
-              ),
-            ),
-          ],
-        ),
-      if (_newDrawing)
-        Text(
-          '适用于手动输入和列表中选取的新模型。需要 OpenRouter 或兼容 OpenAI 图片生成接口的服务。',
-          style: theme.textTheme.bodySmall,
-        ),
       const SizedBox(height: 10),
       TextFormField(
         key: _modelField,
@@ -986,7 +940,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _fields,
     builder: (context, child) => UnsavedChangesScope(
-      dirty: _newDrawing || _providerChanged,
+      dirty: _dirty,
       saving: _saving,
       title: '保存供应商设置？',
       onSave: _save,

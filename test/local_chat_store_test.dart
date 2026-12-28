@@ -196,7 +196,6 @@ void main() {
           accent: AppAccent.rose,
           textScale: 1.25,
           reduceMotion: true,
-          enterToSend: true,
           timeAwareness: false,
           timeIntervalMinutes: 17,
           showBubbles: false,
@@ -231,7 +230,6 @@ void main() {
     expect(preferences.accent, AppAccent.rose);
     expect(preferences.textScale, 1.25);
     expect(preferences.reduceMotion, isTrue);
-    expect(preferences.enterToSend, isTrue);
     expect(preferences.timeAwareness, isFalse);
     expect(preferences.timeIntervalMinutes, 17);
     expect(preferences.showBubbles, isFalse);
@@ -251,7 +249,7 @@ void main() {
       'qingxu.api.v1':
           '''{"baseUrl":"https://mock.invalid/v1","model":"mock","apiKey":"",
         "preferences":{"theme":"unknown","accent":"blue","textScale":-1,
-        "renderHtml":true,"showBubbles":"false","contextTurns":51,"temperature":4}}''',
+        "enterToSend":false,"renderHtml":true,"showBubbles":"false","contextTurns":51,"temperature":4}}''',
     });
     final preferences = (await LocalChatStore().readSettings()).preferences;
     expect(preferences.theme, AppTheme.system);

@@ -18,7 +18,6 @@ class ChatPreferences {
     this.accent = AppAccent.jade,
     this.textScale = 1,
     this.reduceMotion = false,
-    this.enterToSend = false,
     this.timeAwareness = true,
     this.timeIntervalMinutes = 30,
     this.showBubbles = true,
@@ -36,7 +35,6 @@ class ChatPreferences {
   final AppAccent accent;
   final double textScale;
   final bool reduceMotion;
-  final bool enterToSend;
   final bool timeAwareness;
   final int timeIntervalMinutes;
   final bool showBubbles;
@@ -55,7 +53,6 @@ class ChatPreferences {
     AppAccent? accent,
     double? textScale,
     bool? reduceMotion,
-    bool? enterToSend,
     bool? timeAwareness,
     int? timeIntervalMinutes,
     bool? showBubbles,
@@ -71,7 +68,6 @@ class ChatPreferences {
     accent: accent ?? this.accent,
     textScale: textScale ?? this.textScale,
     reduceMotion: reduceMotion ?? this.reduceMotion,
-    enterToSend: enterToSend ?? this.enterToSend,
     timeAwareness: timeAwareness ?? this.timeAwareness,
     timeIntervalMinutes: timeIntervalMinutes ?? this.timeIntervalMinutes,
     showBubbles: showBubbles ?? this.showBubbles,

@@ -368,6 +368,7 @@ void main() {
     await tap(find.byTooltip('画图历史'));
     await tap(find.byType(DrawingPreview));
     expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.byTooltip('保存图片'), findsOneWidget);
     expect(find.text('夕阳下的灯塔'), findsWidgets);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -2028,15 +2029,8 @@ void main() {
     expect(store.history.first.messages.last.interrupted, isTrue);
   });
 
-  testWidgets('开启 Enter 发送后保留组词、Shift + Enter 换行和 Ctrl + Enter 发送', (
-    tester,
-  ) async {
-    final (chat, store) = await mount(
-      tester,
-      width: 800,
-      preferences: const ChatPreferences(enterToSend: true),
-      model: _Model(),
-    );
+  testWidgets('Enter 默认发送，Shift + Enter 在光标处换行，中文组词时可确认候选词', (tester) async {
+    final (chat, store) = await mount(tester, width: 800, model: _Model());
     expect(find.text('Enter 发送 · Shift + Enter 换行'), findsOneWidget);
     final input = find.byType(TextField);
     await tester.enterText(input, '拼音');
@@ -2050,22 +2044,30 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(chat.selected, isNull);
-    await tester.enterText(input, '第一行');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '第一行第二行',
+        selection: TextSelection.collapsed(offset: 3),
+      ),
+    );
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-    expect(tester.widget<TextField>(input).controller!.text, '第一行\n');
-    await tester.enterText(input, '第一行\n第二行');
+    final draft = tester.widget<TextField>(input).controller!;
+    expect(draft.text, '第一行\n第二行');
+    expect(draft.selection, const TextSelection.collapsed(offset: 4));
+    expect(chat.selected, isNull);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(store.history.single.messages.first.text, '第一行\n第二行');
     await tester.enterText(input, '第三行');
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey.numpadEnter,
+      platform: 'android',
+    );
     await tester.pumpAndSettle();
     expect(store.history.single.messages[2].text, '第三行');
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('消息字号叠加系统缩放，气泡可单独关闭', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 1.2;

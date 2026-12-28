@@ -208,7 +208,6 @@ class LocalChatStore implements ChatStore {
           ? scale.toDouble()
           : null,
       reduceMotion: read<bool>('reduceMotion'),
-      enterToSend: read<bool>('enterToSend'),
       timeAwareness: read<bool>('timeAwareness'),
       timeIntervalMinutes: switch (read<int>('timeIntervalMinutes')) {
         final int n when n >= 0 && n <= 1440 => n,
@@ -231,7 +230,6 @@ class LocalChatStore implements ChatStore {
     'accent': preferences.accent.name,
     'textScale': preferences.textScale,
     'reduceMotion': preferences.reduceMotion,
-    'enterToSend': preferences.enterToSend,
     'timeAwareness': preferences.timeAwareness,
     'timeIntervalMinutes': preferences.timeIntervalMinutes,
     'showBubbles': preferences.showBubbles,

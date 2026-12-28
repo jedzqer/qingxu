@@ -129,7 +129,8 @@ class _ChatPageState extends State<ChatPage> {
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (node != _focus ||
         event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.enter) {
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter)) {
       return KeyEventResult.ignored;
     }
     final value = _input.value;
@@ -139,9 +140,8 @@ class _ChatPageState extends State<ChatPage> {
         value.composing.isValid && !value.composing.isCollapsed) {
       return KeyEventResult.ignored;
     }
-    final enterToSend = _chat.settings.preferences.enterToSend;
     if (keys.isShiftPressed) {
-      if (!enterToSend || keys.isControlPressed || !value.selection.isValid) {
+      if (keys.isControlPressed || !value.selection.isValid) {
         return KeyEventResult.ignored;
       }
       _input.value = value
@@ -151,10 +151,8 @@ class _ChatPageState extends State<ChatPage> {
               offset: value.selection.start + 1,
             ),
           );
-    } else if (keys.isControlPressed || enterToSend) {
-      _send();
     } else {
-      return KeyEventResult.ignored;
+      _send();
     }
     return KeyEventResult.handled;
   }
@@ -881,7 +879,7 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _sendButton(bool wide, bool enterToSend) {
+  Widget _sendButton(bool wide) {
     final scheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder(
       valueListenable: _input,
@@ -893,13 +891,7 @@ class _ChatPageState extends State<ChatPage> {
             !_picking &&
             (value.text.trim().isNotEmpty || _attachments.isNotEmpty);
         return IconButton.filled(
-          tooltip: stop
-              ? '停止生成'
-              : !wide
-              ? '发送'
-              : enterToSend
-              ? '发送（Enter）'
-              : '发送（Ctrl + Enter）',
+          tooltip: stop ? '停止生成' : (wide ? '发送（Enter）' : '发送'),
           onPressed: stop
               ? (_chat.stopping || guarded ? null : _chat.stop)
               : (canSend ? _send : null),
@@ -929,7 +921,6 @@ class _ChatPageState extends State<ChatPage> {
   Widget _composer(bool wide, double height) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final enterToSend = _chat.settings.preferences.enterToSend;
     final backgroundId = _chat.generatingHere ? null : _chat.generatingId;
     final compact = height < 250;
     // Leave some conversation visible above the IME. TextField scrolls its
@@ -1009,7 +1000,7 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
-                        child: _sendButton(wide, enterToSend),
+                        child: _sendButton(wide),
                       ),
                     ],
                   ),
@@ -1025,9 +1016,7 @@ class _ChatPageState extends State<ChatPage> {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    enterToSend
-                        ? 'Enter 发送 · Shift + Enter 换行'
-                        : 'Ctrl + Enter 发送 · Enter 换行',
+                    'Enter 发送 · Shift + Enter 换行',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),

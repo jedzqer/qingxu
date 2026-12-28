@@ -523,7 +523,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _chat() {
     final prefs = _prefs;
-    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '发送方式、链接与时间感知', [
+    return _section(Icons.chat_bubble_outline_rounded, '对话设置', '标题、链接与时间感知', [
       ListTile(
         title: const Text('自动命名标题模型'),
         subtitle: Text(switch (widget.chat.settings.titleProfile) {
@@ -532,16 +532,6 @@ class _SettingsPageState extends State<SettingsPage> {
         }),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => _chooseAuxiliaryModel(drawing: false),
-      ),
-      SwitchListTile(
-        title: const Text('Enter 发送'),
-        subtitle: Text(
-          prefs.enterToSend
-              ? '实体键盘用 Shift + Enter 换行'
-              : '实体键盘用 Ctrl + Enter 发送',
-        ),
-        value: prefs.enterToSend,
-        onChanged: (v) => _save(prefs.copyWith(enterToSend: v)),
       ),
       SwitchListTile(
         title: const Text('使用内置浏览器'),
