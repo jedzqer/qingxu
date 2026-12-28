@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../drawing/drawing.dart';
 import '../data/search_image_loader.dart';
 import '../domain/model_client.dart';
 import '../domain/web_search.dart';
-import 'motion_swap.dart';
+import 'image_viewer.dart';
 
 // Let Markdown own escapes, code spans, tables and ordinary links.
 class CitationSyntax extends md.InlineSyntax {
@@ -299,12 +300,14 @@ class _FigureImage {
 
   bool get loading => _pending != null;
 
-  Future<MemoryImage> acquire(String url) {
+  Future<MemoryImage> acquire(SearchImage image) {
     _users++;
-    return _pending ??= loadSearchImage(
-      url,
-      _request = ChatCancellation(),
-    ).then(MemoryImage.new);
+    final id = image.drawingId;
+    return _pending ??=
+        (id != null
+                ? readDrawing(id)
+                : loadSearchImage(image.url, _request = ChatCancellation()))
+            .then(MemoryImage.new);
   }
 
   void release() {
@@ -340,7 +343,7 @@ class _SearchFigureState extends State<SearchFigure> {
   static final _seen = Expando<_ConversationCache>();
   late final _cache = _seen[widget.cacheScope ?? widget.results ?? this] ??=
       _ConversationCache();
-  late final _url = widget.results?.image(widget.id)?.url;
+  late final _image = widget.results?.image(widget.id);
   String get _caption =>
       widget.caption.isEmpty ? '相关图片 ${widget.id}' : widget.caption;
 
@@ -358,14 +361,15 @@ class _SearchFigureState extends State<SearchFigure> {
   @override
   void initState() {
     super.initState();
-    final url = _url;
-    if (url == null || !isSafeSearchUrl(url)) return;
+    final image = _image;
+    if (image == null || !image.isDisplayable) return;
+    final url = image.url;
     final entry = _cache.requests[url];
     final cached = _cache.read(url) ?? entry?.cached?.target;
     if (cached != null) {
       _preview = _resize(cached);
-    } else if (entry?.loading ?? widget.autoLoad) {
-      _load(url);
+    } else if (image.drawingId != null || (entry?.loading ?? widget.autoLoad)) {
+      _load(image);
     }
   }
 
@@ -375,14 +379,15 @@ class _SearchFigureState extends State<SearchFigure> {
     super.dispose();
   }
 
-  Future<void> _load(String url) async {
+  Future<void> _load(SearchImage source) async {
+    final url = source.url;
     final entry = _cache.requests[url] ??= _FigureImage();
     setState(() {
       _loading = entry;
       _failed = false;
     });
     try {
-      final image = await entry.acquire(url);
+      final image = await entry.acquire(source);
       if (!mounted) return;
       final provider = _resize(image);
       await precacheImage(provider, context, onError: (_, _) => _failed = true);
@@ -401,43 +406,13 @@ class _SearchFigureState extends State<SearchFigure> {
     }
   }
 
-  void _open(ImageProvider provider) {
-    final caption = _caption;
-    final copyLink = widget.onCopyLink;
-    final url = _url!;
-    showDialog<void>(
-      context: context,
-      builder: (context) => Dialog.fullscreen(
-        child: Scaffold(
-          appBar: AppBar(
-            leading: const CloseButton(),
-            title: Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis),
-            actions: [
-              IconButton(
-                tooltip: '复制图片链接',
-                onPressed: () => copyLink(url),
-                icon: const Icon(Icons.link_rounded),
-              ),
-            ],
-          ),
-          body: SafeArea(
-            child: InteractiveViewer(
-              maxScale: 6,
-              child: Center(child: Image(image: provider)),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final url = _url;
+    final source = _image;
     final caption = _caption;
-    if (url == null || !isSafeSearchUrl(url)) {
+    if (source == null || !source.isDisplayable) {
       return Text(
         '[图片不可用] $caption',
         style: theme.textTheme.bodySmall?.copyWith(
@@ -445,6 +420,7 @@ class _SearchFigureState extends State<SearchFigure> {
         ),
       );
     }
+    final generated = source.drawingId != null;
     final preview = _preview;
     final action = preview != null
         ? '查看大图'
@@ -453,122 +429,86 @@ class _SearchFigureState extends State<SearchFigure> {
         : _failed
         ? '加载失败，点按重试'
         : '点按加载';
+    final copyLink = generated ? null : () => widget.onCopyLink(source.url);
     final onTap = _loading != null
         ? null
         : preview != null
-        ? () => _open(preview)
-        : () => _load(url);
-    if (widget.layout != FigureLayout.body) {
-      final small = widget.layout == FigureLayout.thumbnail;
-      final frame = Material(
-        clipBehavior: Clip.antiAlias,
-        borderRadius: BorderRadius.circular(small ? 9 : 12),
-        color: scheme.surfaceContainerHighest,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: () => widget.onCopyLink(url),
-          child: preview != null
-              ? Image(image: preview, fit: BoxFit.cover, semanticLabel: caption)
-              : Center(
-                  child: _loading != null
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(
-                          _failed
-                              ? Icons.refresh_rounded
-                              : Icons.image_outlined,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                ),
-        ),
-      );
-      return Tooltip(
-        message: '$caption · $action · ${Uri.parse(url).host}',
-        child: frame,
-      );
-    }
-    return Material(
-      clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(16),
-      color: scheme.primary.withValues(alpha: .065),
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        ? () => showImageViewer(
+            context,
+            image: preview,
+            generated: generated,
+            description: source.description.trim().isEmpty
+                ? caption
+                : source.description,
+            onCopyLink: copyLink,
+          )
+        : () => _load(source);
+    final detail = generated
+        ? action
+        : '$action · ${Uri.parse(source.url).host}';
+    final compact = widget.layout != FigureLayout.body;
+    final icon = _loading != null
+        ? const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(
+            _failed ? Icons.refresh_rounded : Icons.image_outlined,
+            color: scheme.onSurfaceVariant,
+          );
+    Widget child = preview == null
+        ? Center(child: icon)
+        : Image(
+            image: preview,
+            fit: compact ? BoxFit.cover : BoxFit.contain,
+            semanticLabel: caption,
+          );
+    if (!compact) {
+      if (preview != null || _loading != null) {
+        // Reserve the same space while decoding so following text stays put.
+        child = ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 340),
+          child: AspectRatio(aspectRatio: generated ? 1 : 16 / 9, child: child),
+        );
+      } else {
+        child = Row(
           children: [
-            if (preview != null || widget.autoLoad && _loading != null)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 340),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: preview == null
-                      ? Icon(
-                          Icons.landscape_outlined,
-                          size: 48,
-                          color: scheme.primary.withValues(alpha: .28),
-                        )
-                      : Image(
-                          image: preview,
-                          fit: BoxFit.contain,
-                          semanticLabel: caption,
-                        ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
-              child: Row(
+            icon,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  MotionSwap(
-                    child: _loading != null
-                        ? const SizedBox.square(
-                            dimension: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            preview != null
-                                ? Icons.zoom_in_rounded
-                                : _failed
-                                ? Icons.refresh_rounded
-                                : Icons.landscape_outlined,
-                            color: scheme.primary,
-                            size: 22,
-                          ),
+                  Text(
+                    caption,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          caption,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '$action · ${Uri.parse(url).host}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                  Text(
+                    detail,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => widget.onCopyLink(url),
-                    icon: const Icon(Icons.link_rounded, size: 20),
-                    tooltip: '复制图片链接',
                   ),
                 ],
               ),
             ),
+            if (copyLink != null)
+              IconButton(
+                onPressed: copyLink,
+                icon: const Icon(Icons.link_rounded, size: 20),
+                tooltip: '复制图片链接',
+              ),
           ],
-        ),
+        );
+      }
+    }
+    return Tooltip(
+      message: '$caption · $detail',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(onTap: onTap, onLongPress: copyLink, child: child),
       ),
     );
   }

@@ -346,7 +346,9 @@ class ConversationDatabase {
     search: switch (message['search']) {
       {'sources': List sources, 'images': List images} => SearchResults(
         imageOffset: _readCount(message['search']['imageOffset'], 0),
-        requestCount: _readCount(message['search']['requestCount'], 1),
+        requestCount: message['search']['requestCount'] == 0
+            ? 0
+            : _readCount(message['search']['requestCount'], 1),
         failedCount: _readCount(message['search']['failedCount'], 0),
         sources: List.unmodifiable([
           for (final item in sources)
@@ -461,7 +463,7 @@ class ConversationDatabase {
     if (message.search case final search?)
       'search': {
         if (search.imageOffset > 0) 'imageOffset': search.imageOffset,
-        if (search.requestCount > 1) 'requestCount': search.requestCount,
+        if (search.requestCount != 1) 'requestCount': search.requestCount,
         if (search.failedCount > 0) 'failedCount': search.failedCount,
         'sources': [
           for (final source in search.sources)

@@ -94,7 +94,8 @@ enum ApiFormat { chatCompletions, responses, anthropic, gemini }
 
 enum ModelKind {
   chat('对话模型'),
-  decision('决策模型');
+  decision('决策模型'),
+  drawing('画图模型');
 
   const ModelKind(this.label);
   final String label;
@@ -218,6 +219,7 @@ class ApiProfile {
     this.format = ApiFormat.chatCompletions,
     this.kind = ModelKind.chat,
     this.titleModel = false,
+    this.drawingTool = false,
   });
 
   final Map<String, Object?> extras;
@@ -230,6 +232,20 @@ class ApiProfile {
   final ApiFormat format;
   final ModelKind kind;
   final bool titleModel;
+  final bool drawingTool;
+
+  bool get canDraw =>
+      enabled &&
+      kind == ModelKind.drawing &&
+      model.trim().isNotEmpty &&
+      supportsDrawing(format, baseUrl) &&
+      (!isOpenRouterEndpoint(baseUrl) || apiKey.trim().isNotEmpty);
+
+  static bool supportsDrawing(ApiFormat format, String baseUrl) =>
+      (format == ApiFormat.chatCompletions || format == ApiFormat.responses) &&
+      ApiSettings.isValidBaseUrl(baseUrl) &&
+      Uri.parse(baseUrl).host != 'mock.invalid';
+
   bool get canName =>
       enabled &&
       kind == ModelKind.chat &&
@@ -253,6 +269,7 @@ class ApiProfile {
 
   ApiProfile copyWith({
     bool? titleModel,
+    bool? drawingTool,
     Map<String, Object?>? extras,
     bool? enabled,
     ModelCapabilities? capabilities,
@@ -265,6 +282,7 @@ class ApiProfile {
     format: format,
     kind: kind,
     titleModel: titleModel ?? this.titleModel,
+    drawingTool: drawingTool ?? this.drawingTool,
     enabled: enabled ?? this.enabled,
     capabilities: capabilities ?? this.capabilities,
   );
@@ -311,6 +329,10 @@ class ApiSettings {
     (profile) => profile.enabled && profile.kind == ModelKind.chat,
   );
   bool get hasDecisionModels => profiles.any((profile) => profile.canDecide);
+  bool get hasDrawingModels => profiles.any((p) => p.canDraw);
+  ApiProfile? get drawingProfile =>
+      profiles.where((p) => p.drawingTool && p.canDraw).firstOrNull;
+  bool get drawingEnabled => drawingProfile != null;
   bool get isOffline => Uri.tryParse(baseUrl)?.host == 'mock.invalid';
   bool get canSearch => searchEnabled && hasSearchKey && !isOffline;
   bool get canSearchImages => canSearch && imageSearchEnabled;

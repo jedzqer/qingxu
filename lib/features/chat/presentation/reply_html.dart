@@ -227,6 +227,7 @@ class ReplyHtml extends StatelessWidget {
         );
       },
     );
+    if (doc.body!.querySelector('[data-figure]') != null) return content();
     final roots = doc.body!.nodes.where(
       (node) => node is dom.Element || (node.text ?? '').trim().isNotEmpty,
     );

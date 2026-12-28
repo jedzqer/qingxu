@@ -4,6 +4,7 @@ import 'dart:io';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:qingxu/features/chat/domain/chat_models.dart';
@@ -157,6 +158,12 @@ void main() {
       await tester.tap(figure);
       await tester.pumpAndSettle();
       expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('图片介绍'), findsOneWidget);
+      expect(find.text(_bridge.description), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(_bridge.description)).dy,
+        greaterThan(tester.getBottomLeft(find.byType(InteractiveViewer)).dy),
+      );
       await tester.tap(find.byTooltip('复制图片链接'));
       await tester.tap(find.byType(CloseButton));
       await tester.pumpAndSettle();
@@ -228,6 +235,81 @@ void main() {
     expect(find.byType(SearchFigure), findsNothing);
     expect(network.requests, isEmpty);
     expect(find.text('1 个来源 · 2 张相关图片'), findsOneWidget);
+  });
+
+  testWidgets('流式和历史画图共用编号，放大显示原始提示词，未引用时在末尾展示', (tester) async {
+    const id = '1234567890abcdef1234567890abcdef';
+    const drawing = SearchImage(url: 'drawing://$id', description: '月夜下的白塔');
+    final directory = Directory.systemTemp.createTempSync('qingxu-drawing-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => directory.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final file = File('${directory.path}/drawings/$id.img')
+      ..createSync(recursive: true);
+    file.writeAsBytesSync(await _Png().first);
+    final scope = Object();
+    results = const SearchResults(images: [_lake, drawing], imageOffset: 3);
+    const text = '湖景\n\n![西湖](image://4)\n\n再创作\n\n![白塔](image://5)';
+    await tester.pumpWidget(sample(text: text, streaming: true, scope: scope));
+    for (var i = 0; i < 100 && find.byType(Image).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(find.byType(Image), findsOneWidget);
+    await tester.pumpWidget(sample(text: text, scope: scope));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widgetList<SearchFigure>(find.byType(SearchFigure))
+          .map((f) => f.id),
+      [4, 5],
+    );
+    await tester.tap(find.byType(Image));
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.text('提示词'), findsOneWidget);
+    expect(find.text(drawing.description), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byTooltip('复制图片链接'),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    results = const SearchResults(images: [drawing], requestCount: 0);
+    await tester.pumpWidget(sample(text: '画好了', scope: scope));
+    expect(find.byType(SearchFigure), findsOneWidget);
+    expect(find.byType(SearchReferences), findsNothing);
+    expect(network.requests, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('本地画图只接受已登记的编号，拒绝模型提供的标识符和路径', (tester) async {
+    const id = '1234567890abcdef1234567890abcdef';
+    results = const SearchResults(
+      images: [
+        SearchImage(url: 'drawing://../$id'),
+        SearchImage(url: 'drawing://$id/a'),
+        SearchImage(url: 'drawing://$id?file=example'),
+        SearchImage(url: 'drawing://$id#x'),
+      ],
+    );
+    await tester.pumpWidget(
+      sample(
+        auto: true,
+        text:
+            '![伪造](drawing://$id) ![一](image://1) ![二](image://2) ![三](image://3) ![四](image://4)',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchFigure), findsNothing);
+    expect(network.requests, isEmpty);
   });
 
   testWidgets('同一轮有多次搜索时明确显示请求次数及部分失败', (tester) async {

@@ -9,6 +9,7 @@ Future<Uint8List> loadSearchImage(
   String url,
   ChatCancellation cancellation, {
   bool favicon = false,
+  int maxImageBytes = 5 * 1024 * 1024,
 }) async {
   cancellation.check();
   if (!isSafeSearchUrl(url)) throw const FormatException();
@@ -19,14 +20,20 @@ Future<Uint8List> loadSearchImage(
       client,
       Uri.parse(url),
       favicon,
+      maxImageBytes,
     ).timeout(Duration(seconds: favicon ? 5 : 15));
   } finally {
     client.close(force: true);
   }
 }
 
-Future<Uint8List> _download(HttpClient client, Uri uri, bool favicon) async {
-  final maxBytes = favicon ? 128 * 1024 : 5 * 1024 * 1024;
+Future<Uint8List> _download(
+  HttpClient client,
+  Uri uri,
+  bool favicon,
+  int maxImageBytes,
+) async {
+  final maxBytes = favicon ? 128 * 1024 : maxImageBytes;
   final types = {
     'image/jpeg',
     'image/png',

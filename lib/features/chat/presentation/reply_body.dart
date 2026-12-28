@@ -357,14 +357,25 @@ class _ReplyBodyState extends State<ReplyBody> {
         ],
         if (_hints[_blocks.length] case final label?) hint(label),
         if (!widget.streaming && search != null) ...[
-          const SizedBox(height: 6),
-          SearchReferences(
-            results: search,
-            onOpenLink: widget.onOpenLink,
-            inlineImages: _inlineImages,
-            onCopyLink: widget.onCopyLink,
-            cacheScope: widget.imageCacheScope,
-          ),
+          // Keep completed drawings visible even if the model forgot to
+          // reference them or the user stopped before the final text arrived.
+          for (final (index, image) in search.images.indexed)
+            if (image.drawingId != null &&
+                !_inlineImages.contains(search.imageOffset + index + 1))
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _images.figure(search.imageOffset + index + 1, ''),
+              ),
+          if (search.requestCount > 0 || search.sources.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SearchReferences(
+              results: search,
+              onOpenLink: widget.onOpenLink,
+              inlineImages: _inlineImages,
+              onCopyLink: widget.onCopyLink,
+              cacheScope: widget.imageCacheScope,
+            ),
+          ],
         ],
       ],
     );

@@ -12,6 +12,50 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('画图类型和工具选择独立保存，停用供应商不会把工具切到另一家', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final store = LocalChatStore();
+    await store.writeSettings(
+      const ApiSettings(
+        profiles: [
+          ApiProfile(
+            name: 'A',
+            baseUrl: 'https://example.invalid/v1',
+            model: 'paint',
+            apiKey: '',
+            kind: ModelKind.drawing,
+            drawingTool: true,
+          ),
+          ApiProfile(
+            name: 'B',
+            baseUrl: 'https://other.invalid/v1',
+            model: 'paint',
+            apiKey: '',
+            kind: ModelKind.drawing,
+          ),
+          ApiProfile(
+            name: 'B',
+            baseUrl: 'https://other.invalid/v1',
+            model: 'talk',
+            apiKey: '',
+          ),
+        ],
+      ),
+    );
+    final catalog = ModelCatalog(await store.readSettings());
+    final provider = catalog.providers.last;
+    expect(provider.chatModels, ['talk']);
+    expect(() => catalog.choose(provider, 'paint'), throwsArgumentError);
+    final chosen = catalog.choose(provider, 'talk');
+    expect(chosen.drawingProfile?.name, 'A');
+    final next = ModelCatalog(chosen);
+    final first = next.providers.first;
+    await store.writeSettings(next.update(first, first.withEnabled(false)));
+    final disabled = await store.readSettings();
+    expect(disabled.drawingEnabled, isFalse);
+    expect(disabled.hasDrawingModels, isTrue);
+    expect(disabled.model, 'talk');
+  });
   test('删除当前供应商后安全存储不再包含其密钥，其他供应商保持原样', () async {
     FlutterSecureStorage.setMockInitialValues({});
     final store = LocalChatStore();

@@ -13,6 +13,8 @@ import 'package:qingxu/features/chat/domain/model_client.dart';
 import 'package:qingxu/features/chat/domain/reply_content.dart';
 import 'package:qingxu/features/chat/domain/web_search.dart';
 
+import 'package:qingxu/features/drawing/drawing.dart';
+
 import 'support/ping_tool.dart';
 import 'support/replay.dart';
 
@@ -165,6 +167,113 @@ void main() {
     onSearchActivity: activity,
     onContextCompacted: compacted,
   );
+
+  const painter = ApiProfile(
+    name: '绘图',
+    baseUrl: 'https://example.org/v1',
+    model: 'art',
+    apiKey: '',
+    kind: ModelKind.drawing,
+    drawingTool: true,
+  );
+  test('画图和搜索并发共用编号，工具结果仅返回描述和编号', () async {
+    for (final slow in [true, false]) {
+      final model = _ScriptedModel(const [
+        ToolCall('draw', 'generate_image', '{"prompt":"山水"}'),
+        ToolCall('find', 'image_search', '{"queries":["树"]}'),
+      ]);
+      final snapshots = <SearchResults>[];
+      final search = _Search()
+        ..results = const SearchResults(
+          images: [
+            SearchImage(url: 'https://example.org/tree.png', description: '树'),
+          ],
+        );
+      await ChatEngine(
+        model,
+        const [],
+        drawing: _Painter(slow),
+        search: search,
+      ).generate(
+        settings: configured.copyWith(profiles: [painter]),
+        history: conversation,
+        cancellation: ChatCancellation(),
+        onText: (_) {},
+        onToolActivity: (_) {},
+        reservedImageOffset: 5,
+        onSearchResults: snapshots.add,
+      );
+      expect(snapshots.first.images, hasLength(1));
+      expect(snapshots.last.images, hasLength(2));
+      expect(snapshots.last.requestCount, 1);
+      final id = slow ? 7 : 6;
+      expect(snapshots.last.image(id)!.description, '山水');
+      expect(snapshots.last.image(13 - id)!.description, '树');
+      expect(
+        jsonDecode(
+          model.requests.last.where((m) => m.toolCallId == 'draw').single.text,
+        ),
+        {'id': id, 'description': '山水'},
+      );
+      expect(model.requests.first.first.text, contains('generate_image'));
+    }
+  });
+  test('画图已完成但首个文字片段未到时，停止保留生成图，重试停止恢复原回复', () async {
+    for (final retry in [false, true]) {
+      final store = _DrawingStore(
+        configured.copyWith(tavilyApiKey: '', profiles: [painter]),
+      );
+      if (retry) {
+        store.history = [
+          Conversation(
+            id: 'one',
+            messages: const [
+              ChatMessage(MessageRole.user, '画山'),
+              ChatMessage(MessageRole.assistant, '原回复'),
+            ],
+          ),
+        ];
+      }
+      final model = _ScriptedModel(const [
+        ToolCall('draw', 'generate_image', '{"prompt":"山"}'),
+      ]);
+      final chat = ChatController(
+        store,
+        ChatEngine(model, const [], drawing: const _Painter(false)),
+      );
+      addTearDown(chat.dispose);
+      await chat.load();
+      chat.addListener(() {
+        if (chat.searchResults != null && !chat.stopping) chat.stop();
+      });
+      if (retry) {
+        chat.select('one');
+        chat.retry();
+      } else {
+        expect(chat.send('画山'), isTrue);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(chat.generating, isFalse);
+      expect(model.requests, hasLength(1));
+      final last = chat.selected!.messages.last;
+      expect(last.text, retry ? '原回复' : '![生成图片](image://1)');
+      expect(last.interrupted, !retry);
+      expect(last.search?.requestCount, retry ? null : 0);
+    }
+  });
+
+  test('关闭工具后不向聊天模型提供画图能力', () async {
+    final model = _ScriptedModel([]);
+    await ChatEngine(model, const [], drawing: _Painter(false)).generate(
+      settings: const ApiSettings(model: 'demo'),
+      history: conversation,
+      cancellation: ChatCancellation(),
+      onText: (_) {},
+      onToolActivity: (_) {},
+    );
+    expect(model.names.single, isEmpty);
+    expect(model.requests.first.first.text, isNot(contains('generate_image')));
+  });
 
   test('多轮搜索分配新编号，旧回复的本地编号互不覆盖', () async {
     const a = SearchImage(url: 'https://example.org/a.png', description: '湖');
@@ -2027,4 +2136,34 @@ void _event(
     ),
     _ => throw ArgumentError(),
   };
+}
+
+class _Painter extends DrawingService {
+  const _Painter(this.slow);
+  final bool slow;
+  @override
+  Future<Drawing> generate(
+    ApiProfile profile,
+    String prompt,
+    ChatCancellation cancellation, {
+    String aspectRatio = '1:1',
+    String quality = 'auto',
+  }) async {
+    if (slow) await Future<void>.delayed(Duration.zero);
+    return Drawing(
+      id: '1234567890abcdef1234567890abcdef',
+      prompt: prompt,
+      model: profile.model,
+      createdAt: DateTime.utc(2026),
+      aspectRatio: aspectRatio,
+      quality: quality,
+    );
+  }
+}
+
+class _DrawingStore extends _ReceiptStore {
+  _DrawingStore(this.settings);
+  final ApiSettings settings;
+  @override
+  Future<ApiSettings> readSettings() async => settings;
 }

@@ -203,6 +203,7 @@ class ModelProvider {
     required this.models,
     required this.enabled,
     this.decisionModels = const {},
+    this.drawingModels = const {},
   });
 
   final String name;
@@ -212,9 +213,12 @@ class ModelProvider {
   final Map<String, ModelCapabilities> models;
   final bool enabled;
   final Set<String> decisionModels;
+  final Set<String> drawingModels;
 
-  Iterable<String> get chatModels =>
-      models.keys.where((model) => !decisionModels.contains(model));
+  Iterable<String> get chatModels => models.keys.where(
+    (model) =>
+        !decisionModels.contains(model) && !drawingModels.contains(model),
+  );
 
   ModelProvider withEnabled(bool value) => ModelProvider(
     name: name,
@@ -224,6 +228,7 @@ class ModelProvider {
     models: models,
     enabled: value,
     decisionModels: decisionModels,
+    drawingModels: drawingModels,
   );
 
   Iterable<ApiProfile> get profiles => models.entries.map(
@@ -237,6 +242,8 @@ class ModelProvider {
       enabled: enabled,
       kind: decisionModels.contains(entry.key)
           ? ModelKind.decision
+          : drawingModels.contains(entry.key)
+          ? ModelKind.drawing
           : ModelKind.chat,
     ),
   );
@@ -280,6 +287,10 @@ class ModelCatalog {
                 : item.capabilities,
         }),
         enabled: selected || first.enabled,
+        drawingModels: Set.unmodifiable([
+          for (final item in group)
+            if (item.kind == ModelKind.drawing) item.model,
+        ]),
         decisionModels: Set.unmodifiable([
           for (final item in group)
             if (item.kind == ModelKind.decision) item.model,
@@ -360,11 +371,16 @@ class ModelCatalog {
         if (p.extras.isNotEmpty) identity(p): p.extras,
     };
     final title = settings.titleProfile;
+    final drawing = settings.drawingProfile;
     return settings.copyWith(
       profiles: List.unmodifiable([
         for (final p in next.expand((provider) => provider.profiles))
           p.copyWith(
             extras: extras[identity(p)],
+            drawingTool:
+                p.canDraw &&
+                drawing != null &&
+                identity(p) == identity(drawing),
             titleModel:
                 p.canName && title != null && identity(p) == identity(title),
           ),

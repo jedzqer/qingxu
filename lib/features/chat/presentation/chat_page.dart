@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../decision/presentation/decision_page.dart';
+import '../../drawing/presentation/drawing_page.dart';
 import '../../settings_controls.dart';
 import '../application/chat_controller.dart';
 import '../application/attachment_policy.dart';
@@ -14,6 +15,7 @@ import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import 'api_settings_page.dart';
 import 'attachments.dart';
+import 'conversation_files.dart';
 import 'conversation_sidebar.dart';
 import 'import_history_dialog.dart';
 import 'motion_swap.dart';
@@ -71,6 +73,7 @@ class _ChatPageState extends State<ChatPage> {
   final _bodyKey = GlobalKey();
   bool get _drawerOpen => _scaffoldKey.currentState?.isDrawerOpen ?? false;
   double _dragDistance = 0;
+  bool _fromEdge = false;
   bool get _picking => _draft.picking;
   List<ChatAttachment> get _attachments => _draft.attachments;
 
@@ -400,11 +403,9 @@ class _ChatPageState extends State<ChatPage> {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
-  void _openDecision() {
+  void _openWorkspace(Widget page) {
     FocusScope.of(context).unfocus();
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => DecisionPage(chat: _chat)));
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
   Future<void> _rename(Conversation conversation) async {
@@ -553,7 +554,8 @@ class _ChatPageState extends State<ChatPage> {
                     chat: _chat,
                     onSelect: _select,
                     onSettings: _openSettings,
-                    onDecision: _openDecision,
+                    onDecision: () => _openWorkspace(DecisionPage(chat: _chat)),
+                    onDrawing: () => _openWorkspace(DrawingPage(chat: _chat)),
                     onAction: (conversation, action) {
                       switch (action) {
                         case 'rename':
@@ -609,6 +611,18 @@ class _ChatPageState extends State<ChatPage> {
     final conversation = _chat.selected;
     final loading = _chat.loading;
     final configured = _chat.settings.isConfigured;
+    final files = ConversationFiles.available(
+      conversation,
+      _chat.searchResults,
+    );
+    void openFiles() {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ConversationFiles(chat: _chat, id: conversation!.id),
+        ),
+      );
+    }
+
     return PopScope<void>(
       canPop: wide || !_drawerOpen,
       onPopInvokedWithResult: (didPop, _) {
@@ -671,6 +685,12 @@ class _ChatPageState extends State<ChatPage> {
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
+            if (files)
+              IconButton(
+                tooltip: '对话文件',
+                icon: const Icon(Icons.folder_open_rounded),
+                onPressed: openFiles,
+              ),
             Tooltip(
               message: '选择对话模型',
               child: ConstrainedBox(
@@ -716,13 +736,23 @@ class _ChatPageState extends State<ChatPage> {
                               dragStartBehavior: DragStartBehavior.down,
                               onHorizontalDragStart: wide
                                   ? null
-                                  : (_) => _dragDistance = 0,
+                                  : (details) {
+                                      _dragDistance = 0;
+                                      _fromEdge =
+                                          details.globalPosition.dx < 32;
+                                    },
                               onHorizontalDragUpdate: wide
                                   ? null
                                   : (details) {
                                       _dragDistance += details.delta.dx;
                                       if (_dragDistance >= 56 && !_drawerOpen) {
-                                        _scaffoldKey.currentState?.openDrawer();
+                                        _dragDistance = double.negativeInfinity;
+                                        if (files && !_fromEdge) {
+                                          openFiles();
+                                        } else {
+                                          _scaffoldKey.currentState
+                                              ?.openDrawer();
+                                        }
                                       }
                                     },
                               child: ThreadView(

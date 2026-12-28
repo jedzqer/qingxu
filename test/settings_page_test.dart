@@ -111,6 +111,48 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
+  testWidgets('独立添加画图模型，选择后才在对话中启用，切回对话类型后自动关闭工具', (tester) async {
+    final store = await mount(tester, width: 390);
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加画图模型'));
+    await tester.enterText(find.byType(TextFormField).last, 'art-test');
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.profiles.single.canDraw, isTrue);
+    expect(store.settings.hasChatModels, isFalse);
+    expect(store.settings.hasDecisionModels, isFalse);
+    expect(store.settings.isConfigured, isFalse);
+    expect(store.settings.drawingEnabled, isFalse);
+    await back(tester);
+    await tap(tester, find.text('对话画图工具'));
+    await tap(tester, find.text('art-test'));
+    expect(store.settings.drawingProfile?.model, 'art-test');
+    await tap(tester, find.text('对话画图工具'));
+    await tap(tester, find.text('关闭画图工具'));
+    expect(store.settings.drawingEnabled, isFalse);
+    await tap(tester, find.text('对话画图工具'));
+    await tap(tester, find.text('art-test'));
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('art-test'));
+    await tap(tester, find.byTooltip('添加模型'));
+    await tap(tester, find.text('art-test'));
+    await tap(tester, find.byType(DropdownButtonFormField<ModelKind>));
+    await tap(tester, find.text('对话模型').last);
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.model, 'art-test');
+    expect(store.settings.drawingEnabled, isFalse);
+    expect(store.settings.hasDrawingModels, isFalse);
+    await tap(tester, find.text('art-test'));
+    await tap(tester, find.byTooltip('添加模型'));
+    await tap(tester, find.text('art-test'));
+    await tap(tester, find.byType(DropdownButtonFormField<ModelKind>));
+    await tap(tester, find.text('画图模型').last);
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.hasChatModels, isFalse);
+    expect(store.settings.hasDrawingModels, isTrue);
+    expect(store.settings.isConfigured, isFalse);
+    expect(store.settings.drawingEnabled, isFalse);
+  });
+
   testWidgets('决策页无可用模型时可直接添加，保存后可切换', (tester) async {
     final store = await mount(tester);
     await tap(tester, find.text('模型设置'));

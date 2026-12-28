@@ -10,6 +10,7 @@ import 'features/chat/data/local_chat_store.dart';
 import 'features/chat/data/model_capabilities.dart';
 import 'features/chat/data/openai_chat_client.dart';
 import 'features/chat/data/tavily_search.dart';
+import 'features/drawing/drawing.dart';
 import 'features/sync/sync_controller.dart';
 
 void main() {
@@ -21,6 +22,7 @@ void main() {
       const OpenAiChatClient(),
       const [],
       search: const TavilySearchClient(),
+      drawing: const DrawingService(),
     ),
     listModels: fetchProviderModels,
     listDecisionModels: fetchOpenRouterDecisionModels,

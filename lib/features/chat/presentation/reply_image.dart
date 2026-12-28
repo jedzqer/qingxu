@@ -7,7 +7,7 @@ import '../domain/reply_content.dart';
 import '../domain/web_search.dart';
 import 'search_results.dart';
 
-// Resolve references against local search results only. Never hand a model-supplied
+// Resolve references against the conversation only. Never hand a model-supplied
 // destination to an image provider, even if it looks like a valid web URL.
 class ReplyImages extends MarkdownElementBuilder {
   ReplyImages(
@@ -31,7 +31,7 @@ class ReplyImages extends MarkdownElementBuilder {
   int? resolve(String? source) {
     final id = replyImageId(source);
     final image = id == null ? null : _owner(id)?.image(id);
-    return image != null && isSafeSearchUrl(image.url) ? id : null;
+    return image != null && image.isDisplayable ? id : null;
   }
 
   Widget figure(int id, String alt, {FigureLayout layout = FigureLayout.body}) {

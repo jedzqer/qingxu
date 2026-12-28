@@ -6,13 +6,15 @@ class _ProviderEditor extends StatefulWidget {
     required this.catalog,
     this.provider,
     this.preset,
-    this.addDecision = false,
+    this.addKind = ModelKind.chat,
   });
   final ChatController chat;
   final ModelCatalog catalog;
   final ModelProvider? provider;
   final ProviderPreset? preset;
-  final bool addDecision;
+  final ModelKind addKind;
+  bool get addDecision => addKind == ModelKind.decision;
+  bool get addDrawing => addKind == ModelKind.drawing;
 
   @override
   State<_ProviderEditor> createState() => _ProviderEditorState();
@@ -46,6 +48,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   };
   late final _capabilities = {..._initialModels};
   late final _decisionModels = {..._initialDecisionModels};
+  late final _drawingModels = <String>{...?_original?.drawingModels};
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format =
@@ -72,6 +75,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       return true;
     }
     if (!setEquals(_decisionModels, _initialDecisionModels)) return true;
+    if (!setEquals(
+      _drawingModels,
+      _original?.drawingModels ?? const <String>{},
+    )) {
+      return true;
+    }
     if (_capabilities.length != _initialModels.length) return true;
     final ids = _initialModels.keys.iterator;
     for (final entry in _capabilities.entries) {
@@ -158,6 +167,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       ..._pending.where((id) => !_capabilities.containsKey(id)),
   };
 
+  Set<String> get _savedDrawingModels => {
+    ..._drawingModels,
+    if (widget.addDrawing)
+      ..._pending.where((id) => !_capabilities.containsKey(id)),
+  };
+
   String? _validateModels(String? _) {
     final ids = _pending;
     if (ids.isEmpty && _capabilities.isEmpty) return '请输入模型 ID 或从列表中添加模型。';
@@ -189,6 +204,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
           }
         }
         _decisionModels.addAll(fresh);
+      } else if (widget.addDrawing) {
+        _drawingModels.addAll(fresh);
       }
       _editingModel = fresh.firstOrNull ?? additions.keys.firstOrNull;
       _error = null;
@@ -260,7 +277,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final suggestions = <String, List<CapabilityCandidate>>{};
     late final index = CapabilitySuggestions(catalog);
     for (final id in _capabilities.keys) {
-      if (_decisionModels.contains(id)) continue;
+      if (_decisionModels.contains(id) || _drawingModels.contains(id)) continue;
       final exact = catalog.lookup(id, provider: preset?.id);
       if (exact != null) {
         matches[id] = exact;
@@ -383,6 +400,22 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     }
     final url = _url.text.trim();
     final decisionModels = _savedDecisionModels;
+    final drawingModels = _savedDrawingModels;
+    if (drawingModels.isNotEmpty && !ApiProfile.supportsDrawing(_format, url)) {
+      setState(
+        () => _error =
+            '画图需要使用 OpenRouter 或兼容 OpenAI 图片生成接口的服务，请选择 OpenAI 协议并检查地址。',
+      );
+      await Scrollable.ensureVisible(
+        _addressField.currentContext!,
+        alignment: .35,
+      );
+      return;
+    }
+    if (widget.addDrawing && drawingModels.isEmpty) {
+      setState(() => _error = '请添加画图模型，或点开已有模型将类型切换为画图模型。');
+      return;
+    }
     if (decisionModels.isNotEmpty && !ApiProfile.isOpenRouterEndpoint(url)) {
       setState(() => _error = '决策模型需要使用 OpenRouter 的 HTTPS 服务地址。');
       await Scrollable.ensureVisible(
@@ -403,6 +436,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       apiKey: _key.text.trim(),
       enabled: _enabled,
       decisionModels: Set.unmodifiable(decisionModels),
+      drawingModels: Set.unmodifiable(drawingModels),
     );
     // The active model in legacy settings has no provider ID. Keep its
     // combination of endpoint, protocol, credential and model unambiguous.
@@ -443,7 +477,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   String? _validateKey(String? value) {
     final key = (value ?? '').trim();
     if (key.isEmpty) {
-      return _savedDecisionModels.isEmpty ? null : '请输入 OpenRouter API Key。';
+      if (_savedDecisionModels.isNotEmpty ||
+          (_savedDrawingModels.isNotEmpty &&
+              ApiProfile.isOpenRouterEndpoint(_url.text.trim()))) {
+        return '请输入 OpenRouter API Key。';
+      }
+      return null;
     }
     if (key == widget.chat.settings.tavilyApiKey) {
       return '这是 Tavily 搜索密钥，请填写模型服务的密钥。';
@@ -489,6 +528,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final capabilities = _capabilities[model]!;
     final expanded = _editingModel == model;
     final decision = _decisionModels.contains(model);
+    final drawing = _drawingModels.contains(model);
+    final kind = drawing
+        ? ModelKind.drawing
+        : decision
+        ? ModelKind.decision
+        : ModelKind.chat;
     void setCapabilities(ModelCapabilities value) =>
         setState(() => _capabilities[model] = value);
     final theme = Theme.of(context);
@@ -519,7 +564,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                         ),
                         if (!expanded)
                           Text(
-                            decision
+                            drawing
+                                ? ModelKind.drawing.label
+                                : decision
                                 ? decisionImageInputLabel(
                                     capabilities.decisionImageInput,
                                   )
@@ -529,7 +576,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                       ],
                     ),
                   ),
-                  if (!expanded && !decision) _CapabilityIcons(capabilities),
+                  if (!expanded && kind == ModelKind.chat)
+                    _CapabilityIcons(capabilities),
                   Icon(
                     expanded
                         ? Icons.expand_less_rounded
@@ -544,6 +592,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                     onPressed: () => setState(() {
                       _capabilities.remove(model);
                       _decisionModels.remove(model);
+                      _drawingModels.remove(model);
                       if (expanded) _editingModel = null;
                     }),
                   ),
@@ -559,10 +608,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                 children: [
                   const SizedBox(height: 8),
                   DropdownButtonFormField<ModelKind>(
-                    key: ValueKey((model, decision)),
-                    initialValue: decision
-                        ? ModelKind.decision
-                        : ModelKind.chat,
+                    key: ValueKey((model, kind)),
+                    initialValue: kind,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: '模型类型'),
                     items: [
@@ -572,15 +619,21 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                     onChanged: _saving
                         ? null
                         : (kind) => setState(() {
+                            _drawingModels.remove(model);
+                            _decisionModels.remove(model);
                             if (kind == ModelKind.decision) {
                               _decisionModels.add(model);
-                            } else {
-                              _decisionModels.remove(model);
                             }
+                            if (kind == ModelKind.drawing) {
+                              _drawingModels.add(model);
+                            }
+                            _error = null;
                           }),
                   ),
                   const SizedBox(height: 8),
-                  if (decision) ...[
+                  if (drawing) ...[
+                    const Text('在画图页使用。可在设置中允许对话模型调用此模型画图。'),
+                  ] else if (decision) ...[
                     Text(
                       decisionImageInputLabel(capabilities.decisionImageInput),
                     ),
@@ -691,7 +744,11 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Text('连接设置', style: theme.textTheme.titleMedium),
-      if (_original == null)
+      if (widget.addDrawing)
+        const Text(
+          '支持 OpenRouter 和兼容 OpenAI /images/generations 接口的服务。请选择 OpenAI 协议并填写基础地址。',
+        )
+      else if (_original == null)
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -706,6 +763,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                       ..clear()
                       ..['mock'] = const ModelCapabilities();
                     _decisionModels.clear();
+                    _drawingModels.clear();
                     _editingModel = 'mock';
                     _key.clear();
                     setState(() {
@@ -790,7 +848,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       ),
       const SizedBox(height: 12),
       Text(
-        '获取列表和聊天时会使用此地址与密钥。远程服务请使用 HTTPS。',
+        '获取列表和调用模型时会使用此地址与密钥。远程服务请使用 HTTPS。',
         style: theme.textTheme.bodySmall,
       ),
       const SizedBox(height: 12),
@@ -821,7 +879,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
               icon: const Icon(Icons.cloud_download_outlined, size: 18),
               label: const Text('获取模型列表'),
             ),
-          if (widget.chat.listDecisionModels case final load?)
+          if (widget.chat.listDecisionModels case final load?
+              when !widget.addDrawing)
             ValueListenableBuilder(
               valueListenable: _url,
               builder: (context, value, _) =>
@@ -849,7 +908,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         decoration: InputDecoration(
           labelText: '模型名称',
           hintText: '输入模型 ID',
-          helperText: '可批量粘贴，用换行或逗号分隔。',
+          helperText: widget.addDrawing
+              ? '新模型将作为画图模型添加。可用换行或逗号分隔。'
+              : '可批量粘贴，用换行或逗号分隔。',
           helperMaxLines: 2,
           errorMaxLines: 2,
           suffixIcon: IconButton(
@@ -862,7 +923,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       const SizedBox(height: 14),
       if (_capabilities.isNotEmpty)
         Text('点开模型，设置模型类型与能力。', style: theme.textTheme.bodySmall),
-      if (_capabilities.length > _decisionModels.length &&
+      if (_capabilities.length >
+              _decisionModels.length + _drawingModels.length &&
           widget.chat.loadCapabilities != null)
         ValueListenableBuilder(
           valueListenable: _url,
@@ -912,7 +974,15 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final theme = Theme.of(context);
     final ids = _capabilities.keys.toList();
     return Scaffold(
-      appBar: AppBar(title: Text(_original == null ? '添加供应商' : '编辑供应商')),
+      appBar: AppBar(
+        title: Text(
+          widget.addDrawing
+              ? '添加画图模型'
+              : _original == null
+              ? '添加供应商'
+              : '编辑供应商',
+        ),
+      ),
       bottomNavigationBar: SettingsSaveBar(
         onSave: _save,
         saving: _saving,

@@ -23,6 +23,8 @@ import 'package:qingxu/features/chat/presentation/streaming_markdown.dart';
 import 'package:qingxu/features/chat/presentation/streaming_text.dart';
 import 'package:qingxu/features/decision/domain/decision.dart';
 import 'package:qingxu/features/decision/presentation/decision_page.dart';
+import 'package:qingxu/features/drawing/drawing.dart';
+import 'package:qingxu/features/drawing/presentation/drawing_history_page.dart';
 import 'package:qingxu/features/sync/sync_config.dart';
 import 'package:qingxu/features/sync/sync_controller.dart';
 import 'package:qingxu/previews/chat_preview.dart';
@@ -34,6 +36,7 @@ void main() {
     List<Conversation> history = const [],
     ChatPreferences preferences = const ChatPreferences(),
     ModelClient model = const OpenAiChatClient(),
+    DrawingService? drawing,
     SyncController? sync,
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -46,7 +49,11 @@ void main() {
         model: 'mock',
         preferences: preferences,
       );
-    final chat = ChatController(store, ChatEngine(model, const []), sync: sync);
+    final chat = ChatController(
+      store,
+      ChatEngine(model, const [], drawing: drawing),
+      sync: sync,
+    );
     addTearDown(chat.dispose);
     await chat.load();
     await tester.pumpWidget(QingxuApp(chat: chat));
@@ -264,6 +271,25 @@ void main() {
   });
 
   for (final width in [390.0, 960.0]) {
+    testWidgets('画图模型入口在窄屏与宽屏均可用 $width', (tester) async {
+      await mount(tester, width: width);
+      if (width < 800) {
+        await tester.tap(find.byTooltip('打开侧边栏'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.widgetWithText(ListTile, '画图模型'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('画图历史'), findsOneWidget);
+      expect(find.text('添加画图模型'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('画图历史'), findsNothing);
+      expect(
+        find.byType(ConversationSidebar),
+        width < 800 ? findsNothing : findsOneWidget,
+      );
+    });
+
     testWidgets('决策入口和新建对话图标在窄屏与宽屏均可用 $width', (tester) async {
       await mount(tester, width: width);
       if (width < 800) {
@@ -288,6 +314,94 @@ void main() {
       expect(create, width < 800 ? findsNothing : findsOneWidget);
     });
   }
+
+  testWidgets('画图模型可切换供应商、调整参数、查看和复用历史并删除图片', (tester) async {
+    final service = _TestDrawingService();
+    final (chat, _) = await mount(tester, width: 320, drawing: service);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        profiles: const [
+          ApiProfile(
+            name: '路由',
+            model: 'router/image',
+            apiKey: 'fixture',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            kind: ModelKind.drawing,
+          ),
+          ApiProfile(
+            name: '兼容',
+            model: 'custom-image',
+            apiKey: '',
+            baseUrl: 'https://images.invalid/v1',
+            kind: ModelKind.drawing,
+          ),
+        ],
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('打开侧边栏'));
+    await tap(find.widgetWithText(ListTile, '画图模型'));
+    expect(find.text('画质'), findsNothing);
+    await tap(find.text('router/image'));
+    await tap(find.text('custom-image'));
+    await tap(find.text('横向 3:2'));
+    await tap(find.text('高'));
+    await tester.enterText(find.byType(TextField), ' 夕阳下的灯塔 ');
+    await tester.pumpAndSettle();
+    await tap(find.text('生成图片'));
+    final drawing = service.records.single;
+    expect(drawing.prompt, '夕阳下的灯塔');
+    expect(drawing.model, 'custom-image');
+    expect(drawing.aspectRatio, '3:2');
+    expect(drawing.quality, 'high');
+    await tester.enterText(find.byType(TextField), '海面');
+    await tap(find.byTooltip('画图历史'));
+    await tap(find.byType(DrawingPreview));
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.text('夕阳下的灯塔'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap(find.text('复用提示词'));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      drawing.prompt,
+    );
+    service.pause = true;
+    final prompt = find.byType(TextField);
+    await tester.showKeyboard(prompt);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '灯ta',
+        composing: TextRange(start: 1, end: 3),
+        selection: TextSelection.collapsed(offset: 3),
+      ),
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.text('停止生成'), findsNothing);
+    await tester.enterText(prompt, '灯塔');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    await tap(find.text('停止生成'));
+    expect(service.records, hasLength(1));
+    expect(find.byType(DrawingPreview), findsOneWidget);
+    await tap(find.byTooltip('画图历史'));
+    await tap(find.byTooltip('删除图片'));
+    expect(service.records, hasLength(1));
+    await tap(find.text('删除'));
+    expect(find.text('暂无画图记录'), findsOneWidget);
+    expect(service.records, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(DrawingPreview), findsNothing);
+  });
 
   testWidgets('决策模型选择列表显示各模型的图片输入能力', (tester) async {
     final (chat, _) = await mount(tester, width: 320);
@@ -498,6 +612,56 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
   }
+
+  testWidgets('有附件时右滑进入对话文件，可按来源筛选并查看旧版本图片', (tester) async {
+    final (chat, _) = await mount(
+      tester,
+      history: [
+        Conversation(
+          id: 'files',
+          messages: [
+            const ChatMessage(
+              MessageRole.user,
+              '请配图',
+              attachments: [
+                ChatAttachment(name: '说明.txt', mimeType: 'text/plain'),
+              ],
+            ),
+            ChatMessage.fromVersions(const [
+              ChatMessage(
+                MessageRole.assistant,
+                '旧版',
+                search: SearchResults(
+                  images: [
+                    SearchImage(
+                      url: 'https://example.org/a.png',
+                      description: '图例',
+                    ),
+                  ],
+                ),
+              ),
+              ChatMessage(MessageRole.assistant, '新版'),
+            ], 1),
+          ],
+        ),
+      ],
+    );
+    chat.select('files');
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(120, 360), const Offset(180, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('对话文件'), findsOneWidget);
+    expect(find.text('说明.txt'), findsOneWidget);
+    expect(find.text('图例'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, '搜索图片'));
+    await tester.pumpAndSettle();
+    expect(find.text('说明.txt'), findsNothing);
+    expect(find.text('图例'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(chat.selectedId, 'files');
+    expect(find.byTooltip('对话文件'), findsOneWidget);
+  });
 
   testWidgets('聊天区右滑打开抽屉，系统返回和鼠标侧键只切换覆盖层', (tester) async {
     await mount(tester);
@@ -3521,6 +3685,45 @@ class _TestDecisionStore implements DecisionStore {
 
   @override
   Future<void> clear() async => records.clear();
+}
+
+class _TestDrawingService implements DrawingService {
+  final records = <Drawing>[];
+  bool pause = false;
+
+  @override
+  Future<Drawing> generate(
+    ApiProfile profile,
+    String prompt,
+    ChatCancellation cancellation, {
+    String aspectRatio = '1:1',
+    String quality = 'auto',
+  }) async {
+    if (pause) await cancellation.whenStopped;
+    cancellation.check();
+    final record = Drawing(
+      id: 'test',
+      prompt: prompt,
+      createdAt: DateTime(2026),
+      model: profile.model,
+      aspectRatio: aspectRatio,
+      quality: quality,
+    );
+    records.add(record);
+    return record;
+  }
+
+  @override
+  Future<List<Drawing>> history() async => List.of(records);
+
+  @override
+  Future<Uint8List> read(String id) async => base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  );
+
+  @override
+  Future<void> delete(String id) async =>
+      records.removeWhere((drawing) => drawing.id == id);
 }
 
 class _TestDecisionClient implements DecisionClient {

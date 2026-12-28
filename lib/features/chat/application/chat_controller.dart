@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../drawing/drawing.dart';
 import '../../sync/sync_controller.dart';
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
@@ -40,6 +41,7 @@ class ChatController extends ChangeNotifier {
   );
   Stream<Map<String, String>> get branchChanges => _branchChanges.stream;
   final ChatEngine _engine;
+  DrawingService? get drawing => _engine.drawing;
   final _rounds = <Map<String, int>>[];
   Map<String, Object?> get replyExtras =>
       _rounds.isEmpty ? const {} : {'toolRounds': List.unmodifiable(_rounds)};
@@ -84,6 +86,7 @@ class ChatController extends ChangeNotifier {
       !_settings.onboardingCompleted &&
       _conversations.isEmpty &&
       !_settings.hasDecisionModels &&
+      !_settings.hasDrawingModels &&
       !_settings.isConfigured;
   bool get busy => loading || loadFailed || _writing || _request != null;
   bool get generating => _request != null;
@@ -239,6 +242,7 @@ class ChatController extends ChangeNotifier {
     try {
       if (settings.isConfigured ||
           settings.hasDecisionModels ||
+          settings.hasDrawingModels ||
           _settings.onboardingCompleted) {
         settings = settings.copyWith(onboardingCompleted: true);
       }
@@ -618,7 +622,6 @@ class ChatController extends ChangeNotifier {
           _notify();
         },
         onSearchResults: (results) {
-          _searching = false;
           _searchResults = results;
           if (_settings.canSearchImages &&
               _settings.autoLoadSearchImages &&
@@ -657,7 +660,16 @@ class ChatController extends ChangeNotifier {
     } catch (_) {
       if (!request.isStopped) _errors[id] = '未能完成请求，请检查本地存储后重试。';
     } finally {
-      final text = _reply.toString();
+      // A drawing may have completed before the first text token arrived.
+      var text = _reply.toString();
+      final results = _searchResults;
+      if (text.trim().isEmpty && results != null) {
+        text = [
+          for (final (i, image) in results.images.indexed)
+            if (image.drawingId != null)
+              '![生成图片](image://${results.imageOffset + i + 1})',
+        ].join('\n\n');
+      }
       _reply.clear();
       _partialTurn = null;
       if (request.isStopped || _errors.containsKey(id) || text.trim().isEmpty) {

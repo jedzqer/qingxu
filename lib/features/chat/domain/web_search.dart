@@ -49,6 +49,11 @@ class SearchImage {
 
   final String url;
   final String description;
+
+  // Local images use opaque identifiers. Never interpret a reference as a path.
+  static final _drawing = RegExp(r'^drawing://([a-f0-9]{32})$');
+  String? get drawingId => _drawing.firstMatch(url)?[1];
+  bool get isDisplayable => drawingId != null || isSafeSearchUrl(url);
 }
 
 bool isSafeSearchUrl(String url) {

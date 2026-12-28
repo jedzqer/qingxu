@@ -70,26 +70,29 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _chooseTitleModel() async {
+  Future<void> _chooseAuxiliaryModel({required bool drawing}) async {
     final settings = widget.chat.settings;
-    final profiles = settings.profiles;
-    final selected = settings.titleProfile;
+    final selected = drawing ? settings.drawingProfile : settings.titleProfile;
     final result = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('自动命名标题模型'),
+        title: Text(drawing ? '对话画图工具' : '自动命名标题模型'),
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
-            child: Text('首轮回复成功后，将首条问题的文字发送给所选模型生成标题，可能产生额外费用。不发送附件和回复。'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(
+              drawing
+                  ? '选择模型后，对话模型可自动将画图提示词发送给该服务，可能产生额外费用。'
+                  : '首轮回复成功后，将首条问题的文字发送给所选模型生成标题，可能产生额外费用。不发送附件和回复。',
+            ),
           ),
           ListTile(
-            title: const Text('直接使用用户问题'),
+            title: Text(drawing ? '关闭画图工具' : '直接使用用户问题'),
             trailing: selected == null ? const Icon(Icons.check) : null,
             onTap: () => Navigator.pop(context, -1),
           ),
-          for (final (index, profile) in profiles.indexed)
-            if (profile.canName)
+          for (final (index, profile) in settings.profiles.indexed)
+            if (drawing ? profile.canDraw : profile.canName)
               ListTile(
                 title: Text(profile.model),
                 subtitle: Text(
@@ -98,19 +101,38 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: profile == selected ? const Icon(Icons.check) : null,
                 onTap: () => Navigator.pop(context, index),
               ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 12, 24, 8),
-            child: Text('可在「模型设置」中添加并启用聊天模型。'),
-          ),
+          if (drawing)
+            ListTile(
+              leading: const Icon(Icons.add_rounded),
+              title: const Text('添加画图模型'),
+              onTap: () => Navigator.pop(context, -2),
+            )
+          else
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 12, 24, 8),
+              child: Text('可在「模型设置」中添加并启用聊天模型。'),
+            ),
         ],
       ),
     );
     if (!mounted || result == null || widget.chat.settings != settings) return;
+    if (result == -2) {
+      await addDrawingModel(context, widget.chat);
+      if (!mounted) return;
+      setState(() {});
+      if (widget.chat.settings != settings &&
+          widget.chat.settings.hasDrawingModels) {
+        await _chooseAuxiliaryModel(drawing: true);
+      }
+      return;
+    }
     await _saveSettings(
       settings.copyWith(
         profiles: List.unmodifiable([
-          for (final (index, p) in profiles.indexed)
-            p.copyWith(titleModel: index == result),
+          for (final (index, p) in settings.profiles.indexed)
+            drawing
+                ? p.copyWith(drawingTool: index == result)
+                : p.copyWith(titleModel: index == result),
         ]),
       ),
     );
@@ -196,6 +218,17 @@ class _SettingsPageState extends State<SettingsPage> {
                         color: scheme.secondaryContainer,
                       ),
                       SearchSettingsCard(chat: widget.chat),
+                      _card(
+                        ListTile(
+                          leading: const Icon(Icons.palette_outlined),
+                          title: const Text('对话画图工具'),
+                          subtitle: Text(
+                            settings.drawingProfile?.model ?? '已关闭，选择画图模型后启用',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => _chooseAuxiliaryModel(drawing: true),
+                        ),
+                      ),
                       if (widget.chat.sync case final sync?)
                         _card(
                           ListenableBuilder(
@@ -499,7 +532,7 @@ class _SettingsPageState extends State<SettingsPage> {
           null => '直接使用用户问题',
         }),
         trailing: const Icon(Icons.chevron_right),
-        onTap: _chooseTitleModel,
+        onTap: () => _chooseAuxiliaryModel(drawing: false),
       ),
       SwitchListTile(
         title: const Text('Enter 发送'),

@@ -1,12 +1,17 @@
 part of 'chat_engine.dart';
 
-String _systemPrompt(ChatPreferences preferences, String? search) => [
+String _systemPrompt(
+  ChatPreferences preferences,
+  String? search,
+  bool drawing,
+) => [
   preferences.persona,
   _formatPrompt,
   _componentPrompt,
   _htmlPrompt,
   if (preferences.renderHtmlCards) _htmlCardPrompt,
   ?search,
+  if (drawing) '【画图】仅在用户要求生成图片时调用 generate_image，每张图一次。提示词只包含必要的画面描述，勿发送隐私或附件。成功后用返回的 id 在相关段落间单独插入 ![简短图注](image://编号)，与搜索图片共用编号。不要编造编号或输出实际地址。',
 ].join('\n\n');
 
 const _formatPrompt = '''

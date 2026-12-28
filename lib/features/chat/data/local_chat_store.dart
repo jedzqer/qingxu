@@ -73,6 +73,7 @@ class LocalChatStore implements ChatStore {
               'apiKey',
               'enabled',
               'titleModel',
+              'drawingTool',
               'toolsEnabled',
               'capabilities',
             }),
@@ -82,6 +83,7 @@ class LocalChatStore implements ChatStore {
             apiKey: profile['apiKey'] as String,
             enabled: profile['enabled'] != false,
             titleModel: profile['titleModel'] == true,
+            drawingTool: profile['drawingTool'] == true,
             capabilities: _readCapabilities(profile),
             format: _format(profile['format']),
             kind: profile['kind'] == null
@@ -121,6 +123,7 @@ class LocalChatStore implements ChatStore {
             'apiKey': profile.apiKey,
             'enabled': profile.enabled,
             if (profile.titleModel) 'titleModel': true,
+            if (profile.drawingTool) 'drawingTool': true,
             if (!profile.capabilities.legacy)
               'capabilities': _encodeCapabilities(profile.capabilities),
             'format': profile.format.name,

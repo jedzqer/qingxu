@@ -86,14 +86,14 @@ class _SearchBatch {
     this.client,
     this.key,
     this.excerpt,
-    this.imageOffset,
+    this.nextOffset,
     this.onActivity,
     this.onResults,
   );
   final WebSearchClient client;
   final String key;
   final int excerpt;
-  final int imageOffset;
+  final int Function() nextOffset;
   final void Function(bool)? onActivity;
   final void Function(SearchResults)? onResults;
   final _web = <String>{};
@@ -155,6 +155,7 @@ class _SearchBatch {
       );
       cancellation.check();
       if (responses.every((r) => r == null)) throw failure!;
+      final imageOffset = nextOffset();
       final sources = <String, SearchSource>{};
       final images = <String, SearchImage>{};
       for (final (i, query) in _queries.indexed) {

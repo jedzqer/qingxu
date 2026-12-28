@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../drawing/drawing.dart';
 import '../domain/chat_models.dart';
 import '../domain/model_client.dart';
 import '../domain/reply_content.dart';
@@ -13,6 +14,7 @@ import 'message_time.dart';
 
 part 'chat_prompts.dart';
 part 'search_tools.dart';
+part 'drawing_tool.dart';
 
 final _continueReply = RegExp(
   r'^(?:(?:请|麻烦你?)?(?:继续|接着|续写|接上文|接着上文)(?:写|说|讲|回答|输出|生成|往下写|下去|吧|一下)?|continue|go on)[\s。！!，,.…]*$',
@@ -35,11 +37,16 @@ abstract interface class ChatTool {
 }
 
 class ChatEngine {
-  ChatEngine(this._client, Iterable<ChatTool> tools, {this._search})
-    : _tools = {for (final tool in tools) tool.definition.name: tool};
+  ChatEngine(
+    this._client,
+    Iterable<ChatTool> tools, {
+    this._search,
+    this.drawing,
+  }) : _tools = {for (final tool in tools) tool.definition.name: tool};
 
   final ModelClient _client;
   final WebSearchClient? _search;
+  final DrawingService? drawing;
   final Map<String, ChatTool> _tools;
   static const _toolCallLimit = 8;
   static const _toolRoundLimit = 4;
@@ -124,15 +131,20 @@ class ChatEngine {
     final index = ConversationImages(history);
     final start = _firstTurn(history, settings.preferences.contextTurns);
     String? searchInstructions;
+    final imageOffset = reservedImageOffset > index.offset
+        ? reservedImageOffset
+        : index.offset;
+    final pictures = _ReplyPictures(imageOffset, onSearchResults);
+    final profile = settings.drawingProfile;
+    if (profile != null && drawing != null && !settings.isOffline) {
+      active['generate_image'] = _DrawingTool(drawing!, profile, pictures);
+    }
     if (shouldSearch(settings, history.lastOrNull)) {
       final error = settings.validateTavilyKey(settings.tavilyApiKey);
       if (error != null) throw ChatException(error);
       final search = _search;
       if (search == null) throw const ChatException('联网搜索不可用，请关闭联网搜索后重试。');
       final images = settings.canSearchImages;
-      final imageOffset = reservedImageOffset > index.offset
-          ? reservedImageOffset
-          : index.offset;
       final limits = settings.capabilities;
       final window = limits.maxInputTokens ?? limits.contextLength;
       final excerpt = window == null ? 1200 : (window ~/ 48).clamp(40, 1200);
@@ -140,11 +152,11 @@ class ChatEngine {
         search,
         settings.tavilyApiKey,
         excerpt,
-        imageOffset,
+        () => pictures.offset,
         onSearchActivity,
         (results) {
           searches = results.requestCount;
-          onSearchResults?.call(results);
+          pictures.add(results);
         },
       );
       active['web_search'] = _SearchTool(
@@ -187,7 +199,7 @@ class ChatEngine {
         continue;
       }
       final image = item.owner.image(id)!;
-      if (!isSafeSearchUrl(image.url)) continue;
+      if (!image.isDisplayable) continue;
       if (item.owner.imageOffset != reply.search!.imageOffset) {
         legacy.add(item.index);
       }
@@ -196,7 +208,11 @@ class ChatEngine {
     final messages = [
       ModelMessage(
         MessageRole.system,
-        _systemPrompt(preferences, searchInstructions),
+        _systemPrompt(
+          preferences,
+          searchInstructions,
+          active['generate_image'] is _DrawingTool,
+        ),
         promptCacheKey: conversationId == null
             ? null
             : sha256.convert(utf8.encode(conversationId)).toString(),
@@ -391,7 +407,7 @@ class ChatEngine {
         final results = await Future.wait([
           for (final call in reply.toolCalls)
             _execute(active[call.name]!, call, cancellation),
-        ], eagerError: true);
+        ]);
         cancellation.check();
         final otherCalls = reply.toolCalls.where((call) {
           final tool = active[call.name];
@@ -446,7 +462,7 @@ class ChatEngine {
       // The search client already owns its timeout and closes its sockets.
       // An outer timer could advance the model before its results arrive.
       final result = await Future.any([
-        tool is _SearchTool
+        tool is _SearchTool || tool is _DrawingTool
             ? pending
             : pending.timeout(const Duration(seconds: 30)),
         cancellation.whenStopped.then((_) => throw const RequestStopped()),
@@ -457,7 +473,7 @@ class ChatEngine {
     } on RequestStopped {
       rethrow;
     } on ChatException {
-      if (tool is _SearchTool) rethrow;
+      if (tool is _SearchTool || tool is _DrawingTool) rethrow;
       return '{"error":"Tool failed"}';
     } on FormatException {
       return '{"error":"Invalid tool arguments"}';

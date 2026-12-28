@@ -14,6 +14,7 @@ class ConversationSidebar extends StatefulWidget {
     required this.onAction,
     required this.onSettings,
     required this.onDecision,
+    required this.onDrawing,
     required this.dismissOnSelect,
   });
 
@@ -22,6 +23,7 @@ class ConversationSidebar extends StatefulWidget {
   final ValueChanged<String?> onSelect;
   final VoidCallback onSettings;
   final VoidCallback onDecision;
+  final VoidCallback onDrawing;
   final bool dismissOnSelect;
 
   @override
@@ -92,6 +94,24 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
     if (widget.dismissOnSelect) Navigator.pop(context);
   }
 
+  Widget _shortcut(
+    IconData icon,
+    String title,
+    String subtitle,
+    VoidCallback open,
+  ) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    leading: Icon(icon, size: 22),
+    title: Text(title),
+    subtitle: Text(subtitle),
+    trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+    onTap: () {
+      if (widget.dismissOnSelect) Navigator.pop(context);
+      open();
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -123,26 +143,17 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _Brand(canDismiss: widget.dismissOnSelect),
-                            ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              leading: const Icon(Icons.rule_rounded, size: 22),
-                              title: const Text('决策模型'),
-                              subtitle: const Text('比较选项，查看概率与评分'),
-                              trailing: const Icon(
-                                Icons.chevron_right_rounded,
-                                size: 20,
-                              ),
-                              onTap: () {
-                                if (widget.dismissOnSelect) {
-                                  Navigator.pop(context);
-                                }
-                                widget.onDecision();
-                              },
+                            _shortcut(
+                              Icons.rule_rounded,
+                              '决策模型',
+                              '比较选项，查看概率与评分',
+                              widget.onDecision,
+                            ),
+                            _shortcut(
+                              Icons.palette_outlined,
+                              '画图模型',
+                              '输入提示词，生成图片',
+                              widget.onDrawing,
                             ),
                           ],
                         ),
