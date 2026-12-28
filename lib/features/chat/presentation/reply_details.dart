@@ -47,7 +47,7 @@ class ReplyDetails extends StatelessWidget {
     }
     if (rows.isEmpty) return const SizedBox.shrink();
     return _Disclosure(
-      '生成详情',
+      '查看步骤',
       () => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -348,7 +348,7 @@ class _SearchFigureState extends State<SearchFigure> {
       widget.caption.isEmpty ? '相关图片 ${widget.id}' : widget.caption;
 
   _FigureImage? _loading;
-  ImageProvider? _preview;
+  MemoryImage? _preview;
   bool _failed = false;
 
   ResizeImage _resize(MemoryImage image) => ResizeImage(
@@ -367,7 +367,7 @@ class _SearchFigureState extends State<SearchFigure> {
     final entry = _cache.requests[url];
     final cached = _cache.read(url) ?? entry?.cached?.target;
     if (cached != null) {
-      _preview = _resize(cached);
+      _preview = cached;
     } else if (image.drawingId != null || (entry?.loading ?? widget.autoLoad)) {
       _load(image);
     }
@@ -394,7 +394,7 @@ class _SearchFigureState extends State<SearchFigure> {
       if (!_failed) {
         entry.cached = WeakReference(image);
         _cache.save(url, image);
-        _preview = provider;
+        _preview = image;
       }
     } catch (_) {
       _failed = true;
@@ -436,6 +436,7 @@ class _SearchFigureState extends State<SearchFigure> {
         ? () => showImageViewer(
             context,
             image: preview,
+            displayImage: _resize(preview),
             generated: generated,
             description: source.description.trim().isEmpty
                 ? caption
@@ -459,7 +460,7 @@ class _SearchFigureState extends State<SearchFigure> {
     Widget child = preview == null
         ? Center(child: icon)
         : Image(
-            image: preview,
+            image: _resize(preview),
             fit: compact ? BoxFit.cover : BoxFit.contain,
             semanticLabel: caption,
           );

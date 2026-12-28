@@ -38,7 +38,7 @@ void main() {
     }
 
     expect(find.text('思考 1'), findsNothing);
-    await tap('生成详情');
+    await tap('查看步骤');
     expect(find.text('思考 2 次 · 工具调用 1 次'), findsOneWidget);
     expect(find.text('准备查询'), findsNothing);
     await tap('思考 1');
@@ -46,7 +46,7 @@ void main() {
     expect(find.text('整理资料'), findsNothing);
     await tap('工具调用 1 · 联网搜索');
     expect(find.textContaining('"资料"'), findsOneWidget);
-    await tap('生成详情');
+    await tap('查看步骤');
     expect(find.text('准备查询'), findsNothing);
     expect(find.text('正文', findRichText: true), findsWidgets);
   });

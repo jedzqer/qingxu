@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -154,6 +155,10 @@ void main() {
     expect(network.requests, [_bridge.url]);
     expect(find.byType(Image), findsNWidgets(2));
     expect(tester.getRect(figures.last), before);
+    final original = FilePickerPlatform.instance;
+    addTearDown(() => FilePickerPlatform.instance = original);
+    final picker = _ImagePicker();
+    FilePickerPlatform.instance = picker;
     for (final figure in [figures.first, figures.last]) {
       await tester.tap(figure);
       await tester.pumpAndSettle();
@@ -164,6 +169,13 @@ void main() {
         tester.getTopLeft(find.text(_bridge.description)).dy,
         greaterThan(tester.getBottomLeft(find.byType(InteractiveViewer)).dy),
       );
+      await tester.tap(find.byTooltip('保存图片'));
+      await tester.pumpAndSettle();
+      expect(picker.name, endsWith('.png'));
+      expect(picker.mime, 'image/png');
+      expect(picker.data, await _Png().single);
+      expect(find.text('已保存图片'), picker.cancel ? findsNothing : findsOneWidget);
+      picker.cancel = true;
       await tester.tap(find.byTooltip('复制图片链接'));
       await tester.tap(find.byType(CloseButton));
       await tester.pumpAndSettle();
@@ -559,6 +571,33 @@ class _Request extends Fake implements HttpClientRequest {
 class _Redirect extends Fake implements HttpClientResponse {
   @override
   int get statusCode => HttpStatus.movedPermanently;
+}
+
+class _ImagePicker extends FilePickerPlatform {
+  bool cancel = false;
+  String? name;
+  String? mime;
+  Uint8List? data;
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions? darwinOptions,
+    WindowsOptions? windowsOptions,
+    LinuxOptions? linuxOptions,
+    WebOptions? webOptions,
+  }) async {
+    name = fileName;
+    mime = mimeType;
+    data = bytes;
+    return cancel ? null : Uri.file(fileName);
+  }
 }
 
 class _Png extends StreamView<List<int>> implements HttpClientResponse {
