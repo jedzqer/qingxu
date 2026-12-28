@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:qingxu/features/chat/presentation/search_results.dart';
@@ -3399,6 +3400,32 @@ https://example.org/news
     await tester.pumpAndSettle();
   });
 
+  testWidgets('标题生成时在顶部和侧栏提示，完成后移除', (tester) async {
+    final model = _Model()..title = Completer<ModelReply>();
+    final (chat, _) = await mount(tester, width: 1000, model: model);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        profiles: const [
+          ApiProfile(
+            name: '标题',
+            model: 'title',
+            baseUrl: 'https://small.invalid/v1',
+            apiKey: '',
+            titleModel: true,
+          ),
+        ],
+      ),
+    );
+    expect(chat.send('帮我规划行程'), isTrue);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('正在生成标题'), findsNWidgets(2));
+    model.title!.complete(const ModelReply('旅行计划', []));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('正在生成标题'), findsNothing);
+    expect(find.text('旅行计划'), findsNWidgets(2));
+  });
+
   testWidgets('短回复结束后不留占位，回到底部和分支都能定位到末条消息', (tester) async {
     final (chat, _) = await mount(tester, model: _Model());
     expect(chat.send('长消息' * 300), isTrue);
@@ -3408,7 +3435,17 @@ https://example.org/news
         tester.widget<ListView>(list).controller!.position;
     position().jumpTo(0);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('回到底部'));
+    final button = find.byTooltip('回到底部');
+    expect(button, findsNothing);
+    await tester.drag(list, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(button).dx, greaterThan(300));
+    await tester.drag(list, const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    await tester.drag(list, const Offset(0, -100));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
     await tester.pumpAndSettle();
     expect(position().extentAfter, 0);
     expect(find.byTooltip('回到底部'), findsNothing);
@@ -3850,6 +3887,7 @@ class _RetryModel implements ModelClient {
 }
 
 class _Model implements ModelClient {
+  Completer<ModelReply>? title;
   String? lastPrompt;
   List<ModelMessage> lastMessages = const [];
   @override
@@ -3860,6 +3898,7 @@ class _Model implements ModelClient {
     required ChatCancellation cancellation,
     required void Function(String delta) onText,
   }) async {
+    if (settings.model == 'title') return title!.future;
     final search = _requestSearch(messages, tools);
     if (search != null) return search;
     lastPrompt = messages.last.text;

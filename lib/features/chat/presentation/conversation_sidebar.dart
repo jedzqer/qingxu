@@ -274,10 +274,9 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                                       ),
                               ),
                             ),
-                            title: Text(
+                            title: ConversationTitle(
                               item.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              naming: widget.chat.isNaming(item),
                             ),
                             contentPadding: const EdgeInsets.only(left: 12),
                             minLeadingWidth: 18,
@@ -458,4 +457,47 @@ class QingxuMark extends StatelessWidget {
       excludeFromSemantics: true,
     );
   }
+}
+
+class ConversationTitle extends StatelessWidget {
+  const ConversationTitle(
+    this.title, {
+    super.key,
+    required this.naming,
+    this.style,
+  });
+  final String title;
+  final bool naming;
+  final TextStyle? style;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(
+        child: Text(
+          title,
+          style: style,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      MotionSwap(
+        size: MotionSize.icon,
+        child: naming
+            ? Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Tooltip(
+                  message: '正在生成标题',
+                  child: MediaQuery.disableAnimationsOf(context)
+                      ? const Icon(Icons.pending_outlined, size: 16)
+                      : const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
+    ],
+  );
 }

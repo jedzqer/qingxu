@@ -675,12 +675,11 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ),
           titleSpacing: 4,
-          title: Text(
+          title: ConversationTitle(
             conversation?.title ?? '新对话',
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            naming: conversation != null && _chat.isNaming(conversation),
           ),
           actions: [
             if (files)

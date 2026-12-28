@@ -47,7 +47,10 @@ class ChatController extends ChangeNotifier {
       _rounds.isEmpty ? const {} : {'toolRounds': List.unmodifiable(_rounds)};
   final _reply = StringBuffer();
   final _errors = <String, String>{};
-  final _titleRequests = <ChatCancellation>{};
+  final _titleRequests = <ChatCancellation, String>{};
+  bool isNaming(Conversation item) =>
+      item.customTitle == null &&
+      _titleRequests.entries.any((e) => e.value == item.id && !e.key.isStopped);
   ApiSettings _settings = const ApiSettings();
   List<Conversation> _conversations = const [];
   String? _selectedId;
@@ -248,7 +251,7 @@ class ChatController extends ChangeNotifier {
       }
       await _store.writeSettings(settings);
       if (!_sameTitleModel(_settings.titleProfile, settings.titleProfile)) {
-        for (final request in _titleRequests) {
+        for (final request in _titleRequests.keys) {
           request.stop();
         }
       }
@@ -751,39 +754,43 @@ class ChatController extends ChangeNotifier {
   ) async {
     if (_disposed) return;
     final request = ChatCancellation();
-    _titleRequests.add(request);
+    _titleRequests[request] = original.id;
     try {
       final question = original.messages.first.text;
       final title = await _engine.generateTitle(profile, question, request);
       if (title == null || _disposed || request.isStopped) return;
       // Another chat may be generating. Apply the result to the latest
       // revision only when normal history edits are safe again.
-      void applyTitle() {
-        if (busy) return;
-        removeListener(applyTitle);
-        if (_disposed || !_sameTitleModel(profile, _settings.titleProfile)) {
-          return;
+      while (busy && !_disposed) {
+        final ready = Completer<void>();
+        void checkReady() {
+          if (busy) return;
+          removeListener(checkReady);
+          ready.complete();
         }
-        final current = _conversations
-            .where((c) => c.id == original.id)
-            .firstOrNull;
-        if (current == null ||
-            current.customTitle != null ||
-            current.messages.firstOrNull?.text != question) {
-          return;
-        }
-        unawaited(rename(current.id, title));
-      }
 
-      if (busy) {
-        addListener(applyTitle);
-      } else {
-        applyTitle();
+        addListener(checkReady);
+        await ready.future;
       }
+      if (_disposed ||
+          request.isStopped ||
+          !_sameTitleModel(profile, _settings.titleProfile)) {
+        return;
+      }
+      final current = _conversations
+          .where((c) => c.id == original.id)
+          .firstOrNull;
+      if (current == null ||
+          current.customTitle != null ||
+          current.messages.firstOrNull?.text != question) {
+        return;
+      }
+      await rename(current.id, title);
     } catch (_) {
       // The question remains the title if the optional model is unavailable.
     } finally {
       _titleRequests.remove(request);
+      _notify();
     }
   }
 
@@ -802,7 +809,7 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    for (final request in _titleRequests) {
+    for (final request in _titleRequests.keys) {
       request.stop();
     }
     unawaited(_branchChanges.close());

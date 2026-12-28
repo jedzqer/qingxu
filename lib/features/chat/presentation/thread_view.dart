@@ -192,7 +192,12 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   void _remember() {
     final p = _controller.position;
     widget.reading.offset = p.pixels.clamp(0, p.maxScrollExtent);
-    _showBottom.value = p.extentAfter > 48;
+    if (p.extentAfter <= 48 ||
+        p.userScrollDirection == ScrollDirection.forward) {
+      _showBottom.value = false;
+    } else if (p.userScrollDirection == ScrollDirection.reverse) {
+      _showBottom.value = true;
+    }
   }
 
   void _bottom() {
@@ -390,8 +395,7 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
           ),
           Positioned(
             bottom: 8,
-            left: 0,
-            right: 0,
+            right: 16,
             child: Center(
               child: ValueListenableBuilder(
                 valueListenable: _showBottom,
