@@ -535,7 +535,7 @@ class Conversation {
     if (messages.isEmpty) return '新对话';
     String? fallback;
     for (final message in messages) {
-      if (message.role != MessageRole.user) continue;
+      if (message.role != MessageRole.user || message.answer != null) continue;
       for (final line in message.text.split('\n')) {
         final raw = line.trim();
         if (raw.isEmpty) continue;
