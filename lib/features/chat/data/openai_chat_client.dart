@@ -283,6 +283,7 @@ class _ReplyBuilder {
   final _text = StringBuffer();
   final _reasoning = StringBuffer();
   bool _hasReasoning = false;
+  final _summaryDeltas = <int, StringBuffer>{};
   final _calls = <int, _ToolCallParts>{};
   final _native = <Map<String, dynamic>>[];
   final _nativeCalls = <ToolCall>[];
@@ -326,7 +327,7 @@ class _ReplyBuilder {
     if (message is! Map<String, dynamic>) throw const FormatException();
 
     _emit(message['content'] ?? message['refusal']);
-    final reasoning = message['reasoning_content'];
+    final reasoning = message['reasoning_content'] ?? message['reasoning'];
     if (reasoning is String) {
       _hasReasoning = true;
       _reasoning.write(reasoning);
@@ -384,7 +385,9 @@ class _ReplyBuilder {
       calls,
       usage: _usage.result,
       native: List.unmodifiable(_native),
-      reasoning: _hasReasoning ? _reasoning.toString() : null,
+      reasoning: _hasReasoning || _reasoning.isNotEmpty
+          ? _reasoning.toString()
+          : null,
     );
   }
 }

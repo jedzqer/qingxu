@@ -53,6 +53,13 @@ extension _ResponseItems on _ReplyBuilder {
       return;
     }
     switch (data['type']) {
+      case 'response.reasoning_summary_text.delta':
+        if (data['delta'] case String delta) {
+          final index = data['output_index'] ?? 0;
+          if (index is int) {
+            _summaryDeltas.putIfAbsent(index, StringBuffer.new).write(delta);
+          }
+        }
       case 'response.output_text.delta' || 'response.refusal.delta':
         _emit(data['delta']);
       case 'response.output_item.added' || 'response.output_item.done':
@@ -98,6 +105,9 @@ extension _ResponseItems on _ReplyBuilder {
         final done = _responseItems[index];
         if (item['type'] == 'reasoning' &&
             done?['encrypted_content'] is String) {
+          if (item['summary'] case List parts when parts.isNotEmpty) {
+            done!['summary'] = parts;
+          }
           continue;
         }
         _responseItems[index] = item;
@@ -108,6 +118,9 @@ extension _ResponseItems on _ReplyBuilder {
       final item = _responseItems[index]!;
       switch (item['type']) {
         case 'reasoning':
+          // A gateway may deliver a summary without a replayable item.
+          final summary = ModelReasoning.summaryText(item['summary']);
+          if (summary.isNotEmpty) _summaryDeltas[index] = StringBuffer(summary);
           // An ID alone cannot restore reasoning on a stateless endpoint.
           if (item['encrypted_content'] is String) _native.add(item);
         case 'function_call':
@@ -143,6 +156,10 @@ extension _ResponseItems on _ReplyBuilder {
             }
           }
       }
+    }
+    for (final index in _summaryDeltas.keys.toList()..sort()) {
+      if (_reasoning.isNotEmpty) _reasoning.writeln();
+      _reasoning.write(_summaryDeltas[index]);
     }
     // Gateways may send only a final snapshot or stop emitting deltas early.
     if (text.length > _text.length &&

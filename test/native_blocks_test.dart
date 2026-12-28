@@ -278,6 +278,7 @@ void main() {
               },
             );
         await run([question]);
+        expect(turn.messages.first.visibleReasoning, claude ? '甲乙' : '思考');
         expect(output.toString(), '完成');
         expect(requests, hasLength(2));
         final body = requests.last;

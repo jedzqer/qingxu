@@ -60,7 +60,7 @@ class ToolDefinition {
   final Map<String, Object?> parameters;
 }
 
-class ModelReply {
+class ModelReply with ModelReasoning {
   const ModelReply(
     this.text,
     this.toolCalls, {
@@ -71,7 +71,9 @@ class ModelReply {
 
   final String text;
   final List<ToolCall> toolCalls;
+  @override
   final String? reasoning;
+  @override
   final List<Map<String, dynamic>> native;
   final TokenUsage? usage;
 }

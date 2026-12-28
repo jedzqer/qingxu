@@ -8,7 +8,41 @@ class ToolCall {
   final String arguments;
 }
 
-class ModelMessage {
+/// Only provider-supplied display text. Signed and encrypted payloads stay
+/// intact for replay, including turns saved by earlier clients.
+mixin ModelReasoning {
+  String? get reasoning;
+  List<Map<String, dynamic>> get native;
+
+  static String summaryText(Object? parts) => parts is List
+      ? [
+          for (final part in parts)
+            if (part case {'type': 'summary_text', 'text': String summary})
+              summary,
+        ].join('\n').trim()
+      : '';
+
+  String get visibleReasoning {
+    final value = reasoning?.trim();
+    if (value != null && value.isNotEmpty) return value;
+    final text = StringBuffer();
+    for (final item in native) {
+      switch (item) {
+        case {'type': 'thinking', 'thinking': String block}
+            when block.isNotEmpty:
+          if (text.isNotEmpty) text.writeln();
+          text.write(block);
+        case {'thought': true, 'text': String delta}:
+          text.write(delta);
+        case {'type': 'reasoning', 'summary': List parts}:
+          text.writeln(summaryText(parts));
+      }
+    }
+    return text.toString().trim();
+  }
+}
+
+class ModelMessage with ModelReasoning {
   const ModelMessage(
     this.role,
     this.text, {
@@ -29,7 +63,9 @@ class ModelMessage {
   final String? toolName;
   final String? promptCacheKey;
   // Ordered provider items, including signed or encrypted reasoning blocks.
+  @override
   final List<Map<String, dynamic>> native;
+  @override
   final String? reasoning;
 }
 

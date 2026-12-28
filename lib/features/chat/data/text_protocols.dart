@@ -67,14 +67,15 @@ Map<String, Object?> _textRequest(
           'maxOutputTokens': ?output,
           'temperature': ?temperature,
           if (thinking)
-            'thinkingConfig':
-                settings.thinkingLevel != null ||
-                    settings.model.contains('gemini-3')
-                ? {
-                    'thinkingLevel':
-                        settings.thinkingLevel?.value.toUpperCase() ?? 'HIGH',
-                  }
-                : {'thinkingBudget': 1024},
+            'thinkingConfig': {
+              'includeThoughts': true,
+              if (settings.thinkingLevel != null ||
+                  settings.model.contains('gemini-3'))
+                'thinkingLevel':
+                    settings.thinkingLevel?.value.toUpperCase() ?? 'HIGH'
+              else
+                'thinkingBudget': 1024,
+            },
         },
     };
   }
@@ -96,8 +97,11 @@ Map<String, Object?> _textRequest(
     } else ...{
       'store': false,
       'max_output_tokens': ?output,
-      if (settings.requestEffort case final effort?)
-        'reasoning': {'effort': effort},
+      if (thinking || settings.requestEffort != null)
+        'reasoning': {
+          'effort': ?settings.requestEffort,
+          if (thinking) 'summary': 'auto',
+        },
     },
     if (system.isNotEmpty) (anthropic ? 'system' : 'instructions'): system,
     if (temperature != null)

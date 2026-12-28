@@ -1069,6 +1069,8 @@ void main() {
           cancellation: ChatCancellation(),
           onText: received.write,
           onToolActivity: (_) {},
+          onCompleted: (_, turn) =>
+              expect(turn.messages.single.visibleReasoning, '略'),
         );
         final body = bodies.last;
         expect(received.toString(), '你好');
@@ -1084,7 +1086,10 @@ void main() {
               });
               expect(config['reasoning_effort'], active ? 'low' : null);
             case ApiFormat.responses:
-              expect(config['reasoning'], active ? {'effort': 'low'} : null);
+              expect(
+                config['reasoning'],
+                active ? {'effort': 'low', 'summary': 'auto'} : null,
+              );
             case ApiFormat.anthropic:
               expect(config['thinking'], active ? {'type': 'adaptive'} : null);
               expect(
@@ -1094,7 +1099,9 @@ void main() {
             case ApiFormat.gemini:
               expect(
                 config['thinkingConfig'],
-                active ? {'thinkingLevel': 'LOW'} : null,
+                active
+                    ? {'thinkingLevel': 'LOW', 'includeThoughts': true}
+                    : null,
               );
           }
           continue;
@@ -1103,7 +1110,7 @@ void main() {
           case ApiFormat.chatCompletions:
             expect(config['reasoning_effort'], isNull);
           case ApiFormat.responses:
-            expect(config['reasoning'], isNull);
+            expect(config['reasoning'], active ? {'summary': 'auto'} : null);
           case ApiFormat.anthropic:
             expect(
               config['thinking'],
@@ -1112,7 +1119,7 @@ void main() {
           case ApiFormat.gemini:
             expect(
               config['thinkingConfig'],
-              active ? {'thinkingBudget': 1024} : null,
+              active ? {'thinkingBudget': 1024, 'includeThoughts': true} : null,
             );
         }
       }

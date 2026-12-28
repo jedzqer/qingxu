@@ -159,6 +159,9 @@ extension _NativeBlocks on _ReplyBuilder {
           case {'type': 'thinking_delta', 'thinking': String thinking}:
             if (pending.block?['type'] == 'thinking') {
               pending.text.write(thinking);
+            } else if (pending.block == null) {
+              // Some gateways omit the enclosing block and its signature.
+              _reasoning.write(thinking);
             }
           case {'type': 'signature_delta', 'signature': String signature}:
             if (pending.block?['type'] != 'thinking') {

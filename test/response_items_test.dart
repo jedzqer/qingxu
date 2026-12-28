@@ -27,7 +27,9 @@ void main() {
   const reasoning = {
     'id': 'rs_1',
     'type': 'reasoning',
-    'summary': [],
+    'summary': [
+      {'type': 'summary_text', 'text': '摘要'},
+    ],
     'encrypted_content': 'opaque',
   };
   const preamble = {
@@ -123,6 +125,7 @@ void main() {
             onCompleted: (_, raw) => turn = raw,
           );
       await run([question]);
+      expect(turn.messages.first.visibleReasoning, '摘要');
       expect(visible.toString(), '查询中\n\n已完成');
       expect(requests, hasLength(2));
       final first = requests.first;
