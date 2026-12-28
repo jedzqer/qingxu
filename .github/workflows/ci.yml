@@ -2,7 +2,15 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    # docs/third-party 下的声明文件参与双平台打包校验。
+    paths-ignore: &ignored_paths
+      - '**/*.md'
+      - 'docs/reading-examples.svg'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.vscode/**'
   pull_request:
+    paths-ignore: *ignored_paths
   workflow_dispatch:
 
 permissions:
@@ -18,7 +26,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - target: Android
@@ -34,12 +42,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: NuGet/setup-nuget@v2
         if: matrix.target == 'Windows'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'
           channel: stable
+          cache: true
       - run: flutter pub get --enforce-lockfile
       - if: matrix.target == 'Android'
         run: dart format --output=none --set-exit-if-changed lib test
