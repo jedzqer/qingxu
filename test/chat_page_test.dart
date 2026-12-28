@@ -3205,9 +3205,63 @@ https://example.org/news
     });
   }
 
+  testWidgets('生成过程中切换会话后恢复原阅读位置', (tester) async {
+    final (chat, _) = await mount(tester);
+    expect(chat.send('长消息' * 300), isTrue);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final original = chat.selectedId;
+    ScrollPosition position() =>
+        tester.widget<ListView>(find.byType(ListView)).controller!.position;
+    position().jumpTo(280);
+    await tester.pump();
+    chat.select(null);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    chat.select(original);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(chat.generatingHere, isTrue);
+    expect(position().pixels, 280);
+    chat.stop();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('短回复结束后不留占位，回到底部和分支都能定位到末条消息', (tester) async {
+    final (chat, _) = await mount(tester, model: _Model());
+    expect(chat.send('长消息' * 300), isTrue);
+    await tester.pumpAndSettle();
+    final list = find.byType(ListView);
+    ScrollPosition position() =>
+        tester.widget<ListView>(list).controller!.position;
+    position().jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('回到底部'));
+    await tester.pumpAndSettle();
+    expect(position().extentAfter, 0);
+    expect(find.byTooltip('回到底部'), findsNothing);
+    final bottom = position().pixels;
+    await tester.drag(list, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(position().pixels, bottom);
+    final branch = find.byTooltip('从这里创建分支').last;
+    expect(
+      tester.getBottomLeft(list).dy - tester.getBottomLeft(branch).dy,
+      lessThan(90),
+    );
+    final original = chat.selectedId;
+    await tester.tap(branch);
+    await tester.pumpAndSettle();
+    expect(chat.selectedId, isNot(original));
+    expect(position().pixels, greaterThan(0));
+    expect(position().extentAfter, 0);
+  });
+
   testWidgets('连续发送长消息，手动滚动可中断第二次定位', (tester) async {
     final (chat, _) = await mount(tester);
-    expect(chat.send('第一条' * 100), isTrue);
+    // The prompt must still overflow after the temporary reply space collapses.
+    expect(chat.send('第一条' * 200), isTrue);
     await tester.pump();
     await tester.pump();
     await tester.pump();

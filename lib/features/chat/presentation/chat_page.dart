@@ -45,6 +45,7 @@ class _Draft {
       if (!focus.hasFocus) keyboardDismissed = false;
     });
   }
+  final reading = ThreadReading();
   bool keyboardDismissed = false;
   final input = TextEditingController();
   final FocusNode focus;
@@ -380,6 +381,7 @@ class _ChatPageState extends State<ChatPage> {
           .showSnackBar(const SnackBar(content: Text('无法保存新对话。')));
     } else if (_chat.selectedId == id) {
       _select(copy);
+      _draft.reading.startAtBottom = through != null;
     }
   }
 
@@ -724,6 +726,7 @@ class _ChatPageState extends State<ChatPage> {
                                       }
                                     },
                               child: ThreadView(
+                                reading: _draft.reading,
                                 chat: _chat,
                                 onSettings: _chooseOrConfigure,
                                 onBranch: (id, index) =>

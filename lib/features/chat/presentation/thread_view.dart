@@ -13,10 +13,17 @@ import 'motion_swap.dart';
 import 'reply_body.dart';
 import 'reply_browser.dart';
 
+// Lives alongside the draft while the conversation is off screen.
+class ThreadReading {
+  double? offset;
+  bool startAtBottom = false;
+}
+
 class ThreadView extends StatelessWidget {
   const ThreadView({
     super.key,
     required this.chat,
+    required this.reading,
     required this.onSettings,
     required this.onRetry,
     required this.onBranch,
@@ -24,6 +31,7 @@ class ThreadView extends StatelessWidget {
   });
 
   final ChatController chat;
+  final ThreadReading reading;
   final VoidCallback onSettings;
   final VoidCallback onRetry;
   final void Function(String id, int index) onBranch;
@@ -78,7 +86,8 @@ class ThreadView extends StatelessWidget {
               : '正在生成…',
         ),
     ];
-    final count = messages.length + (partial.isEmpty ? 0 : 1);
+    final turn = chat.partialTurn;
+    final count = messages.length + (partial.isEmpty && turn == null ? 0 : 1);
     final media = MediaQuery.of(context);
     return MotionSwap(
       size: MotionSize.page,
@@ -88,6 +97,7 @@ class ThreadView extends StatelessWidget {
           textScaler: _MessageScaler(media.textScaler, preferences.textScale),
         ),
         child: _ReplyStartScroll(
+          reading: reading,
           messages: messages,
           generating: chat.generatingHere && !chat.stopping,
           count: count,
@@ -122,6 +132,7 @@ class ThreadView extends StatelessWidget {
                     ? ChatMessage(
                         MessageRole.assistant,
                         partial,
+                        modelTurn: turn,
                         extras: chat.replyExtras,
                         search: chat.searchResults,
                       )
@@ -153,12 +164,14 @@ class ThreadView extends StatelessWidget {
 // The surrounding conversation key gives each thread its own scroll state.
 class _ReplyStartScroll extends StatefulWidget {
   const _ReplyStartScroll({
+    required this.reading,
     required this.messages,
     required this.generating,
     required this.count,
     required this.itemBuilder,
   });
 
+  final ThreadReading reading;
   final List<ChatMessage> messages;
   int get messageCount => messages.length;
   final bool generating;
@@ -170,7 +183,40 @@ class _ReplyStartScroll extends StatefulWidget {
 }
 
 class _ReplyStartScrollState extends State<_ReplyStartScroll> {
-  final _controller = ScrollController();
+  late final _controller = ScrollController(
+    initialScrollOffset: widget.reading.offset ?? 0,
+    keepScrollOffset: false,
+  )..addListener(_remember);
+  final _showBottom = ValueNotifier(false);
+
+  void _remember() {
+    final p = _controller.position;
+    widget.reading.offset = p.pixels.clamp(0, p.maxScrollExtent);
+    _showBottom.value = p.extentAfter > 48;
+  }
+
+  void _bottom() {
+    if (!mounted || !_controller.hasClients) return;
+    final p = _controller.position;
+    if (p.extentAfter < 1) return;
+    final target = p.maxScrollExtent;
+    final measured = _heights.containsKey(
+      _promptHeight == null ? widget.count : _promptIndex! + 1,
+    );
+    _controller.jumpTo(target);
+    if (measured) return;
+    // Lazy rows can increase the estimate once laid out. Stop immediately
+    // if the reader moves, or once the final row has been measured.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _controller.hasClients &&
+          p.pixels == target &&
+          !p.isScrollingNotifier.value) {
+        _bottom();
+      }
+    });
+  }
+
   GlobalKey? _prompt;
   int? _promptIndex;
   double? _promptHeight;
@@ -180,7 +226,14 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   @override
   void initState() {
     super.initState();
-    if (widget.generating && widget.messageCount == 1) _prepare();
+    if (widget.reading.startAtBottom) {
+      widget.reading.startAtBottom = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _bottom());
+    } else if (widget.reading.offset == null &&
+        widget.generating &&
+        widget.messageCount == 1) {
+      _prepare();
+    }
   }
 
   @override
@@ -193,6 +246,11 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
             i >= oldWidget.messageCount ||
             widget.messages[i] != oldWidget.messages[i],
       );
+    }
+    if (!widget.generating) {
+      _prompt = null;
+      _promptIndex = null;
+      _promptHeight = null;
     }
     // A retry reuses the existing prompt. Leave its reading position alone.
     if (widget.generating &&
@@ -208,7 +266,7 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
     _promptIndex = widget.messageCount - 1;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final box = prompt.currentContext?.findRenderObject() as RenderBox?;
-      if (!mounted || box == null || !box.hasSize) return;
+      if (!mounted || prompt != _prompt || box == null || !box.hasSize) return;
       final position = _controller.position;
       final top = RenderAbstractViewport.of(box)
           .getOffsetToReveal(box, 0)
@@ -274,6 +332,7 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
       final list = ListView.custom(
         controller: _controller,
         primary: false,
+        physics: const ClampingScrollPhysics(),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
         childrenDelegate: _ThreadDelegate(
@@ -308,15 +367,48 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
         ),
       );
       final behavior = ScrollConfiguration.of(context);
-      if (behavior.getPlatform(context) != TargetPlatform.windows) return list;
-      return _ThreadBar(
-        controller: _controller,
-        thumbColor: Theme.of(context).colorScheme.onSurface
-            .withValues(alpha: .42),
-        child: ScrollConfiguration(
-          behavior: behavior.copyWith(scrollbars: false),
-          child: list,
-        ),
+      final content = behavior.getPlatform(context) != TargetPlatform.windows
+          ? list
+          : _ThreadBar(
+              controller: _controller,
+              thumbColor: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: .42),
+              child: ScrollConfiguration(
+                behavior: behavior.copyWith(scrollbars: false),
+                child: list,
+              ),
+            );
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          NotificationListener<ScrollMetricsNotification>(
+            onNotification: (event) {
+              if (event.depth == 0) _remember();
+              return false;
+            },
+            child: content,
+          ),
+          Positioned(
+            bottom: 8,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ValueListenableBuilder(
+                valueListenable: _showBottom,
+                builder: (context, visible, _) => MotionSwap(
+                  size: MotionSize.icon,
+                  child: visible
+                      ? IconButton.filledTonal(
+                          tooltip: '回到底部',
+                          onPressed: _bottom,
+                          icon: const Icon(Icons.vertical_align_bottom_rounded),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     },
   );
@@ -324,6 +416,7 @@ class _ReplyStartScrollState extends State<_ReplyStartScroll> {
   @override
   void dispose() {
     _controller.dispose();
+    _showBottom.dispose();
     super.dispose();
   }
 }
@@ -616,6 +709,7 @@ class _MessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final user = message.role == MessageRole.user;
+    final showTurn = streaming && message.modelTurn != null;
     final current = message.selectedIndex;
     final count = message.versions.length;
     final copyOriginal = user
@@ -634,7 +728,9 @@ class _MessageCard extends StatelessWidget {
           children: [
             if (message.attachments.isNotEmpty)
               AttachmentList(attachments: message.attachments),
-            if (message.text.isEmpty && message.attachments.isEmpty)
+            if (message.text.isEmpty &&
+                message.attachments.isEmpty &&
+                !showTurn)
               Text(
                 user ? '无可见消息' : '无可见回复',
                 style: Theme.of(context).textTheme.bodySmall,
@@ -666,7 +762,7 @@ class _MessageCard extends StatelessWidget {
                   ),
                 ),
               )
-            else if (message.text.isNotEmpty)
+            else if (message.text.isNotEmpty || showTurn)
               ReplyBody(
                 message: message,
                 autoLoadImages: autoLoadImages,
