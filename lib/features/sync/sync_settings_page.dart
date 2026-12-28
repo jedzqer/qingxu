@@ -315,7 +315,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                     margin: EdgeInsets.zero,
                     child: SwitchListTile(
                       title: const Text('启用 WebDAV 同步'),
-                      subtitle: const Text('仅同步对话，模型和搜索密钥保留在本机'),
+                      subtitle: const Text('增量同步对话与所选附件，模型和搜索密钥保留在本机'),
                       value: _enabled,
                       onChanged: _sync.busy
                           ? null

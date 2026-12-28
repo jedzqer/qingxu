@@ -773,7 +773,9 @@ void main() {
     Future<void> tap(String title) => tapText(tester, title);
 
     await tap('设置');
+    expect(find.text('增量同步对话，在手机和电脑间接着聊'), findsOneWidget);
     await tap('WebDAV 同步');
+    expect(find.text('增量同步对话与所选附件，模型和搜索密钥保留在本机'), findsOneWidget);
     tester.view.physicalSize = const Size(320, 620);
     await tester.pumpAndSettle();
     await tap('启用 WebDAV 同步');

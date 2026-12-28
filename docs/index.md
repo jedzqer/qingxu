@@ -5,7 +5,7 @@ title: 轻叙，让 AI 回复像一篇好读的文章
 
 # 图文相伴，层次分明
 
-轻叙是一款面向 **Android 和 Windows** 的开源 AI 聊天客户端，专注于回复的排版与阅读体验。
+轻叙是一款面向 **Android 和 Windows** 的开源 AI 聊天客户端，专注于回复的排版与阅读体验，支持 **WebDAV 云端增量同步**，方便在手机和电脑之间接着聊。
 
 [下载 Android / Windows 安装包](https://github.com/jedzqer/qingxu/releases) · [查看开源项目](https://github.com/jedzqer/qingxu) · [使用指南](https://github.com/jedzqer/qingxu#快速开始)
 
@@ -20,9 +20,17 @@ title: 轻叙，让 AI 回复像一篇好读的文章
 - **适合手机的表格**。宽度不足时转成纵向对比，让内容自然换行。
 - **保持阅读位置**。回复还在生成时，也可以安心向上翻阅。
 
+## 手机上聊，电脑上接着聊
+
+在「设置 → WebDAV 同步」连接自己的 WebDAV 服务，即可在 Android 和 Windows 之间同步对话。日常按变更上传，拉取时合并其他设备的更新，适合多台设备交替使用。图片和其他附件可以分别选择是否同步，还可按需开启端到端加密。
+
+同步默认关闭。启用后，默认在回复成功保存后自动上传，启动时拉取，也可手动拉取或选择回到前台时拉取。应用打开期间不会定时拉取。模型和搜索服务密钥、应用偏好、草稿及阅读位置保留在本机。生成图片的原图不随 WebDAV 同步。
+
+[查看多端同步配置与数据范围](https://github.com/jedzqer/qingxu#webdav-增量同步)
+
 ## 用自己的模型，按自己的节奏聊天
 
-轻叙支持 OpenAI 兼容接口，以及 OpenAI Responses、Anthropic Messages 和 Google Gemini 协议，内置常用供应商预设。会话默认保存在本机，也可按需开启 WebDAV 同步。
+轻叙支持 OpenAI 兼容接口，以及 OpenAI Responses、Anthropic Messages 和 Google Gemini 协议，内置常用供应商预设。会话默认保存在本机，云同步按需开启。
 
 客户端以 MIT 许可开源。模型和搜索服务可能产生费用，需要自行配置对应服务。
 

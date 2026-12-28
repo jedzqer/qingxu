@@ -8,14 +8,11 @@
 | GitHub 仓库简介 | 围绕图文混排与阅读体验更新介绍 | 已更新 |
 | GitHub Topics | 保留原有标签，新增 markdown、typography、image-search、openai-compatible | 已更新 |
 | GitHub Pages | 从 main 分支 docs 目录部署项目展示页，设置仓库首页链接 | 已上线 |
-| GitHub Actions | 运行宣传图片生成工作流 | 成功，产物为 qingxu-marketing |
 | HelloGitHub | 按中文模板提交作者自荐，附排版示意与下载入口 | 已提交，等待审核 |
 
 展示页 https://jedzqer.github.io/qingxu/
 
 宣传素材提交 https://github.com/jedzqer/qingxu/commit/fd7c36a
-
-图片生成工作流 https://github.com/jedzqer/qingxu/actions/runs/52272819564
 
 Pages 首次部署 https://github.com/jedzqer/qingxu/actions/runs/52272819782
 
@@ -29,7 +26,11 @@ HelloGitHub 投稿 https://github.com/521xueweihan/HelloGitHub/issues/5468
 
 ## 已验证与待跟踪
 
-展示页可公开访问，图片加载成功，下载链接指向 Releases。桌面和 390 像素手机视口均无横向溢出。图片生成工作流已成功生成约 1.6 MB 的宣传素材产物。
+展示页可公开访问，图片加载成功，下载链接指向 Releases。桌面和 390 像素手机视口均无横向溢出。
+
+## 多端同步宣传更新
+
+移除宣传图片生成工作流，保留本地素材脚本。README、官网、长短宣传文案、海报及 HelloGitHub 投稿补充 WebDAV 云端增量同步，说明多端合并、按需同步附件与实际拉取时机。软件设置入口和同步页面也补充增量同步说明。
 
 使用 GitHub Pages 自带 Cayman 主题。浏览器提示主题的 Google Fonts 预加载警告，站点根域 favicon 返回 404，不影响正文、示例图和下载链接。本轮没有自定义主题。
 

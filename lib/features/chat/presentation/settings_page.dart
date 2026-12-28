@@ -31,7 +31,7 @@ class _SettingsPageState extends State<SettingsPage> {
         scrollable: true,
         title: const Text('轻叙 · Qingxu'),
         content: const Text(
-          '轻叙是一款面向 Android 和 Windows 的开源 AI 对话客户端。你可以在同一段对话中切换模型、查阅资料来源，也可以从任意一条消息分出新的对话。\n\n对话默认保存在本机。开启 WebDAV 云同步后，你可以在手机和电脑之间接着聊。',
+          '轻叙是一款面向 Android 和 Windows 的开源 AI 对话客户端。你可以在同一段对话中切换模型、查阅资料来源，也可以从任意一条消息分出新的对话。\n\n对话默认保存在本机。通过「设置 → WebDAV 同步」连接自己的服务，按变更增量同步，在手机和电脑之间接着聊。图片和附件可按需同步，模型和搜索密钥保留在本机。',
         ),
         actions: [
           TextButton(
@@ -241,7 +241,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               subtitle: Text(
                                 sync.config.enabled
                                     ? sync.status
-                                    : '在多台设备间同步对话',
+                                    : '增量同步对话，在手机和电脑间接着聊',
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),

@@ -68,7 +68,7 @@ def main():
     text(792, 799, '给回程留点天光', 25, bold=True)
     text(792, 841, '日落前半小时返程，雨后留意湿滑。', 22)
 
-    text(64, 950, 'Android / Windows  ·  开源 AI 聊天客户端', 25, GREEN, True)
+    text(64, 950, 'Android / Windows  ·  WebDAV 增量同步  ·  开源 AI 聊天客户端', 25, GREEN, True)
     text(64, 996, 'github.com/jedzqer/qingxu', 23)
     text(876, 1001, '排版示意，非应用截图；效果取决于模型输出。', 17, MUTED)
 
