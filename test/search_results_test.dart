@@ -125,7 +125,6 @@ void main() {
       expect(figures.last.layout, FigureLayout.thumbnail);
       expect(find.text('1 个来源'), findsOneWidget);
       expect(find.byType(Table), width < 300 ? findsNothing : findsOneWidget);
-      expect(tester.takeException(), isNull);
     }
     expect(network.requests, isEmpty);
     await tester.tap(find.byType(SearchFigure).last);
@@ -181,7 +180,6 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(copied, [_bridge.url, _bridge.url]);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('图片卡片可单独展示，也可两列排布，关闭 HTML 恢复图库', (tester) async {
@@ -204,7 +202,6 @@ void main() {
     expect(left.right, lessThanOrEqualTo(right.left));
     expect(right.right, lessThanOrEqualTo(264));
     expect(find.text('1 个来源'), findsOneWidget);
-    expect(tester.takeException(), isNull);
     await tester.pumpWidget(sample(text: text, html: false, auto: true));
     await tester.pumpAndSettle();
     expect(figures, findsNothing);
@@ -332,7 +329,6 @@ void main() {
     );
     await tester.pumpWidget(sample(text: '资料 [1]', scale: 1.3));
     expect(find.text('检索 4 次 · 1 次未成功'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('相邻引用独立跳转，同站图标只下载一次，默认不联网', (tester) async {
@@ -462,7 +458,6 @@ void main() {
     await tester.tap(find.byTooltip('复制来源链接'));
     expect(copied.last, _source.url);
     expect(network.requests, isEmpty);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('自动加载只访问本轮正文插图一次，流式更新与重建不重复请求，可手动重试', (tester) async {

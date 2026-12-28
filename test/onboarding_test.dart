@@ -134,7 +134,6 @@ void main() {
     expect(store.settings.imageSearchEnabled, isTrue);
     expect(store.settings.autoLoadSearchImages, isTrue);
     expect(store.settings.isConfigured, isFalse);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('仅导入 API，检查已选模型并切换配置，防止跨服务复用密钥', (tester) async {

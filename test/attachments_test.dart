@@ -50,7 +50,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(InteractiveViewer), findsOneWidget);
     expect(find.byTooltip('另存附件'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('窄屏输入区横向浏览附件，点移除不打开预览', (tester) async {

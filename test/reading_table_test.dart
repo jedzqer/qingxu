@@ -41,7 +41,6 @@ void main() {
     expect(find.byType(Table), findsNothing);
     expect(find.text('7.81%'), findsOneWidget);
     expect(find.text('10.18%'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('宽表格按实际可用宽度重排，保留行内样式、转义和图片替代文本', (tester) async {
@@ -61,7 +60,6 @@ void main() {
     expect(find.byType(Image), findsNothing);
     await tester.pumpWidget(sample(table, width: 700));
     expect(find.byType(Table), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('纵向对比的标签等宽，长值换行仍留在同一列', (tester) async {
@@ -91,7 +89,6 @@ void main() {
         tester.getSize(find.text(longValue)).height,
         greaterThan(tester.getSize(find.text('水壶')).height),
       );
-      expect(tester.takeException(), isNull);
     }
   });
 
@@ -105,7 +102,6 @@ void main() {
     expect(find.text('性能表现'), findsOneWidget);
     await tester.pumpWidget(sample(markdown('')));
     expect(find.byType(Table), findsNothing);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('表格语法不影响普通正文和围栏代码', (tester) async {
@@ -142,6 +138,5 @@ x | y
     expect(find.text('不额外花费资金'), findsOneWidget);
     await tester.pumpWidget(sample(table, width: 700));
     expect(find.byType(Table), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 }

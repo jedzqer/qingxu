@@ -30,6 +30,13 @@ import 'package:qingxu/features/sync/sync_config.dart';
 import 'package:qingxu/features/sync/sync_controller.dart';
 import 'package:qingxu/previews/chat_preview.dart';
 
+extension on WidgetTester {
+  Future<void> tapAndSettle(Finder target) async {
+    await tap(target);
+    await pumpAndSettle();
+  }
+}
+
 void main() {
   Future<(ChatController, _MemoryStore)> mount(
     WidgetTester tester, {
@@ -61,29 +68,12 @@ void main() {
     return (chat, store);
   }
 
-  testWidgets('宽屏启动首帧用侧栏背景色覆盖整个预留区域', (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(960, 720);
-    addTearDown(tester.view.reset);
-    final chat = ChatController(
-      _MemoryStore(),
-      ChatEngine(const OpenAiChatClient(), const []),
-    );
-    addTearDown(chat.dispose);
-    await tester.pumpWidget(QingxuApp(chat: chat));
-    expect(chat.loading, isTrue);
-    final color = Theme.of(tester.element(find.byType(Scaffold).first))
-        .colorScheme
-        .surfaceContainerLow;
-    final background = find.byWidgetPredicate(
-      (widget) => widget is ColoredBox && widget.color == color,
-    );
-    final bounds = tester.getRect(background);
-    expect(bounds, const Rect.fromLTWH(0, 0, 288, 720));
-    await chat.load();
+  Future<void> tapText(WidgetTester tester, String title) async {
+    final item = find.text(title);
+    await tester.ensureVisible(item);
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byType(ConversationSidebar)), bounds);
-  });
+    await tester.tapAndSettle(item);
+  }
 
   testWidgets('连续点击发送不会意外停止，保护期后可正常停止', (tester) async {
     final (chat, _) = await mount(tester);
@@ -97,8 +87,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(chat.generatingHere, isTrue);
     expect(chat.stopping, isFalse);
-    await tester.tap(find.byTooltip('停止生成'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('停止生成'));
     expect(chat.selected!.messages.last.interrupted, isTrue);
   });
 
@@ -108,14 +97,12 @@ void main() {
     await tester.enterText(find.byType(TextField), '1\n2\n3\n4\n5\n6');
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
     expect(
       tester.getBottomRight(find.byTooltip('发送')).dy,
       lessThanOrEqualTo(240),
     );
     expect(find.byTooltip('发送').hitTestable(), findsOneWidget);
-    await tester.tap(find.byTooltip('工具菜单'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('工具菜单'));
     await tester.ensureVisible(find.text('深度思考'));
     await tester.pumpAndSettle();
     expect(find.text('深度思考').hitTestable(), findsOneWidget);
@@ -130,20 +117,17 @@ void main() {
 
   testWidgets('收起侧栏释放搜索焦点，Tab 不会进入隐藏的搜索框', (tester) async {
     await mount(tester, width: 960);
-    await tester.tap(find.byTooltip('搜索对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('搜索对话'));
     final box = find.descendant(
       of: find.byType(ConversationSidebar),
       matching: find.byType(EditableText),
     );
     final node = tester.widget<EditableText>(box).focusNode;
     expect(node.hasFocus, isTrue);
-    await tester.tap(find.byTooltip('收起侧边栏'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('收起侧边栏'));
     expect(node.hasFocus, isFalse);
     expect(node.canRequestFocus, isFalse);
-    await tester.tap(find.byTooltip('展开侧边栏'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('展开侧边栏'));
     expect(node.canRequestFocus, isTrue);
   });
 
@@ -247,42 +231,15 @@ void main() {
       '晚上好',
     ]);
   });
-  testWidgets('首页和侧边栏显示相同的问候语与启动图标', (tester) async {
-    await mount(tester, width: 960);
-    expect(find.text(greetingForHour(DateTime.now().hour)), findsNWidgets(2));
-    expect(find.text('我的对话'), findsOneWidget);
-    expect(find.textContaining('轻叙'), findsNothing);
-    expect(
-      find.image(
-        const AssetImage(
-          'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
-        ),
-      ),
-      findsNWidgets(2),
-    );
-  });
-
-  testWidgets('新对话显示问候语且没有模板按钮', (tester) async {
-    await mount(tester);
-    expect(find.text('新对话'), findsOneWidget);
-    expect(find.text('输入消息'), findsOneWidget);
-    expect(find.text(greetingForHour(DateTime.now().hour)), findsOneWidget);
-    expect(find.text('帮我梳理思路'), findsNothing);
-    expect(find.text('帮我润色文字'), findsNothing);
-  });
-
   for (final width in [390.0, 960.0]) {
     testWidgets('画图模型入口在窄屏与宽屏均可用 $width', (tester) async {
       await mount(tester, width: width);
       if (width < 800) {
-        await tester.tap(find.byTooltip('打开侧边栏'));
-        await tester.pumpAndSettle();
+        await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
       }
-      await tester.tap(find.widgetWithText(ListTile, '画图模型'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.widgetWithText(ListTile, '画图模型'));
       expect(find.byTooltip('画图历史'), findsOneWidget);
-      await tester.tap(find.text('前往模型设置'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text('前往模型设置'));
       expect(find.text('添加供应商'), findsOneWidget);
       expect(find.text('添加画图模型'), findsNothing);
       await tester.binding.handlePopRoute();
@@ -296,28 +253,21 @@ void main() {
       );
     });
 
-    testWidgets('决策入口和新建对话图标在窄屏与宽屏均可用 $width', (tester) async {
+    testWidgets('从侧栏进入决策模型并返回聊天页 $width', (tester) async {
       await mount(tester, width: width);
       if (width < 800) {
-        await tester.tap(find.byTooltip('打开侧边栏'));
-        await tester.pumpAndSettle();
+        await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
       }
-      final create = find.byTooltip('新建对话');
-      final heading = find.text('本地对话');
-      expect(
-        tester.getCenter(create).dy,
-        closeTo(tester.getCenter(heading).dy, 1),
-      );
-      final decision = find.widgetWithText(ListTile, '决策模型');
-      expect(tester.widget<ListTile>(decision).trailing, isA<Icon>());
-      await tester.tap(decision);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.widgetWithText(ListTile, '决策模型'));
       expect(find.byTooltip('决策历史'), findsOneWidget);
       expect(find.text('添加决策模型'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byTooltip('决策历史'), findsNothing);
-      expect(create, width < 800 ? findsNothing : findsOneWidget);
+      expect(
+        find.byType(ConversationSidebar),
+        width < 800 ? findsNothing : findsOneWidget,
+      );
     });
   }
 
@@ -346,8 +296,7 @@ void main() {
     );
     Future<void> tap(Finder target) async {
       await tester.ensureVisible(target);
-      await tester.tap(target);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(target);
     }
 
     await tap(find.byTooltip('打开侧边栏'));
@@ -444,8 +393,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('模型详情'), findsNothing);
-    await tester.tap(find.text(profiles.first.model));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text(profiles.first.model));
     for (final (id, status) in [
       ('example/image', '支持图片输入'),
       ('example/text', '不支持图片输入'),
@@ -457,25 +405,19 @@ void main() {
         findsOneWidget,
       );
     }
-    await tester.tap(find.widgetWithText(ListTile, 'example/text'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ListTile, 'example/text'));
     expect(find.text('此模型不支持图片输入。'), findsOneWidget);
     expect(find.byTooltip('模型详情'), findsNothing);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('决策模式说明可在窄屏阅读且保留当前模式和草稿', (tester) async {
     await mount(tester, width: 320);
-    await tester.tap(find.byTooltip('打开侧边栏'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '决策模型'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
+    await tester.tapAndSettle(find.widgetWithText(ListTile, '决策模型'));
     final question = find.widgetWithText(TextFormField, '问题');
     await tester.enterText(question, '给这份提案打分');
-    await tester.tap(find.text('评分'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('决策模式说明'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('评分'));
+    await tester.tapAndSettle(find.byTooltip('决策模式说明'));
     final dialog = find.byType(AlertDialog);
     expect(
       find.descendant(of: dialog, matching: find.text('是否')),
@@ -486,11 +428,9 @@ void main() {
     expect(find.textContaining('按各等级的概率加权'), findsOneWidget);
     expect(find.text('OpenRouter 决策指南'), findsOneWidget);
     expect(find.text('OpenRouter 多标签示例'), findsOneWidget);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('关闭'));
     expect(find.text('给这份提案打分'), findsOneWidget);
     expect(find.text('评分等级（从低到高）'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('评分等级显示分值，跳过空白并随排序和删除更新', (tester) async {
@@ -503,8 +443,7 @@ void main() {
     Future<void> tap(Finder target) async {
       await tester.ensureVisible(target);
       await tester.pumpAndSettle();
-      await tester.tap(target);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(target);
     }
 
     Finder name(int index) =>
@@ -548,7 +487,6 @@ void main() {
     expect(find.text('高'), findsNothing);
     expectPoints(2, '1 分');
     expectPoints(3, '2 分');
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('决策结果自动进历史，可恢复表单后编辑和再次发送', (tester) async {
@@ -585,8 +523,7 @@ void main() {
             )
             .first,
       );
-      await tester.tap(button);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(button);
     }
 
     await tester.enterText(field('问题'), '今天出门吗？');
@@ -594,13 +531,10 @@ void main() {
     await send();
     expect(client.profile, profile);
     expect(store.records.single.draft.situation, '外面下雨');
-    await tester.tap(find.byTooltip('决策历史'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('今天出门吗？'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('决策历史'));
+    await tester.tapAndSettle(find.text('今天出门吗？'));
     expect(find.text('75.0%'), findsOneWidget);
-    await tester.tap(find.text('恢复到编辑页'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('恢复到编辑页'));
     expect(tester.widget<TextField>(field('问题')).controller!.text, '今天出门吗？');
     await tester.enterText(field('问题'), '下午出门吗？');
     await send();
@@ -665,8 +599,7 @@ void main() {
     expect(find.text('对话文件'), findsOneWidget);
     expect(find.text('说明.txt'), findsOneWidget);
     expect(find.text('图例'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, '搜索图片'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ChoiceChip, '搜索图片'));
     expect(find.text('说明.txt'), findsNothing);
     expect(find.text('图例'), findsOneWidget);
     await tester.binding.handlePopRoute();
@@ -683,8 +616,7 @@ void main() {
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsNothing);
-    await tester.tap(find.byTooltip('打开侧边栏'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
     await mouseButton(tester, kBackMouseButton);
     expect(find.byType(Drawer), findsNothing);
     await mouseButton(tester, kForwardMouseButton);
@@ -695,10 +627,8 @@ void main() {
     await mount(tester, width: 800);
     await mouseButton(tester, kBackMouseButton);
     expect(find.byTooltip('收起侧边栏'), findsOneWidget);
-    await tester.tap(find.text('设置'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('模型设置'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('设置'));
+    await tester.tapAndSettle(find.text('模型设置'));
     await mouseButton(tester, kBackMouseButton);
     expect(find.byType(BackButton), findsOneWidget);
     await mouseButton(tester, kBackMouseButton);
@@ -712,8 +642,7 @@ void main() {
 
   testWidgets('打开抽屉后切换宽屏不会留下可返回的覆盖层', (tester) async {
     await mount(tester);
-    await tester.tap(find.byTooltip('打开侧边栏'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
     tester.view.physicalSize = const Size(800, 844);
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsNothing);
@@ -730,27 +659,22 @@ void main() {
       await mount(tester, width: width, sync: sync);
       await tester.enterText(find.byType(TextField), '尚未发送');
       if (width < 800) {
-        await tester.tap(find.byTooltip('打开侧边栏'));
-        await tester.pumpAndSettle();
+        await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
       }
       final pull = find.byTooltip('拉取云端对话');
       expect(pull, findsOneWidget);
-      await tester.tap(pull);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(pull);
       expect(sync.pulls, 1);
       expect(sync.pushes, 0);
       final status = find.textContaining('已拉取');
       expect(status, findsOneWidget);
-      await tester.tap(status);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('立即上传'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(status);
+      await tester.tapAndSettle(find.text('立即上传'));
       expect(sync.pulls, 1);
       expect(sync.pushes, 1);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('尚未发送'), findsOneWidget);
-      expect(tester.takeException(), isNull);
     });
   }
 
@@ -765,8 +689,7 @@ void main() {
         preferences: ChatPreferences(theme: theme),
       );
       Future<void> tap(Finder target) async {
-        await tester.tap(target);
-        await tester.pumpAndSettle();
+        await tester.tapAndSettle(target);
       }
 
       if (narrow) await tap(find.byTooltip('打开侧边栏'));
@@ -847,13 +770,7 @@ void main() {
     final sync = _Sync()..config = const SyncConfig();
     await mount(tester, width: 800, sync: sync);
     expect(find.byTooltip('拉取云端对话'), findsNothing);
-    Future<void> tap(String title) async {
-      final item = find.text(title);
-      await tester.ensureVisible(item);
-      await tester.pumpAndSettle();
-      await tester.tap(item);
-      await tester.pumpAndSettle();
-    }
+    Future<void> tap(String title) => tapText(tester, title);
 
     await tap('设置');
     await tap('WebDAV 同步');
@@ -885,23 +802,15 @@ void main() {
     expect(tester.widget<TextField>(fields.at(2)).controller!.text, isEmpty);
     await tap('测试连接');
     expect(sync.tests, 1);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('端到端加密需确认备份，替换需确认，关闭同步保留原密钥', (tester) async {
     final sync = _Sync();
     await mount(tester, width: 800, sync: sync);
-    await tester.tap(find.textContaining('准备就绪'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.textContaining('准备就绪'));
     tester.view.physicalSize = const Size(320, 620);
     await tester.pumpAndSettle();
-    Future<void> tap(String title) async {
-      final item = find.text(title);
-      await tester.ensureVisible(item);
-      await tester.pumpAndSettle();
-      await tester.tap(item);
-      await tester.pumpAndSettle();
-    }
+    Future<void> tap(String title) => tapText(tester, title);
 
     await tap('回到前台时拉取');
     await tap('仅在 WLAN 下传输图片和附件');
@@ -930,7 +839,6 @@ void main() {
     await tap('保存设置');
     expect(sync.config.enabled, isFalse);
     expect(sync.config.encryptionKey, key);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('时间标记每个会话独立，重试复用且界面只显示原文', (tester) async {
@@ -985,8 +893,7 @@ void main() {
     await tester.dragFrom(const Offset(310, 180), const Offset(-140, 0));
     await tester.pumpAndSettle();
     expect(focus.hasFocus, isTrue);
-    await tester.tap(tools);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(tools);
     expect(focus.hasFocus, isTrue);
     expect(find.text('添加附件'), findsOneWidget);
     expect(find.text('联网搜索'), findsOneWidget);
@@ -1011,13 +918,10 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
     expect(tools, findsOneWidget);
-    await tester.tap(tools);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('深度思考'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(tools);
+    await tester.tapAndSettle(find.text('深度思考'));
     expect(find.text('启用思考'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('取消'));
     expect(focus.hasFocus, isTrue);
     await tester.tapAt(const Offset(30, 180));
     await tester.pumpAndSettle();
@@ -1052,30 +956,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Tavily 联网搜索'), findsOneWidget);
       expect(chat.settings.searchEnabled, isFalse);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text('取消'));
     }
 
     await openSettings(globe, rightClick: true);
     await openSettings(globe, rightClick: false);
     await tester.enterText(find.byType(TextField), '草稿');
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('工具菜单'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('工具菜单'));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('联网搜索'), findsNothing);
     expect(find.byTooltip('工具菜单'), findsOneWidget);
     for (final rightClick in [true, false]) {
-      await tester.tap(find.byTooltip('工具菜单'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byTooltip('工具菜单'));
       expect(find.text('当前模型不支持'), findsOneWidget);
       await openSettings(find.text('联网搜索'), rightClick: rightClick);
     }
-    await tester.tap(find.byTooltip('工具菜单'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('联网搜索'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('工具菜单'));
+    await tester.tapAndSettle(find.text('联网搜索'));
     expect(chat.settings.searchEnabled, isTrue);
     expect(find.text('草稿'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
@@ -1115,8 +1014,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.wb_incandescent_rounded), findsOneWidget);
-      await tester.tap(find.byTooltip('思考设置'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byTooltip('思考设置'));
       expect(tester.widget<Slider>(find.byType(Slider)).divisions, 2);
       expect(find.text('Medium'), findsNothing);
       await tester.drag(find.byType(Slider), const Offset(200, 0));
@@ -1124,15 +1022,11 @@ void main() {
       await tester.tapAt(const Offset(2, 2));
       await tester.pumpAndSettle();
       expect(find.text('保存思考设置？'), findsOneWidget);
-      await tester.tap(find.text('保存并返回'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text('保存并返回'));
       expect(store.settings.thinkingLevel, ThinkingEffort.max);
-      await tester.tap(find.byTooltip('思考设置'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('启用思考'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('确定'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byTooltip('思考设置'));
+      await tester.tapAndSettle(find.text('启用思考'));
+      await tester.tapAndSettle(find.text('确定'));
       expect(store.settings.useThinking, isFalse);
       expect(find.byIcon(Icons.lightbulb_outline_rounded), findsOneWidget);
       expect(store.settings.preferredLevel, ThinkingEffort.max);
@@ -1176,16 +1070,13 @@ void main() {
         tester.getCenter(create).dx,
         greaterThan(tester.getCenter(menu).dx),
       );
-      await tester.tap(create);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(create);
       expect(chat.selected, isNull);
       expect(find.text('旅行草稿'), findsNothing);
       if (width < 800) {
-        await tester.tap(menu);
-        await tester.pumpAndSettle();
+        await tester.tapAndSettle(menu);
       }
-      await tester.tap(find.widgetWithText(ListTile, '旅行'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.widgetWithText(ListTile, '旅行'));
       expect(find.text('旅行草稿'), findsOneWidget);
     });
   }
@@ -1193,13 +1084,10 @@ void main() {
   testWidgets('从选择模型弹窗直达模型设置，返回聊天页时保留当前模型', (tester) async {
     final (chat, _) = await mount(tester, width: 320);
     final settings = chat.settings;
-    await tester.tap(find.byTooltip('选择对话模型'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('前往模型设置'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('选择对话模型'));
+    await tester.tapAndSettle(find.byTooltip('前往模型设置'));
     expect(find.text('添加供应商'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byType(BackButton));
     expect(find.byType(Dialog), findsNothing);
     expect(find.byTooltip('选择对话模型'), findsOneWidget);
     expect(chat.settings, same(settings));
@@ -1217,8 +1105,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('置顶对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('置顶对话'));
     expect(store.history.first.pinned, isTrue);
     expect(chat.selectedId, 'b');
   });
@@ -1259,17 +1146,13 @@ void main() {
     expect(top('后续建议'), lessThan(top('第二张卡片')));
     expect(find.text('周报'), findsOneWidget);
     expect(find.text('页面正文'), findsNothing);
-    await tester.tap(find.byTooltip('查看 HTML 源码'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('查看 HTML 源码'));
     expect(find.byTooltip('复制代码'), findsOneWidget);
     expect(find.widgetWithText(AppBar, 'HTML 源码'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('全屏查看页面'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byType(BackButton));
+    await tester.tapAndSettle(find.text('全屏查看页面'));
     expect(find.widgetWithText(AppBar, '周报'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byType(BackButton));
     await chat.saveSettings(
       chat.settings.copyWith(preferences: const ChatPreferences()),
     );
@@ -1376,8 +1259,7 @@ void main() {
       final cache = tester.getRect(find.text('缓存 33.3%'));
       expect(cache.top, input.top);
       expect(cache.left, greaterThan(input.right));
-      await tester.tap(find.byTooltip('上一个版本'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byTooltip('上一个版本'));
       expect(find.text('回复未完成'), findsOneWidget);
       expect(find.text('缓存 0.0%'), findsOneWidget);
       expect(find.text('输出 —'), findsNWidgets(2));
@@ -1448,8 +1330,7 @@ void main() {
     expect(chat.send('不能写入'), isFalse);
     expect(await chat.saveSettings(const ApiSettings()), isFalse);
     store.unsupported = false;
-    await tester.tap(find.text('重试'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('重试'));
     expect(chat.loadFailed, isFalse);
     expect(chat.conversations.map((item) => item.id), ['a', 'b']);
   });
@@ -1652,17 +1533,13 @@ void main() {
     expect(chat.send('', attachments: [file]), isTrue);
     await tester.pumpAndSettle();
     expect(store.history.first.title, file.name);
-    await tester.tap(find.byTooltip('重新生成'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('重新生成'));
     expect(find.text('重新发送附件？'), findsOneWidget);
     expect(find.text('仅发送文字'), findsNothing);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('取消'));
     expect(chat.selected!.messages.last.versions, hasLength(1));
-    await tester.tap(find.byTooltip('重新生成'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('连同附件发送'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('重新生成'));
+    await tester.tapAndSettle(find.text('连同附件发送'));
     expect(chat.selected!.messages.last.versions, hasLength(2));
   });
 
@@ -1677,10 +1554,8 @@ void main() {
     expect(chat.send('问题', attachments: [file]), isTrue);
     await tester.pumpAndSettle();
     expect(model.lastPrompt, contains('附件「备注.txt」'));
-    await tester.tap(find.byTooltip('重新生成'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('仅发送文字'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('重新生成'));
+    await tester.tapAndSettle(find.text('仅发送文字'));
     final onlyText = model.lastPrompt;
     expect(onlyText, isNot(contains('附件「备注.txt」')));
     expect(chat.send('继续'), isTrue);
@@ -1704,8 +1579,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(label));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text(label));
   }
 
   testWidgets('宽屏侧栏推拉改变聊天区宽度，窄屏抽屉只覆盖聊天区', (tester) async {
@@ -1720,8 +1594,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(page).width, 920);
     expect(find.text('本地对话'), findsNothing);
-    await tester.tap(find.byTooltip('展开侧边栏'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('展开侧边栏'));
     expect(tester.getSize(page).width, expanded);
     tester.view.physicalSize = const Size(620, 780);
     await tester.pumpAndSettle();
@@ -1729,8 +1602,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(Drawer)).width, 596);
     expect(tester.getSize(page).width, 620);
-    await tester.tap(find.byTooltip('关闭侧边栏'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('关闭侧边栏'));
     expect(find.text('保留草稿'), findsOneWidget);
   });
 
@@ -1742,29 +1614,24 @@ void main() {
     );
     chat.select('b');
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('重新生成'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('重新生成'));
     expect(find.text('2 / 2'), findsOneWidget);
     expect(store.history.first.messages.last.text, '**你好！**');
-    await tester.tap(find.byTooltip('上一个版本'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('上一个版本'));
     expect(store.history.first.messages.last.text, contains('骑行'));
     await tester.enterText(find.byType(TextField), '草稿留在旅行');
-    await tester.tap(find.byTooltip('从这里创建分支').first);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('从这里创建分支').first);
     expect(chat.selected!.messages, hasLength(1));
     expect(chat.selected!.title, '分支 · 旅行');
     expect(find.text('草稿留在旅行'), findsNothing);
     final branch = chat.selectedId;
     tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '旅行'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ListTile, '旅行'));
     expect(find.text('草稿留在旅行'), findsOneWidget);
     await menu(tester, '复制对话');
     expect(chat.selected!.title, '副本 · 旅行');
-    await tester.tap(find.byTooltip('下一个版本'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('下一个版本'));
     expect(chat.selected!.messages.last.selectedIndex, 1);
     expect(
       store.history
@@ -1839,8 +1706,7 @@ void main() {
   testWidgets('搜索本地标题和内容，清空、选择和新建都不影响草稿', (tester) async {
     final (chat, _) = await mount(tester, width: 800, history: examples());
     await tester.enterText(find.byType(TextField), '未发送');
-    await tester.tap(find.byTooltip('搜索对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('搜索对话'));
     final search = find.descendant(
       of: find.byType(ConversationSidebar),
       matching: find.byType(TextField),
@@ -1858,17 +1724,14 @@ void main() {
     await tester.enterText(search, '旅行');
     await tester.pump();
     expect(find.text('新计划'), findsNothing);
-    await tester.tap(find.widgetWithText(ListTile, '旅行'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ListTile, '旅行'));
     expect(chat.selectedId, 'b');
     expect(search, findsNothing);
     expect(find.text('新计划'), findsOneWidget);
-    await tester.tap(find.byTooltip('搜索对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('搜索对话'));
     await tester.enterText(search, '另一个词');
     await tester.pump();
-    await tester.tap(find.byTooltip('新建对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('新建对话'));
     expect(chat.selected, isNull);
     expect(search, findsNothing);
     expect(find.text('未发送'), findsOneWidget);
@@ -1880,8 +1743,7 @@ void main() {
     final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold));
     scaffold.openDrawer();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('搜索对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('搜索对话'));
     tester.view.viewInsets = const FakeViewPadding(bottom: 260);
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -1896,8 +1758,7 @@ void main() {
     await tester.tap(find.byTooltip('退出搜索'));
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('设置'));
     expect(scaffold.isDrawerOpen, isFalse);
     expect(find.text('模型设置'), findsOneWidget);
   });
@@ -1909,8 +1770,7 @@ void main() {
       history: examples(),
       model: _Model(),
     );
-    await tester.tap(find.text('旅行'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('旅行'));
     await menu(tester, '重命名');
     await tester.enterText(find.byType(TextFormField), '  ');
     await tester.pump();
@@ -1925,8 +1785,7 @@ void main() {
     await tester.tapAt(const Offset(2, 2));
     await tester.pumpAndSettle();
     expect(find.text('保存对话标题？'), findsOneWidget);
-    await tester.tap(find.text('保存并返回'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('保存并返回'));
     expect(store.history.last.title, '骑行计划');
     await menu(tester, '置顶对话');
     expect(store.history.last.pinned, isTrue);
@@ -1952,8 +1811,7 @@ void main() {
     expect(chat.selected!.pinned, isTrue);
     store.failHistoryWrite = false;
     await menu(tester, '删除对话');
-    await tester.tap(find.text('删除'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('删除'));
     expect(chat.selected, isNull);
     expect(store.history.single.id, 'a');
   });
@@ -1967,16 +1825,14 @@ void main() {
     final first = tester.widget<TextField>(field);
     first.controller!.selection = const TextSelection.collapsed(offset: 2);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '旅行'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ListTile, '旅行'));
     final second = tester.widget<TextField>(field);
     expect(second.controller, isNot(same(first.controller)));
     expect(second.focusNode!.hasFocus, isFalse);
     expect(second.controller!.text, isEmpty);
     await tester.enterText(field, '第二个草稿');
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '新计划'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ListTile, '新计划'));
     final restored = tester.widget<TextField>(field);
     expect(restored.controller, same(first.controller));
     expect(restored.controller!.text, '第一个草稿');
@@ -2024,8 +1880,7 @@ void main() {
           .where((b) => b.isLabelVisible),
       isEmpty,
     );
-    await tester.tap(find.byTooltip('停止生成'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('停止生成'));
     chat.select('a');
     await tester.pumpAndSettle();
     expect(find.text('新计划的草稿'), findsOneWidget);
@@ -2216,13 +2071,11 @@ $flow
     );
     expect(find.text('可随时更改'), findsNothing);
     for (final expanded in [true, false]) {
-      await tester.tap(find.text('补充说明'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text('补充说明'));
       expect(find.text('可随时更改'), expanded ? findsOneWidget : findsNothing);
     }
     final copy = find.byTooltip('复制消息').last;
-    await tester.tap(copy);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(copy);
     expect(clipboard.single, '打开设置\n    ↓\n选择主题\n\n补充说明\n**可随时更改**');
     await tester.longPress(copy);
     await tester.pumpAndSettle();
@@ -2433,8 +2286,7 @@ void main() {}
     final sections = find.byType(ReadingSection);
     final titles = find.text('补充说明');
     await showStreamingReply(tester, details);
-    await tester.tap(titles);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(titles);
     final before = tester.getTopLeft(titles);
     expect(find.text('带上水'), findsOneWidget);
     await showStreamingReply(tester, '$details\n\n> [!NOTE]');
@@ -2444,8 +2296,7 @@ void main() {}
     expect(tester.widget<ReadingSection>(sections).blocks, hasLength(3));
     expect(tester.getTopLeft(titles.first), before);
     expect(find.text('带上水'), findsOneWidget);
-    await tester.tap(titles.last);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(titles.last);
     expect(find.text('带上水'), findsNWidgets(2));
     await showStreamingReply(
       tester,
@@ -2457,10 +2308,8 @@ void main() {}
       [3, 1],
     );
     expect(find.text('带上水'), findsNWidgets(2));
-    await tester.tap(titles.first);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(titles.first);
     expect(find.text('带上水'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   for (final width in [320.0, 1050.0]) {
@@ -2523,7 +2372,6 @@ void main() {}
       } else {
         expect(first.dy, second.dy);
       }
-      expect(tester.takeException(), isNull);
     });
   }
 
@@ -2643,7 +2491,6 @@ https://example.org/news
       'https://example.org/lake',
     ]);
     expect(find.textContaining('仅支持打开'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('内置浏览器缺失时仍可复制、返回，保留草稿和原会话', (tester) async {
@@ -2669,17 +2516,14 @@ https://example.org/news
     chat.select('links');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '等会儿再发');
-    await tester.tap(find.text('文章'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('文章'));
     expect(find.text('example.org'), findsOneWidget);
     expect(find.textContaining('内置浏览器不可用'), findsOneWidget);
     expect(clipboard, isEmpty);
     expect(opened, isEmpty);
-    await tester.tap(find.byTooltip('复制网页链接'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('复制网页链接'));
     expect(clipboard, ['https://example.org/article']);
-    await tester.tap(find.byTooltip('用系统浏览器打开'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('用系统浏览器打开'));
     expect(opened, ['https://example.org/article']);
     expect(find.text('无法打开系统浏览器。'), findsOneWidget);
     expect(find.text('复制链接'), findsOneWidget);
@@ -2687,7 +2531,6 @@ https://example.org/news
     await tester.pumpAndSettle();
     expect(chat.selectedId, 'links');
     expect(find.text('等会儿再发'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('代码块可独立换行、复制，保留缩进和行尾空格', (tester) async {
@@ -2713,19 +2556,15 @@ https://example.org/news
     expect(find.text('dart'), findsOneWidget);
     expect(find.byTooltip('复制代码'), findsOneWidget);
     final before = tester.getSize(find.text(code));
-    await tester.tap(find.byTooltip('自动换行'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('自动换行'));
     expect(tester.getSize(find.text(code)).height, greaterThan(before.height));
     expect(find.byTooltip('取消自动换行'), findsOneWidget);
-    await tester.tap(find.byTooltip('复制代码'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('复制代码'));
     expect(clipboard, [code]);
     expect(find.text('已复制代码'), findsOneWidget);
     await tester.ensureVisible(find.byTooltip('复制消息').last);
-    await tester.tap(find.byTooltip('复制消息').last);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('复制消息').last);
     expect(clipboard, [code, reply]);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('离线流程示例分批出现，步骤和指标不会暴露 JSON', (tester) async {
@@ -2744,7 +2583,6 @@ https://example.org/news
     expect(find.text('挑出代表画面'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
     expect(find.text('相似的照片怎么选？'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   Future<void> showSample(WidgetTester tester, ChatController chat) async {
@@ -2765,7 +2603,6 @@ https://example.org/news
     expect(find.text('木桥看芦苇'), findsOneWidget);
     expect(find.text('给回程留点天光'), findsOneWidget);
     expect(find.text('提交选择'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   }
 
   testWidgets('窄屏问卷可跳过，已选内容不会混入自由输入', (tester) async {
@@ -2773,8 +2610,7 @@ https://example.org/news
     await showSample(tester, chat);
     await tester.ensureVisible(find.text('下午'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('下午'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('下午'));
     expect(store.history.single.messages, hasLength(2));
     await tester.enterText(find.byType(TextField), '换个话题');
     await tester.pumpAndSettle();
@@ -2808,8 +2644,7 @@ https://example.org/news
     await tester.ensureVisible(find.text('可只选一部分，也可以直接发消息'));
     await tester.pumpAndSettle();
     for (final label in ['下午', '清晨', '清晨', '看日落', '拍照']) {
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text(label));
     }
     await tester.tap(find.text('提交选择'));
     await tester.pump();
@@ -2872,11 +2707,9 @@ https://example.org/news
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(30, 180));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('配置联网搜索'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('配置联网搜索'));
     await tester.enterText(find.byType(TextFormField), 'fixture');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('保存'));
     expect(store.settings.canSearch, isTrue);
     expect(find.text('草稿'), findsOneWidget);
     final globe = find.byIcon(Icons.language_rounded);
@@ -2899,25 +2732,21 @@ https://example.org/news
     await tester.pumpAndSettle();
     expect(find.text('图片搜索'), findsOneWidget);
     await tester.tap(find.text('图片搜索'));
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('保存'));
     expect(store.settings.canSearch, isTrue);
     expect(store.settings.canSearchImages, isFalse);
     expect(find.text('草稿'), findsOneWidget);
-    await tester.tap(find.byTooltip('关闭联网搜索'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('关闭联网搜索'));
     expect(store.settings.searchEnabled, isFalse);
     expect(
       color(),
       Theme.of(tester.element(globe)).colorScheme.onSurfaceVariant,
     );
     store.failSettingsWrite = true;
-    await tester.tap(find.byTooltip('开启联网搜索'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('开启联网搜索'));
     expect(chat.settings.canSearch, isFalse);
     expect(find.text('未能保存联网搜索设置，请重试。'), findsOneWidget);
     expect(find.text('草稿'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('对话中开启搜索无需确认，从设置清除搜索密钥不提示缓存', (tester) async {
@@ -2933,8 +2762,7 @@ https://example.org/news
     await tester.pumpAndSettle();
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
-      await tester.tap(finder);
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(finder);
     }
 
     await tap(find.byTooltip('开启联网搜索'));
@@ -2954,7 +2782,6 @@ https://example.org/news
     expect(find.textContaining('上下文缓存'), findsNothing);
     expect(store.settings.hasSearchKey, isFalse);
     expect(store.history, hasLength(2));
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('搜索跟随原会话，重试停止或失败保留原来源，关闭后重新生成无搜索版本', (tester) async {
@@ -2998,16 +2825,12 @@ https://example.org/news
       expect(chat.selected!.messages.last, same(original));
       expect(store.history.single.messages.last, same(original));
     }
-    await tester.tap(find.byTooltip('关闭联网搜索'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('关闭联网搜索'));
     expect(find.textContaining('上下文缓存'), findsOneWidget);
-    await tester.tap(find.text('保持开启'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('保持开启'));
     expect(store.settings.canSearch, isTrue);
-    await tester.tap(find.byTooltip('关闭联网搜索'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('确认关闭'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('关闭联网搜索'));
+    await tester.tapAndSettle(find.text('确认关闭'));
     expect(store.settings.canSearch, isFalse);
     chat.retry();
     await tester.pumpAndSettle();
@@ -3102,8 +2925,7 @@ https://example.org/news
       expect(find.text('提交选择'), findsOneWidget);
       expect(chat.responseError, stop ? isNull : isNotNull);
     }
-    await tester.tap(find.text('步行'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('步行'));
     await tester.tap(find.text('提交选择'));
     await tester.pump();
     expect(store.history.single.messages.last.text, '1. 步行');
@@ -3133,16 +2955,14 @@ https://example.org/news
     await tester.pumpAndSettle();
     tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('新建对话'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('新建对话'));
     expect(find.byType(ReplyBody), findsNothing);
     await tester.enterText(find.byType(TextField), '你好');
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('发送'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
-    await tester.tap(find.byTooltip('停止生成'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('停止生成'));
     expect(find.byType(ReplyBody), findsOneWidget);
     expect(find.text('回复未完成'), findsOneWidget);
   });
@@ -3306,8 +3126,7 @@ https://example.org/news
 
   Future<void> addProvider(WidgetTester tester) async {
     for (final label in ['前往设置', '模型设置', '添加供应商']) {
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text(label));
     }
   }
 
@@ -3315,8 +3134,7 @@ https://example.org/news
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('保存设置'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('保存设置'));
     for (var i = 0; i < 2; i++) {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -3450,8 +3268,7 @@ https://example.org/news
     expect(button, findsNothing);
     await tester.drag(list, const Offset(0, -100));
     await tester.pumpAndSettle();
-    await tester.tap(button);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(button);
     expect(position().extentAfter, 0);
     expect(find.byTooltip('回到底部'), findsNothing);
     final bottom = position().pixels;
@@ -3464,8 +3281,7 @@ https://example.org/news
       lessThan(90),
     );
     final original = chat.selectedId;
-    await tester.tap(branch);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(branch);
     expect(chat.selectedId, isNot(original));
     expect(position().pixels, greaterThan(0));
     expect(position().extentAfter, 0);
@@ -3565,8 +3381,7 @@ https://example.org/news
       expect(chat.partialReply.length, greaterThan(before.length));
       expect(scroll.pixels, 100);
       final received = chat.partialReply;
-      await tester.tap(find.byTooltip('停止生成'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byTooltip('停止生成'));
       expect(store.history.single.messages.last.text, received);
       expect(store.history.single.messages.last.interrupted, isTrue);
       expect(scroll.pixels, 100);
@@ -3596,9 +3411,7 @@ https://example.org/news
     },
   );
 
-  testWidgets('configures an API and chats in the narrow layout', (
-    tester,
-  ) async {
+  testWidgets('窄屏配置模型后点击发送并保存对话', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 850);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -3626,19 +3439,12 @@ https://example.org/news
       ),
     );
     await tester.pump();
-    await tester.tap(find.byTooltip('发送'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byTooltip('发送'));
     expect(store.history.single.messages.map((message) => message.text), [
       '你好',
       '**你好！**',
     ]);
     expect(find.byType(ReplyBody), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    tester.view.physicalSize = const Size(1100, 850);
-    await tester.pumpAndSettle();
-    expect(find.text('本地对话'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 }
 

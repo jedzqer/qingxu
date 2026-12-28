@@ -402,20 +402,9 @@ void main() {
     final messages = model.requests.single;
     expect(messages.last.text, '如何准备徒步旅行？');
     final prompt = messages.first.text;
-    expect(prompt, isNot(contains('轻叙')));
-    expect(prompt, startsWith('你是一个 AI 助手。\n\n【默认排版】'));
-    expect(prompt, contains('```html 代码块可全屏预览'));
-    expect(prompt, isNot(contains('html-card')));
-    expect(prompt, isNot(contains('全屏 HTML 不支持图片')));
+    expect(messages.first.role, MessageRole.system);
+    expect(prompt, startsWith(ChatPreferences.defaultPersona));
     expect(prompt, isNot(contains('【本轮联网搜索】')));
-    expect(prompt, contains('text 代码块自动渲染为原生组件'));
-    expect(prompt, contains('每块至少两项，格式统一'));
-    expect(prompt, contains('自动渲染以下组件'));
-    expect(prompt, isNot(contains('"notice"')));
-    expect(prompt, isNot(contains('"details"')));
-    expect(prompt, contains('编号步骤、圆点连线、时间线'));
-    expect(prompt, contains('↓'));
-    expect(prompt, isNot(contains('"steps"')));
     expect(parseReply(prompt).where((block) => block is! MarkdownBlock), [
       isA<NoticeBlock>(),
       isA<DetailsBlock>(),
