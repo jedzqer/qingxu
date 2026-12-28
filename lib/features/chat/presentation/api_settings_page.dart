@@ -114,7 +114,7 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                         Text(
                           providers.isEmpty
                               ? '添加提供模型的服务，或通过离线测试体验对话。'
-                              : '点击卡片编辑服务和模型。可分别配置对话、画图和决策模型。',
+                              : '点击卡片编辑服务和模型。',
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -132,16 +132,6 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: _saving ? null : () => _edit(catalog),
                           ),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _saving
-                              ? null
-                              : () async {
-                                  await addDrawingModel(context, widget.chat);
-                                  if (mounted) setState(() {});
-                                },
-                          icon: const Icon(Icons.palette_outlined),
-                          label: const Text('添加画图模型'),
                         ),
                         ExpansionTile(
                           key: ValueKey(providers.isEmpty),
@@ -304,32 +294,17 @@ class _CapabilityIcons extends StatelessWidget {
   }
 }
 
-Future<void> addDecisionModel(BuildContext context, ChatController chat) =>
-    _addModel(context, chat, ModelKind.decision);
-
-Future<void> addDrawingModel(BuildContext context, ChatController chat) =>
-    _addModel(context, chat, ModelKind.drawing);
-
-Future<void> _addModel(
-  BuildContext context,
-  ChatController chat,
-  ModelKind kind,
-) async {
+Future<void> addDecisionModel(BuildContext context, ChatController chat) async {
   final catalog = ModelCatalog(chat.settings);
-  final drawing = kind == ModelKind.drawing;
   final providers = catalog.providers
-      .where(
-        (provider) => drawing
-            ? ApiProfile.supportsDrawing(provider.format, provider.baseUrl)
-            : ApiProfile.isOpenRouterEndpoint(provider.baseUrl),
-      )
+      .where((provider) => ApiProfile.isOpenRouterEndpoint(provider.baseUrl))
       .toList();
   final ModelProvider? provider;
-  if (providers.length > 1 || drawing && providers.isNotEmpty) {
+  if (providers.length > 1) {
     final index = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text(drawing ? '选择画图供应商' : '选择 OpenRouter 供应商'),
+        title: const Text('选择 OpenRouter 供应商'),
         children: [
           for (final (index, provider) in providers.indexed)
             SimpleDialogOption(
@@ -354,8 +329,8 @@ Future<void> _addModel(
         chat: chat,
         catalog: catalog,
         provider: provider,
-        preset: drawing ? null : ProviderPreset.openRouter,
-        addKind: kind,
+        preset: ProviderPreset.openRouter,
+        addDecision: true,
       ),
     ),
   );

@@ -111,10 +111,13 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
-  testWidgets('独立添加画图模型，选择后才在对话中启用，切回对话类型后自动关闭工具', (tester) async {
+  testWidgets('通过统一入口添加画图模型，选择后才在对话中启用，切回对话类型后自动关闭工具', (tester) async {
     final store = await mount(tester, width: 390);
     await tap(tester, find.text('模型设置'));
-    await tap(tester, find.text('添加画图模型'));
+    expect(find.text('添加画图模型'), findsNothing);
+    await tap(tester, find.text('添加供应商'));
+    await tap(tester, find.byType(DropdownButton<ModelKind>));
+    await tap(tester, find.text('画图模型').last);
     await tester.enterText(find.byType(TextFormField).last, 'art-test');
     await tap(tester, find.text('保存设置'));
     expect(store.settings.profiles.single.canDraw, isTrue);
@@ -151,6 +154,31 @@ void main() {
     expect(store.settings.hasDrawingModels, isTrue);
     expect(store.settings.isConfigured, isFalse);
     expect(store.settings.drawingEnabled, isFalse);
+  });
+
+  testWidgets('同一供应商可手动添加对话模型，再从统一列表批量添加画图模型', (tester) async {
+    final store = await mount(
+      tester,
+      listModels: (_, _) async => const {
+        'art-one': ModelCapabilities(),
+        'art-two': ModelCapabilities(),
+      },
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('添加供应商'));
+    await tester.enterText(find.byType(TextFormField).last, 'chat-one');
+    await tap(tester, find.byTooltip('添加模型'));
+    await tap(tester, find.byType(DropdownButton<ModelKind>).first);
+    await tap(tester, find.text('画图模型').last);
+    await tap(tester, find.text('获取模型列表'));
+    await tap(tester, find.text('全选当前结果'));
+    await tap(tester, find.text('添加所选（2）'));
+    await tap(tester, find.text('保存设置'));
+    expect(store.settings.model, 'chat-one');
+    expect(
+      store.settings.profiles.where((p) => p.canDraw).map((p) => p.model),
+      unorderedEquals(['art-one', 'art-two']),
+    );
   });
 
   testWidgets('决策页无可用模型时可直接添加，保存后可切换', (tester) async {
@@ -236,6 +264,58 @@ void main() {
     await tap(tester, find.text(profile.model));
     expect(find.text('不支持图片输入'), findsOneWidget);
     expect(calls, 1);
+  });
+
+  testWidgets('编辑已有供应商只切换新模型类型也保护草稿，恢复原值后直接退出', (tester) async {
+    final store = await mount(
+      tester,
+      width: 390,
+      settings: const ApiSettings(model: 'sample'),
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('sample'));
+    expect(find.text('编辑供应商'), findsOneWidget);
+    final selector = find.byType(DropdownButton<ModelKind>);
+    await tap(tester, selector);
+    await tap(tester, find.text('画图模型').last);
+    await tap(tester, find.byType(BackButton));
+    expect(find.text('保存供应商设置？'), findsOneWidget);
+    await tap(tester, find.text('继续编辑'));
+    expect(
+      tester.widget<DropdownButton<ModelKind>>(selector).value,
+      ModelKind.drawing,
+    );
+    await back(tester);
+    await tap(tester, find.text('保存并返回'));
+    expect(find.text('请输入画图模型 ID 或从列表中添加模型。'), findsOneWidget);
+    await tap(tester, selector);
+    await tap(tester, find.text('对话模型').last);
+    await back(tester);
+    expect(find.text('保存供应商设置？'), findsNothing);
+    expect(find.text('添加供应商'), findsOneWidget);
+    expect(store.settings.model, 'sample');
+  });
+
+  testWidgets('编辑已有供应商的名称和模型类型，返回时可以放弃或保存', (tester) async {
+    final store = await mount(
+      tester,
+      settings: const ApiSettings(model: 'sample'),
+    );
+    await tap(tester, find.text('模型设置'));
+    await tap(tester, find.text('sample'));
+    await tester.enterText(find.byType(TextFormField).first, '临时名称');
+    await tester.pumpAndSettle();
+    await back(tester);
+    await tap(tester, find.text('放弃更改'));
+    expect(find.text('临时名称'), findsNothing);
+    await tap(tester, find.text('sample'));
+    await tap(tester, find.byTooltip('添加模型'));
+    await tap(tester, find.text('sample'));
+    await tap(tester, find.byType(DropdownButtonFormField<ModelKind>));
+    await tap(tester, find.text('画图模型').last);
+    await back(tester);
+    await tap(tester, find.text('保存并返回'));
+    expect(store.settings.profiles.single.canDraw, isTrue);
   });
 
   testWidgets('供应商返回时保留未添加的模型名，写入失败可重试，能力恢复原值不再提示', (tester) async {

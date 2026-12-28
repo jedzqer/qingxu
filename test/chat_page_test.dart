@@ -280,7 +280,12 @@ void main() {
       await tester.tap(find.widgetWithText(ListTile, '画图模型'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('画图历史'), findsOneWidget);
-      expect(find.text('添加画图模型'), findsOneWidget);
+      await tester.tap(find.text('前往模型设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加供应商'), findsOneWidget);
+      expect(find.text('添加画图模型'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byTooltip('画图历史'), findsNothing);

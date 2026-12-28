@@ -68,9 +68,16 @@ class _DrawingPageState extends State<DrawingPage> {
     return KeyEventResult.handled;
   }
 
+  Future<void> _openSettings() async {
+    _focus.unfocus();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => ApiSettingsPage(chat: widget.chat)),
+    );
+  }
+
   Future<void> _chooseModel() async {
     _focus.unfocus();
-    if (_models.isEmpty) return addDrawingModel(context, widget.chat);
+    if (_models.isEmpty) return _openSettings();
     final selected = await showDialog<ApiProfile>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -171,16 +178,7 @@ class _DrawingPageState extends State<DrawingPage> {
             ),
             IconButton(
               tooltip: '模型设置',
-              onPressed: canConfigure
-                  ? () {
-                      _focus.unfocus();
-                      Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => ApiSettingsPage(chat: widget.chat),
-                        ),
-                      );
-                    }
-                  : null,
+              onPressed: canConfigure ? _openSettings : null,
               icon: const Icon(Icons.settings_outlined),
             ),
           ],
@@ -201,12 +199,12 @@ class _DrawingPageState extends State<DrawingPage> {
                       onPressed: canConfigure ? _chooseModel : null,
                       icon: Icon(
                         model == null
-                            ? Icons.add_rounded
+                            ? Icons.settings_outlined
                             : Icons.expand_more_rounded,
                       ),
                       iconAlignment: IconAlignment.end,
                       label: Text(
-                        model?.model ?? '添加画图模型',
+                        model?.model ?? '前往模型设置',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),

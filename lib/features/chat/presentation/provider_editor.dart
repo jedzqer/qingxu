@@ -6,15 +6,13 @@ class _ProviderEditor extends StatefulWidget {
     required this.catalog,
     this.provider,
     this.preset,
-    this.addKind = ModelKind.chat,
+    this.addDecision = false,
   });
   final ChatController chat;
   final ModelCatalog catalog;
   final ModelProvider? provider;
   final ProviderPreset? preset;
-  final ModelKind addKind;
-  bool get addDecision => addKind == ModelKind.decision;
-  bool get addDrawing => addKind == ModelKind.drawing;
+  final bool addDecision;
 
   @override
   State<_ProviderEditor> createState() => _ProviderEditorState();
@@ -49,6 +47,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   late final _capabilities = {..._initialModels};
   late final _decisionModels = {..._initialDecisionModels};
   late final _drawingModels = <String>{...?_original?.drawingModels};
+  bool _newDrawing = false;
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
   late ApiFormat _format =
@@ -60,7 +59,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
 
   late final _fields = Listenable.merge([_name, _url, _key, _model]);
 
-  bool get _dirty {
+  bool get _providerChanged {
     final original = _original;
     final preset = widget.preset;
     final format =
@@ -169,12 +168,15 @@ class _ProviderEditorState extends State<_ProviderEditor> {
 
   Set<String> get _savedDrawingModels => {
     ..._drawingModels,
-    if (widget.addDrawing)
-      ..._pending.where((id) => !_capabilities.containsKey(id)),
+    if (_newDrawing) ..._pending.where((id) => !_capabilities.containsKey(id)),
   };
 
   String? _validateModels(String? _) {
     final ids = _pending;
+    // The type selector alone is a draft, not a saved provider preference.
+    if (_newDrawing && ids.isEmpty && !_providerChanged) {
+      return '请输入画图模型 ID 或从列表中添加模型。';
+    }
     if (ids.isEmpty && _capabilities.isEmpty) return '请输入模型 ID 或从列表中添加模型。';
     if (ids.any((id) => id.length > 512)) return '模型 ID 最长为 512 个字符。';
     if (ids.any((id) => RegExp(r'[\x00-\x1f]').hasMatch(id))) {
@@ -204,7 +206,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
           }
         }
         _decisionModels.addAll(fresh);
-      } else if (widget.addDrawing) {
+      } else if (_newDrawing) {
         _drawingModels.addAll(fresh);
       }
       _editingModel = fresh.firstOrNull ?? additions.keys.firstOrNull;
@@ -410,10 +412,6 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         _addressField.currentContext!,
         alignment: .35,
       );
-      return;
-    }
-    if (widget.addDrawing && drawingModels.isEmpty) {
-      setState(() => _error = '请添加画图模型，或点开已有模型将类型切换为画图模型。');
       return;
     }
     if (decisionModels.isNotEmpty && !ApiProfile.isOpenRouterEndpoint(url)) {
@@ -744,11 +742,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Text('连接设置', style: theme.textTheme.titleMedium),
-      if (widget.addDrawing)
-        const Text(
-          '支持 OpenRouter 和兼容 OpenAI /images/generations 接口的服务。请选择 OpenAI 协议并填写基础地址。',
-        )
-      else if (_original == null)
+      if (_original == null)
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -764,6 +758,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                       ..['mock'] = const ModelCapabilities();
                     _decisionModels.clear();
                     _drawingModels.clear();
+                    _newDrawing = false;
                     _editingModel = 'mock';
                     _key.clear();
                     setState(() {
@@ -879,8 +874,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
               icon: const Icon(Icons.cloud_download_outlined, size: 18),
               label: const Text('获取模型列表'),
             ),
-          if (widget.chat.listDecisionModels case final load?
-              when !widget.addDrawing)
+          if (widget.chat.listDecisionModels case final load?)
             ValueListenableBuilder(
               valueListenable: _url,
               builder: (context, value, _) =>
@@ -894,6 +888,39 @@ class _ProviderEditorState extends State<_ProviderEditor> {
             ),
         ],
       ),
+      if (!widget.addDecision)
+        Row(
+          children: [
+            const Text('新模型类型'),
+            const SizedBox(width: 16),
+            Expanded(
+              child: DropdownButton<ModelKind>(
+                value: _newDrawing ? ModelKind.drawing : ModelKind.chat,
+                isExpanded: true,
+                items: [
+                  for (final kind in [ModelKind.chat, ModelKind.drawing])
+                    DropdownMenuItem(value: kind, child: Text(kind.label)),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (kind) {
+                        setState(() {
+                          _newDrawing = kind == ModelKind.drawing;
+                          _error = null;
+                        });
+                        if (_modelField.currentState?.hasError == true) {
+                          _modelField.currentState!.validate();
+                        }
+                      },
+              ),
+            ),
+          ],
+        ),
+      if (_newDrawing)
+        Text(
+          '适用于手动输入和列表中选取的新模型。需要 OpenRouter 或兼容 OpenAI 图片生成接口的服务。',
+          style: theme.textTheme.bodySmall,
+        ),
       const SizedBox(height: 10),
       TextFormField(
         key: _modelField,
@@ -908,9 +935,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         decoration: InputDecoration(
           labelText: '模型名称',
           hintText: '输入模型 ID',
-          helperText: widget.addDrawing
-              ? '新模型将作为画图模型添加。可用换行或逗号分隔。'
-              : '可批量粘贴，用换行或逗号分隔。',
+          helperText: '可批量粘贴，用换行或逗号分隔。',
           helperMaxLines: 2,
           errorMaxLines: 2,
           suffixIcon: IconButton(
@@ -961,7 +986,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _fields,
     builder: (context, child) => UnsavedChangesScope(
-      dirty: _dirty,
+      dirty: _newDrawing || _providerChanged,
       saving: _saving,
       title: '保存供应商设置？',
       onSave: _save,
@@ -974,15 +999,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final theme = Theme.of(context);
     final ids = _capabilities.keys.toList();
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.addDrawing
-              ? '添加画图模型'
-              : _original == null
-              ? '添加供应商'
-              : '编辑供应商',
-        ),
-      ),
+      appBar: AppBar(title: Text(_original == null ? '添加供应商' : '编辑供应商')),
       bottomNavigationBar: SettingsSaveBar(
         onSave: _save,
         saving: _saving,

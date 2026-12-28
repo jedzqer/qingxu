@@ -103,8 +103,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           if (drawing)
             ListTile(
-              leading: const Icon(Icons.add_rounded),
-              title: const Text('添加画图模型'),
+              leading: const Icon(Icons.settings_outlined),
+              title: const Text('前往模型设置'),
               onTap: () => Navigator.pop(context, -2),
             )
           else
@@ -117,9 +117,8 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!mounted || result == null || widget.chat.settings != settings) return;
     if (result == -2) {
-      await addDrawingModel(context, widget.chat);
+      await _openModel();
       if (!mounted) return;
-      setState(() {});
       if (widget.chat.settings != settings &&
           widget.chat.settings.hasDrawingModels) {
         await _chooseAuxiliaryModel(drawing: true);
