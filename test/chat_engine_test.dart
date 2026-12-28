@@ -1622,7 +1622,26 @@ void main() {
     expect(reply.usage?.cachedTokens, 2048);
   });
 
-  test('上下文按用户发言计轮，默认保留全部，排除中断的回复', () async {
+  test('意外断流后续写保留原问题和已收到的正文，连续续写不丢失前文', () async {
+    final model = _RecordingModel()..interruptFirst = true;
+    final chat = ChatController(_ReceiptStore(), ChatEngine(model, const []));
+    addTearDown(chat.dispose);
+    await chat.load();
+    expect(chat.send('写一个故事'), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(chat.selected!.messages.last.interrupted, isTrue);
+    for (final prompt in ['请接着写！', '继续']) {
+      expect(chat.send(prompt), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      final sent = model.requests.last;
+      expect(sent[1].text, startsWith('写一个故事'));
+      expect(sent[2].role, MessageRole.assistant);
+      expect(sent[2].text, '小猫走到');
+      expect(sent.last.text, startsWith(prompt));
+    }
+  });
+
+  test('上下文按用户发言计轮，默认保留全部，未续写时排除中断的回复', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final requests = <List<String>>[];
@@ -1715,7 +1734,9 @@ void main() {
       expect(request.containsKey('tools'), isFalse);
       expect(request.containsKey('temperature'), isFalse);
       final messages = request['messages'] as List;
-      expect(messages.map((m) => m['role']), ['system', 'user']);
+      expect(messages.map((m) => m['role']), ['system', 'assistant', 'user']);
+      expect(messages[1]['content'], '中断的内容');
+      expect(messages.last['content'], '继续');
       final prompt = messages.first['content'] as String;
       expect(prompt, contains('```qingxu'));
       expect(prompt, isNot(contains('html-card')));
@@ -1827,6 +1848,7 @@ class _Search implements WebSearchClient {
 
 class _RecordingModel implements ModelClient {
   final requests = <List<ModelMessage>>[];
+  bool interruptFirst = false;
 
   @override
   Future<ModelReply> complete({
@@ -1839,6 +1861,10 @@ class _RecordingModel implements ModelClient {
     expect(settings.tavilyApiKey, isEmpty);
     expect(tools, isEmpty);
     requests.add(messages);
+    if (interruptFirst && requests.length == 1) {
+      onText('小猫走到');
+      throw const ChatException('连接中断');
+    }
     onText('完成');
     return const ModelReply('完成', []);
   }

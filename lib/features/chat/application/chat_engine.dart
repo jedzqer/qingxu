@@ -14,6 +14,11 @@ import 'message_time.dart';
 part 'chat_prompts.dart';
 part 'search_tools.dart';
 
+final _continueReply = RegExp(
+  r'^(?:(?:请|麻烦你?)?(?:继续|接着|续写|接上文|接着上文)(?:写|说|讲|回答|输出|生成|往下写|下去|吧|一下)?|continue|go on)[s。！!，,.…]*$',
+  caseSensitive: false,
+);
+
 bool shouldSearch(ApiSettings settings, ChatMessage? message) =>
     settings.canSearch &&
     message != null &&
@@ -145,7 +150,22 @@ class ChatEngine {
     ];
     for (var i = start; i < history.length; i++) {
       final message = history[i];
-      if (message.interrupted || message.role == MessageRole.system) continue;
+      if (message.role == MessageRole.system) continue;
+      if (message.interrupted) {
+        // Only replay visible text when the next user message resumes it.
+        // A partial turn may contain unresolved tool calls or native blocks.
+        if (message.role == MessageRole.assistant &&
+            message.text.trim().isNotEmpty &&
+            i + 1 < history.length) {
+          final next = history[i + 1];
+          if (next.role == MessageRole.user &&
+              !next.interrupted &&
+              _continueReply.hasMatch(next.text.trim())) {
+            messages.add(ModelMessage(message.role, message.text));
+          }
+        }
+        continue;
+      }
       final turn = message.modelTurn;
       if (message.role == MessageRole.assistant &&
           turn != null &&
