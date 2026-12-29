@@ -9,6 +9,27 @@ import 'package:qingxu/features/chat/domain/reply_content.dart';
 import 'package:qingxu/features/chat/presentation/reply_html.dart';
 
 void main() {
+  testWidgets('透明 HTML 卡片有边框时不再套外框，纯文本保留默认卡片', (tester) async {
+    for (final source in [
+      '<div style="padding:12px;border:1px solid red">内容</div>',
+      '<section><div style="border-style:solid">内容</div></section>',
+      '<p>内容</p>',
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReplyHtml(block: HtmlBlock(source, page: false)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(Card),
+        source.startsWith('<p>') ? findsOneWidget : findsNothing,
+      );
+    }
+  });
+
   testWidgets('内嵌卡片背景铺满宽度，只保留 HTML 指定的内边距', (tester) async {
     for (final property in [
       'background-color',

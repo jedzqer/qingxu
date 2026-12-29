@@ -14,7 +14,9 @@ import 'reply_code.dart';
 import 'reply_details.dart';
 import 'reply_questions.dart';
 import 'reply_html.dart';
+import 'reply_formula.dart';
 import 'reply_image.dart';
+import 'reply_inline.dart';
 import 'search_results.dart';
 import 'streaming_markdown.dart';
 import 'streaming_text.dart';
@@ -162,7 +164,7 @@ class _ReplyBodyState extends State<ReplyBody> {
             DetailsBlock(content: final text):
           md.Document(
             extensionSet: _replyExtensions,
-            inlineSyntaxes: [citations],
+            inlineSyntaxes: [FormulaSyntax(), ReplyInlineSyntax(), citations],
             encodeHtml: false,
           ).parseLines(text.split('\n')).forEach(collect);
         case SearchImageBlock():
@@ -261,8 +263,16 @@ class _ReplyBodyState extends State<ReplyBody> {
       data: text,
       live: live,
       styleSheet: sheet,
-      inlineSyntaxes: search == null ? null : [CitationSyntax(search.sources)],
+      inlineSyntaxes: [
+        FormulaSyntax(),
+        ReplyInlineSyntax(),
+        if (search != null) CitationSyntax(search.sources),
+      ],
       builders: {
+        'formula': FormulaBuilder(),
+        'mark': HighlightBuilder(),
+        'sup': ScriptBuilder(),
+        'sub': ScriptBuilder(),
         ...readingTableBuilders,
         'img': images,
         'pre': ReplyCodeBuilder(live: live),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'reply_formula.dart';
 import 'reply_image.dart';
 import 'search_results.dart';
 
@@ -65,6 +66,12 @@ class _TableNode extends md.Element {
 
   InlineSpan _span(md.Node node, MarkdownBuilder builder) {
     if (node is! md.Element) return TextSpan(text: node.textContent);
+    if (node.tag == 'formula') {
+      return WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: formulaWidget(node, builder.styleSheet.p, inTable: true),
+      );
+    }
     if (node.tag == 'img') {
       final alt = node.attributes['alt'] ?? '';
       final images = builder.builders['img'];
@@ -83,6 +90,17 @@ class _TableNode extends md.Element {
       return TextSpan(text: alt.isEmpty ? '[图片]' : '[图片：$alt]');
     }
     if (node.tag == 'br') return const TextSpan(text: '\n');
+    if (const {'mark', 'sup', 'sub'}.contains(node.tag)) {
+      final child = builder.builders[node.tag]?.visitElementAfterWithContext(
+        builder.delegate.context,
+        node,
+        null,
+        builder.styleSheet.p,
+      );
+      if (child != null) {
+        return WidgetSpan(alignment: PlaceholderAlignment.middle, child: child);
+      }
+    }
     if (node.tag == 'citation') {
       final digits = node.attributes['id']!
           .split('')

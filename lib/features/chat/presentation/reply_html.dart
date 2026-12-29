@@ -244,6 +244,16 @@ class ReplyHtml extends StatelessWidget {
       }
       return content();
     }
+    // A transparent wrapper can contain one or more framed panels.
+    final border = RegExp(
+      r'(?:^|;)\s*border(?:-(?:top|right|bottom|left))?(?:-(?:width|style))?\s*:',
+      caseSensitive: false,
+    );
+    if (doc.body!
+        .querySelectorAll('[style]')
+        .any((element) => border.hasMatch(element.attributes['style']!))) {
+      return content();
+    }
     return Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,

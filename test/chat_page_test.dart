@@ -6,7 +6,9 @@ import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_math_fork/flutter_math.dart' show Math;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mermaid_flutter/mermaid_flutter.dart' show MermaidDiagram;
 import 'package:qingxu/app/qingxu_app.dart';
 import 'package:qingxu/features/chat/application/chat_controller.dart';
 import 'package:qingxu/features/chat/application/chat_engine.dart';
@@ -2533,6 +2535,89 @@ https://example.org/news
     await tester.pumpAndSettle();
     expect(chat.selectedId, 'links');
     expect(find.text('等会儿再发'), findsOneWidget);
+  });
+
+  testWidgets('图表与数学代码块支持离线预览和源码切换', (tester) async {
+    const graph = 'flowchart TD\nA[开始] --> B[结束]';
+    const reply = '~~~mermaid\n$graph\n~~~\n\n~~~math\nx^2\n~~~';
+    final (chat, _) = await mount(
+      tester,
+      width: 320,
+      history: [
+        Conversation(
+          id: 'graph',
+          messages: const [
+            ChatMessage(MessageRole.user, '示例'),
+            ChatMessage(MessageRole.assistant, reply),
+          ],
+        ),
+      ],
+    );
+    chat.select('graph');
+    await tester.pumpAndSettle();
+    expect(find.byType(MermaidDiagram), findsOneWidget);
+    expect(find.byType(Math), findsOneWidget);
+    expect(find.text(graph), findsNothing);
+    await tester.tapAndSettle(find.byTooltip('查看源码').first);
+    expect(find.text(graph), findsOneWidget);
+    await tester.tapAndSettle(find.byTooltip('查看预览'));
+    expect(find.byType(MermaidDiagram), findsOneWidget);
+  });
+
+  testWidgets('正文与表格支持高亮、上下标和换行，行内代码保留标记', (tester) async {
+    const reply =
+        '==重点== H<sub>2</sub>O x<sup>3</sup> `==示例==`\n\n|说明|\n|---|\n|<mark>提示</mark><br>下一行|';
+    final (chat, _) = await mount(
+      tester,
+      width: 320,
+      history: [
+        Conversation(
+          id: 'marks',
+          messages: const [
+            ChatMessage(MessageRole.user, '排版'),
+            ChatMessage(MessageRole.assistant, reply),
+          ],
+        ),
+      ],
+    );
+    chat.select('marks');
+    await tester.pumpAndSettle();
+    for (final text in ['重点', '2', '3', '提示']) {
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(find.textContaining('==示例==', findRichText: true), findsWidgets);
+    expect(find.textContaining('<br>', findRichText: true), findsNothing);
+  });
+
+  testWidgets('公式支持中文单位和多种分隔符，跳过价格和代码', (tester) async {
+    const reply =
+        r'$$ 360^\circ\div24=15^\circ $$  $$ 19\times365.2422=6939.6018天 $$'
+        '\n\n'
+        r'$x_1$ 和 \(x^2\) 以及 \[\frac{1}{2}\]'
+        '\n\n'
+        r'$5 和 $10  `$x$`'
+        '\n\n|表达式|\n|---|\n'
+        r'|$a+b$|'
+        '\n\n'
+        r'$\unknowncommand$';
+    final (chat, _) = await mount(
+      tester,
+      width: 320,
+      history: [
+        Conversation(
+          id: 'math',
+          messages: const [
+            ChatMessage(MessageRole.user, '计算'),
+            ChatMessage(MessageRole.assistant, reply),
+          ],
+        ),
+      ],
+    );
+    chat.select('math');
+    await tester.pumpAndSettle();
+    expect(find.byType(Math), findsNWidgets(7));
+    expect(find.text(r'$\unknowncommand$'), findsOneWidget);
+    expect(find.textContaining(r'$$'), findsNothing);
   });
 
   testWidgets('代码块可独立换行、复制，保留缩进和行尾空格', (tester) async {

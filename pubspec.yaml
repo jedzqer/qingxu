@@ -17,8 +17,10 @@ dependencies:
   # This version includes the Android Gradle Plugin 9 compatibility fix.
   flutter_inappwebview: 6.2.0-beta.3
   flutter_markdown_plus: ^1.1.0
+  flutter_math_fork: ^0.7.4
   flutter_secure_storage: ^11.2.0
   markdown: ^7.4.0
+  mermaid_flutter: ^0.8.0
   path_provider: ^2.1.7
   sqlite3: ^3.9.4
   url_launcher: ^6.3.3
