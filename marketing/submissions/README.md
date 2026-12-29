@@ -39,3 +39,7 @@ HelloGitHub 投稿 https://github.com/521xueweihan/HelloGitHub/issues/5468
 ## 科技爱好者周刊投稿
 
 2026-12-29 通过 ruanyf/weekly 的 GitHub Issue 提交作者自荐：https://github.com/ruanyf/weekly/issues/16445 。正文为单独改写的口语化版本，附排版示意图和下载链接，并注明图片是排版示意、不是应用截图。
+
+## 中国独立开发者项目列表投稿
+
+2026-12-29 提交 PR：https://github.com/1c7/chinese-independent-developer/pull/2830 ，同一条目同时加入轻叙 Qingxu 和 Manga Translator，等待合并。
