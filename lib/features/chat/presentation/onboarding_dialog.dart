@@ -77,7 +77,9 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
                 Text(settings.baseUrl),
                 const SizedBox(height: 12),
                 const Text('发送消息前，请确认模型和服务地址正确。对话内容将发送给这个服务。'),
-              ] else if (settings.hasDrawingModels)
+              ] else if (settings.hasVoiceModels)
+                const Text('语音模型已配置。进入轻叙后，可从侧边栏打开语音对话。')
+              else if (settings.hasDrawingModels)
                 const Text('画图模型已配置。进入轻叙后，可从侧边栏打开画图页。')
               else if (decisionConfigured)
                 const Text('决策模型已配置。进入轻叙后，可从侧边栏打开决策页。')
@@ -96,7 +98,10 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
           TextButton(
             onPressed: _saving ? null : _finish,
             child: Text(
-              configured || decisionConfigured || settings.hasDrawingModels
+              configured ||
+                      decisionConfigured ||
+                      settings.hasVoiceModels ||
+                      settings.hasDrawingModels
                   ? '进入轻叙'
                   : '稍后设置',
             ),

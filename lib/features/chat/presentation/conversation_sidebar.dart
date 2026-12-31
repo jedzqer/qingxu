@@ -15,6 +15,7 @@ class ConversationSidebar extends StatefulWidget {
     required this.onSettings,
     required this.onDecision,
     required this.onDrawing,
+    required this.onVoice,
     required this.dismissOnSelect,
   });
 
@@ -24,6 +25,7 @@ class ConversationSidebar extends StatefulWidget {
   final VoidCallback onSettings;
   final VoidCallback onDecision;
   final VoidCallback onDrawing;
+  final VoidCallback onVoice;
   final bool dismissOnSelect;
 
   @override
@@ -154,6 +156,12 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                               '画图模型',
                               '输入提示词，生成图片',
                               widget.onDrawing,
+                            ),
+                            _shortcut(
+                              Icons.graphic_eq_rounded,
+                              '语音对话',
+                              '与 AI 实时交谈',
+                              widget.onVoice,
                             ),
                           ],
                         ),

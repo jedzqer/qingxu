@@ -234,6 +234,14 @@ void main() {
     ]);
   });
   for (final width in [390.0, 960.0]) {
+    testWidgets('语音页可以添加模型 $width', (tester) async {
+      await mount(tester, width: width);
+      if (width < 800) await tester.tapAndSettle(find.byTooltip('打开侧边栏'));
+      await tester.tapAndSettle(find.widgetWithText(ListTile, '语音对话'));
+      await tester.tapAndSettle(find.text('添加语音模型'));
+      expect(find.text('添加供应商'), findsOneWidget);
+      expect(find.text('OpenRouter'), findsWidgets);
+    });
     testWidgets('画图模型入口在窄屏与宽屏均可用 $width', (tester) async {
       await mount(tester, width: width);
       if (width < 800) {
@@ -361,6 +369,29 @@ void main() {
     expect(find.byType(DrawingPreview), findsNothing);
   });
 
+  testWidgets('语音页可以切换模型，开始前不请求录音', (tester) async {
+    final (chat, _) = await mount(tester, width: 960);
+    await chat.saveSettings(
+      chat.settings.copyWith(
+        profiles: [
+          for (final id in ['model1', 'model2'])
+            ApiProfile(
+              name: 'OpenRouter',
+              baseUrl: 'https://openrouter.ai/api/v1',
+              model: id,
+              apiKey: 'fixture',
+              kind: ModelKind.voice,
+            ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.widgetWithText(ListTile, '语音对话'));
+    await tester.tapAndSettle(find.text('model1 · OpenRouter'));
+    await tester.tapAndSettle(find.text('model2 · OpenRouter').last);
+    expect(find.text('model2 · OpenRouter'), findsOneWidget);
+    expect(find.text('开始对话'), findsOneWidget);
+  });
   testWidgets('决策模型选择列表显示各模型的图片输入能力', (tester) async {
     final (chat, _) = await mount(tester, width: 320);
     const profiles = [

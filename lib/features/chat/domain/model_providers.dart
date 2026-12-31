@@ -204,6 +204,7 @@ class ModelProvider {
     required this.enabled,
     this.decisionModels = const {},
     this.drawingModels = const {},
+    this.voiceModels = const {},
   });
 
   final String name;
@@ -214,10 +215,13 @@ class ModelProvider {
   final bool enabled;
   final Set<String> decisionModels;
   final Set<String> drawingModels;
+  final Set<String> voiceModels;
 
   Iterable<String> get chatModels => models.keys.where(
     (model) =>
-        !decisionModels.contains(model) && !drawingModels.contains(model),
+        !decisionModels.contains(model) &&
+        !drawingModels.contains(model) &&
+        !voiceModels.contains(model),
   );
 
   ModelProvider withEnabled(bool value) => ModelProvider(
@@ -229,6 +233,7 @@ class ModelProvider {
     enabled: value,
     decisionModels: decisionModels,
     drawingModels: drawingModels,
+    voiceModels: voiceModels,
   );
 
   Iterable<ApiProfile> get profiles => models.entries.map(
@@ -244,6 +249,8 @@ class ModelProvider {
           ? ModelKind.decision
           : drawingModels.contains(entry.key)
           ? ModelKind.drawing
+          : voiceModels.contains(entry.key)
+          ? ModelKind.voice
           : ModelKind.chat,
     ),
   );
@@ -287,6 +294,10 @@ class ModelCatalog {
                 : item.capabilities,
         }),
         enabled: selected || first.enabled,
+        voiceModels: Set.unmodifiable([
+          for (final item in group)
+            if (item.kind == ModelKind.voice) item.model,
+        ]),
         drawingModels: Set.unmodifiable([
           for (final item in group)
             if (item.kind == ModelKind.drawing) item.model,

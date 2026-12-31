@@ -91,7 +91,8 @@ enum ApiFormat { chatCompletions, responses, anthropic, gemini }
 enum ModelKind {
   chat('对话模型'),
   decision('决策模型'),
-  drawing('画图模型');
+  drawing('画图模型'),
+  voice('语音模型');
 
   const ModelKind(this.label);
   final String label;
@@ -248,6 +249,12 @@ class ApiProfile {
       model.isNotEmpty &&
       ApiSettings.isValidBaseUrl(baseUrl);
 
+  bool get canTalk =>
+      enabled &&
+      kind == ModelKind.voice &&
+      model.trim().isNotEmpty &&
+      apiKey.trim().isNotEmpty &&
+      isOpenRouterEndpoint(baseUrl);
   bool get canDecide =>
       enabled &&
       kind == ModelKind.decision &&
@@ -325,6 +332,7 @@ class ApiSettings {
     (profile) => profile.enabled && profile.kind == ModelKind.chat,
   );
   bool get hasDecisionModels => profiles.any((profile) => profile.canDecide);
+  bool get hasVoiceModels => profiles.any((p) => p.canTalk);
   bool get hasDrawingModels => profiles.any((p) => p.canDraw);
   ApiProfile? get drawingProfile =>
       profiles.where((p) => p.drawingTool && p.canDraw).firstOrNull;

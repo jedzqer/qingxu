@@ -26,6 +26,7 @@ void main() {
     ),
     listModels: fetchProviderModels,
     listDecisionModels: fetchOpenRouterDecisionModels,
+    listVoiceModels: fetchOpenRouterVoiceModels,
     sync: SyncController(store),
     loadCapabilities: fetchModelCapabilities,
   );

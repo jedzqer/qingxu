@@ -7,12 +7,14 @@ class _ProviderEditor extends StatefulWidget {
     this.provider,
     this.preset,
     this.addDecision = false,
+    this.addVoice = false,
   });
   final ChatController chat;
   final ModelCatalog catalog;
   final ModelProvider? provider;
   final ProviderPreset? preset;
   final bool addDecision;
+  final bool addVoice;
 
   @override
   State<_ProviderEditor> createState() => _ProviderEditorState();
@@ -46,6 +48,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   };
   late final _capabilities = {..._initialModels};
   late final _decisionModels = {..._initialDecisionModels};
+  late final _voiceModels = <String>{...?_original?.voiceModels};
   late final _drawingModels = <String>{...?_original?.drawingModels};
   String? _editingModel;
   late final _key = TextEditingController(text: _original?.apiKey);
@@ -70,6 +73,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         _key.text.trim() != (original?.apiKey ?? '') ||
         _enabled != (original?.enabled ?? true) ||
         _model.text.trim().isNotEmpty) {
+      return true;
+    }
+    if (!setEquals(_voiceModels, _original?.voiceModels ?? const <String>{})) {
       return true;
     }
     if (!setEquals(_decisionModels, _initialDecisionModels)) return true;
@@ -159,6 +165,11 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       .where((id) => id.isNotEmpty)
       .toSet();
 
+  Set<String> get _savedVoiceModels => {
+    ..._voiceModels,
+    if (widget.addVoice)
+      ..._pending.where((id) => !_capabilities.containsKey(id)),
+  };
   Set<String> get _savedDecisionModels => {
     ..._decisionModels,
     if (widget.addDecision)
@@ -178,6 +189,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   void _addModels(
     Map<String, ModelCapabilities> additions, {
     bool decisions = false,
+    bool voice = false,
   }) {
     final fresh = additions.keys
         .where((id) => !_capabilities.containsKey(id))
@@ -186,6 +198,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       for (final id in fresh) {
         _capabilities[id] = additions[id]!;
       }
+      if (voice) _voiceModels.addAll(fresh);
       if (decisions) {
         for (final entry in additions.entries) {
           final images = entry.value.decisionImageInput;
@@ -208,12 +221,14 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final ids = _pending;
     if (ids.isEmpty) return;
     _model.clear();
-    _addModels({
-      for (final id in ids) id: const ModelCapabilities(),
-    }, decisions: widget.addDecision);
+    _addModels(
+      {for (final id in ids) id: const ModelCapabilities()},
+      decisions: widget.addDecision,
+      voice: widget.addVoice,
+    );
   }
 
-  Future<void> _fetchModels() async {
+  Future<void> _fetchModels({bool voice = false}) async {
     FocusScope.of(context).unfocus();
     for (final field in [_addressField, _keyField]) {
       if (!field.currentState!.validate()) {
@@ -221,19 +236,27 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         return;
       }
     }
-    final load = widget.chat.listModels;
+    if (voice && _key.text.trim().isEmpty) {
+      setState(() => _error = '请输入 OpenRouter API Key。');
+      return;
+    }
+    final load = voice ? widget.chat.listVoiceModels : widget.chat.listModels;
     if (load == null) return;
     final settings = ApiSettings(
       format: _format,
       baseUrl: _url.text.trim(),
       apiKey: _key.text.trim(),
     );
-    await _pickModels((cancellation) => load(settings, cancellation));
+    await _pickModels(
+      (cancellation) => load(settings, cancellation),
+      voice: voice,
+    );
   }
 
   Future<void> _pickModels(
     DecisionModelListLoader load, {
     bool decisions = false,
+    bool voice = false,
   }) async {
     FocusScope.of(context).unfocus();
     final added = await showDialog<Map<String, ModelCapabilities>>(
@@ -252,7 +275,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         decisions: decisions,
       ),
     );
-    if (mounted && added != null) _addModels(added, decisions: decisions);
+    if (mounted && added != null) {
+      _addModels(added, decisions: decisions, voice: voice);
+    }
   }
 
   Future<void> _supplement(ProviderPreset? preset) async {
@@ -267,7 +292,11 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final suggestions = <String, List<CapabilityCandidate>>{};
     late final index = CapabilitySuggestions(catalog);
     for (final id in _capabilities.keys) {
-      if (_decisionModels.contains(id) || _drawingModels.contains(id)) continue;
+      if (_decisionModels.contains(id) ||
+          _voiceModels.contains(id) ||
+          _drawingModels.contains(id)) {
+        continue;
+      }
       final exact = catalog.lookup(id, provider: preset?.id);
       if (exact != null) {
         matches[id] = exact;
@@ -390,6 +419,10 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     }
     final url = _url.text.trim();
     final decisionModels = _savedDecisionModels;
+    if (_savedVoiceModels.isNotEmpty && !ApiProfile.isOpenRouterEndpoint(url)) {
+      setState(() => _error = '语音模型需要使用 OpenRouter 的 HTTPS 服务地址。');
+      return;
+    }
     if (_drawingModels.isNotEmpty &&
         !ApiProfile.supportsDrawing(_format, url)) {
       setState(
@@ -422,6 +455,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       apiKey: _key.text.trim(),
       enabled: _enabled,
       decisionModels: Set.unmodifiable(decisionModels),
+      voiceModels: Set.unmodifiable(_savedVoiceModels),
       drawingModels: Set.unmodifiable(_drawingModels),
     );
     // The active model in legacy settings has no provider ID. Keep its
@@ -463,7 +497,8 @@ class _ProviderEditorState extends State<_ProviderEditor> {
   String? _validateKey(String? value) {
     final key = (value ?? '').trim();
     if (key.isEmpty) {
-      if (_savedDecisionModels.isNotEmpty ||
+      if (_savedVoiceModels.isNotEmpty ||
+          _savedDecisionModels.isNotEmpty ||
           (_drawingModels.isNotEmpty &&
               ApiProfile.isOpenRouterEndpoint(_url.text.trim()))) {
         return '请输入 OpenRouter API Key。';
@@ -515,7 +550,10 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     final expanded = _editingModel == model;
     final decision = _decisionModels.contains(model);
     final drawing = _drawingModels.contains(model);
-    final kind = drawing
+    final voice = _voiceModels.contains(model);
+    final kind = voice
+        ? ModelKind.voice
+        : drawing
         ? ModelKind.drawing
         : decision
         ? ModelKind.decision
@@ -550,7 +588,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                         ),
                         if (!expanded)
                           Text(
-                            drawing
+                            voice
+                                ? ModelKind.voice.label
+                                : drawing
                                 ? ModelKind.drawing.label
                                 : decision
                                 ? decisionImageInputLabel(
@@ -578,6 +618,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                     onPressed: () => setState(() {
                       _capabilities.remove(model);
                       _decisionModels.remove(model);
+                      _voiceModels.remove(model);
                       _drawingModels.remove(model);
                       if (expanded) _editingModel = null;
                     }),
@@ -605,8 +646,12 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                     onChanged: _saving
                         ? null
                         : (kind) => setState(() {
+                            _voiceModels.remove(model);
                             _drawingModels.remove(model);
                             _decisionModels.remove(model);
+                            if (kind == ModelKind.voice) {
+                              _voiceModels.add(model);
+                            }
                             if (kind == ModelKind.decision) {
                               _decisionModels.add(model);
                             }
@@ -617,7 +662,11 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                           }),
                   ),
                   const SizedBox(height: 8),
-                  if (drawing) ...[
+                  if (voice) ...[
+                    const Text(
+                      '用于实时语音对话，需要支持 OpenAI Realtime 事件的 OpenRouter 模型。',
+                    ),
+                  ] else if (drawing) ...[
                     const Text('在画图页使用。可在设置中允许对话模型调用此模型画图。'),
                   ] else if (decision) ...[
                     Text(
@@ -745,6 +794,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                       ..clear()
                       ..['mock'] = const ModelCapabilities();
                     _decisionModels.clear();
+                    _voiceModels.clear();
                     _drawingModels.clear();
                     _editingModel = 'mock';
                     _key.clear();
@@ -855,11 +905,23 @@ class _ProviderEditorState extends State<_ProviderEditor> {
             '模型（${_capabilities.length}）',
             style: theme.textTheme.titleMedium,
           ),
-          if (!widget.addDecision)
+          if (!widget.addDecision && !widget.addVoice)
             TextButton.icon(
               onPressed: widget.chat.listModels == null ? null : _fetchModels,
               icon: const Icon(Icons.cloud_download_outlined, size: 18),
               label: const Text('获取模型列表'),
+            ),
+          if (widget.chat.listVoiceModels != null)
+            ValueListenableBuilder(
+              valueListenable: _url,
+              builder: (context, value, _) =>
+                  ApiProfile.isOpenRouterEndpoint(value.text.trim())
+                  ? TextButton.icon(
+                      onPressed: () => _fetchModels(voice: true),
+                      icon: const Icon(Icons.graphic_eq),
+                      label: const Text('在线获取语音模型'),
+                    )
+                  : const SizedBox.shrink(),
             ),
           if (widget.chat.listDecisionModels case final load?)
             ValueListenableBuilder(
@@ -888,7 +950,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         validator: _validateModels,
         decoration: InputDecoration(
           labelText: '模型名称',
-          hintText: '输入模型 ID',
+          hintText: widget.addVoice ? '例如 openai/gpt-realtime-2.1' : '输入模型 ID',
           helperText: '可批量粘贴，用换行或逗号分隔。',
           helperMaxLines: 2,
           errorMaxLines: 2,
@@ -903,7 +965,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       if (_capabilities.isNotEmpty)
         Text('点开模型，设置模型类型与能力。', style: theme.textTheme.bodySmall),
       if (_capabilities.length >
-              _decisionModels.length + _drawingModels.length &&
+              _decisionModels.length +
+                  _drawingModels.length +
+                  _voiceModels.length &&
           widget.chat.loadCapabilities != null)
         ValueListenableBuilder(
           valueListenable: _url,

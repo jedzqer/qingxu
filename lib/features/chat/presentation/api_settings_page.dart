@@ -228,7 +228,11 @@ class _ApiSettingsPageState extends State<ApiSettingsPage> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                if (provider.decisionModels.contains(preview))
+                                if (provider.voiceModels.contains(preview))
+                                  Text('语音', style: theme.textTheme.labelMedium)
+                                else if (provider.decisionModels.contains(
+                                  preview,
+                                ))
                                   Text('决策', style: theme.textTheme.labelMedium)
                                 else if (provider.drawingModels.contains(
                                   preview,
@@ -294,7 +298,15 @@ class _CapabilityIcons extends StatelessWidget {
   }
 }
 
-Future<void> addDecisionModel(BuildContext context, ChatController chat) async {
+Future<void> addDecisionModel(BuildContext context, ChatController chat) =>
+    _addOpenRouterModel(context, chat, voice: false);
+Future<void> addVoiceModel(BuildContext context, ChatController chat) =>
+    _addOpenRouterModel(context, chat, voice: true);
+Future<void> _addOpenRouterModel(
+  BuildContext context,
+  ChatController chat, {
+  required bool voice,
+}) async {
   final catalog = ModelCatalog(chat.settings);
   final providers = catalog.providers
       .where((provider) => ApiProfile.isOpenRouterEndpoint(provider.baseUrl))
@@ -330,7 +342,8 @@ Future<void> addDecisionModel(BuildContext context, ChatController chat) async {
         catalog: catalog,
         provider: provider,
         preset: ProviderPreset.openRouter,
-        addDecision: true,
+        addDecision: !voice,
+        addVoice: voice,
       ),
     ),
   );

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../decision/presentation/decision_page.dart';
+import '../../voice/voice_page.dart';
 import '../../drawing/presentation/drawing_page.dart';
 import '../../settings_controls.dart';
 import '../application/chat_controller.dart';
@@ -553,6 +554,7 @@ class _ChatPageState extends State<ChatPage> {
                     onSelect: _select,
                     onSettings: _openSettings,
                     onDecision: () => _openWorkspace(DecisionPage(chat: _chat)),
+                    onVoice: () => _openWorkspace(VoicePage(chat: _chat)),
                     onDrawing: () => _openWorkspace(DrawingPage(chat: _chat)),
                     onAction: (conversation, action) {
                       switch (action) {

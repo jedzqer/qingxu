@@ -45,11 +45,40 @@ Future<Map<String, ModelCapabilities>> fetchOpenRouterDecisionModels(
   decisions: true,
 );
 
+Future<Map<String, ModelCapabilities>> fetchOpenRouterVoiceModels(
+  ApiSettings settings,
+  ChatCancellation cancellation,
+) {
+  if (!ApiProfile.isOpenRouterEndpoint(settings.baseUrl) ||
+      settings.apiKey.isEmpty) {
+    throw const ChatException('请填写 OpenRouter 地址与密钥。');
+  }
+  return _fetchModelList(
+    Uri.https('openrouter.ai', '/api/alpha/realtime/models'),
+    ApiSettings(apiKey: settings.apiKey),
+    cancellation,
+    voice: true,
+  );
+}
+
+bool supportsRealtimeVoice(Map row) {
+  bool contains(String key, String field, String value) {
+    final entries = row[key];
+    return entries is List &&
+        entries.whereType<Map>().any((entry) => entry[field] == value);
+  }
+
+  return contains('input_modalities', 'type', 'audio') &&
+      contains('output_modalities', 'type', 'audio') &&
+      contains('endpoints', 'event_schema', 'openai_realtime');
+}
+
 Future<Map<String, ModelCapabilities>> _fetchModelList(
   Uri endpoint,
   ApiSettings settings,
   ChatCancellation cancellation, {
   bool decisions = false,
+  bool voice = false,
 }) async {
   cancellation.check();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
@@ -61,6 +90,7 @@ Future<Map<String, ModelCapabilities>> _fetchModelList(
         settings,
         cancellation,
         decisions: decisions,
+        voice: voice,
       ),
       cancellation.whenStopped.then<Never>((_) => throw const RequestStopped()),
     ]).timeout(const Duration(seconds: 30));
@@ -87,6 +117,7 @@ Future<Map<String, ModelCapabilities>> _listPages(
   ApiSettings settings,
   ChatCancellation cancellation, {
   required bool decisions,
+  required bool voice,
 }) async {
   const tooLarge = ChatException('模型列表过大，请手动填写模型 ID。');
   final gemini = settings.format == ApiFormat.gemini;
@@ -138,6 +169,7 @@ Future<Map<String, ModelCapabilities>> _listPages(
     final rows = payload[gemini ? 'models' : 'data'];
     if (rows is! List || rows.length > 10000) throw const FormatException();
     for (final row in rows.whereType<Map>()) {
+      if (voice && !supportsRealtimeVoice(row)) continue;
       final raw = row[gemini ? 'name' : 'id'];
       if (raw is! String ||
           raw.length > 512 ||

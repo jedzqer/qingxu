@@ -27,12 +27,14 @@ class ChatController extends ChangeNotifier {
     this._engine, {
     this.listModels,
     this.listDecisionModels,
+    this.listVoiceModels,
     this.loadCapabilities,
     this.sync,
   });
 
   final ModelListLoader? listModels;
   final DecisionModelListLoader? listDecisionModels;
+  final ModelListLoader? listVoiceModels;
   final ModelCapabilityLoader? loadCapabilities;
   final ChatStore _store;
   final SyncController? sync;
@@ -89,6 +91,7 @@ class ChatController extends ChangeNotifier {
       !_settings.onboardingCompleted &&
       _conversations.isEmpty &&
       !_settings.hasDecisionModels &&
+      !_settings.hasVoiceModels &&
       !_settings.hasDrawingModels &&
       !_settings.isConfigured;
   bool get busy => loading || loadFailed || _writing || _request != null;
@@ -245,6 +248,7 @@ class ChatController extends ChangeNotifier {
     try {
       if (settings.isConfigured ||
           settings.hasDecisionModels ||
+          settings.hasVoiceModels ||
           settings.hasDrawingModels ||
           _settings.onboardingCompleted) {
         settings = settings.copyWith(onboardingCompleted: true);
