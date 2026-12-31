@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../chat/domain/chat_models.dart';
+import 'echo_filter.dart';
 
 const _format = {'type': 'audio/pcm', 'rate': 24000};
 const _setup = {
@@ -36,7 +38,32 @@ Future<WebSocket> _connect(ApiProfile profile) => WebSocket.connect(
 
 /// A single foreground call. No microphone data or captions go to chat storage.
 class VoiceSession extends ChangeNotifier {
-  VoiceSession({this.connect = _connect});
+  VoiceSession({this.connect = _connect, this.strictEchoProtection = false});
+  final bool strictEchoProtection;
+  final _echo = EchoFilter();
+  final inputLevel = ValueNotifier<double>(0);
+  final outputLevel = ValueNotifier<double>(0);
+  final _seenEvents = <String>{};
+  Timer? _inputDecay;
+  bool get inputBlocked => muted || (strictEchoProtection && speaking);
+
+  // Map PCM16 RMS from -55 to -10 dBFS onto the display. A slow release
+  // keeps the level readable between syllables without retaining audio.
+  void _measure(ValueNotifier<double> level, Uint8List pcm) {
+    final samples = ByteData.sublistView(pcm);
+    final n = pcm.length ~/ 2;
+    if (n == 0) return;
+    var power = 0.0;
+    for (var i = 0; i < n; i++) {
+      final sample = samples.getInt16(2 * i, Endian.little) / 32768;
+      power += sample * sample;
+    }
+    final db = 10 * math.log(power / n) / math.ln10;
+    final value = ((db + 55) / 45).clamp(0.0, 1.0);
+    final next = math.max(value, level.value * .85);
+    level.value = next < .02 ? 0 : next;
+  }
+
   final Future<WebSocket> Function(ApiProfile) connect;
   static const _audio = MethodChannel('qingxu/voice');
   final _pending = Queue<Uint8List>();
@@ -51,10 +78,12 @@ class VoiceSession extends ChangeNotifier {
   bool ready = false;
   bool muted = false;
   bool speaking = false;
+  bool speechDetected = false;
   String? error;
   String caption = '';
   String? _reply;
   String? _interrupted;
+  bool _discardAnonymousAudio = false;
   bool _nextReply = true;
 
   Future<void> start(ApiProfile profile) async {
@@ -100,6 +129,10 @@ class VoiceSession extends ChangeNotifier {
 
   void toggleMute() {
     muted = !muted;
+    if (muted) {
+      inputLevel.value = 0;
+      speechDetected = false;
+    }
     notifyListeners();
   }
 
@@ -112,10 +145,24 @@ class VoiceSession extends ChangeNotifier {
       final input = await _audio.invokeMethod<Uint8List>('read');
       if (closed) return;
       if (input != null && input.isNotEmpty) {
+        final outgoing = inputBlocked
+            ? Uint8List(input.length)
+            : _echo.filter(input);
+        if (!inputBlocked) {
+          _measure(inputLevel, outgoing);
+          _inputDecay?.cancel();
+          if (inputLevel.value > 0) {
+            _inputDecay = Timer(
+              const Duration(milliseconds: 200),
+              () => inputLevel.value = 0,
+            );
+          }
+        }
+        // Keep server VAD timing intact while excluding loudspeaker feedback.
         _socket!.add(
           jsonEncode({
             'type': 'input_audio_buffer.append',
-            'audio': base64Encode(muted ? Uint8List(input.length) : input),
+            'audio': base64Encode(outgoing),
           }),
         );
       }
@@ -136,12 +183,18 @@ class VoiceSession extends ChangeNotifier {
       if (count < chunk.length) {
         _pending.addFirst(Uint8List.sublistView(chunk, count));
       }
+      final played = Uint8List.sublistView(chunk, 0, count);
+      if (!strictEchoProtection) _echo.played(played);
+      _measure(outputLevel, played);
       if (!speaking) {
+        speechDetected = false;
+        if (strictEchoProtection) inputLevel.value = 0;
         speaking = true;
         notifyListeners();
       }
       _tail?.cancel();
-      _tail = Timer(const Duration(milliseconds: 120), () {
+      _tail = Timer(const Duration(milliseconds: 240), () {
+        outputLevel.value = 0;
         speaking = false;
         notifyListeners();
       });
@@ -152,11 +205,32 @@ class VoiceSession extends ChangeNotifier {
     }
   }
 
+  void interrupt() {
+    if (closed) return;
+    outputLevel.value = 0;
+    _interrupted = _reply;
+    _discardAnonymousAudio = speaking && _reply == null && !_nextReply;
+    _pending.clear();
+    _bytes = 0;
+    _tail?.cancel();
+    speaking = false;
+    if (ready) {
+      unawaited(
+        _audio.invokeMethod<void>('flush').catchError((_) => _deviceError()),
+      );
+    }
+    notifyListeners();
+  }
+
   void _receive(dynamic message) {
     if (closed) return;
     try {
       final event = jsonDecode(message as String) as Map;
       final type = event['type'];
+      if (event['event_id'] case final String key when key.isNotEmpty) {
+        if (!_seenEvents.add(key)) return;
+        if (_seenEvents.length > 512) _seenEvents.remove(_seenEvents.first);
+      }
       final response = event['response'] as Map?;
       final id = (event['response_id'] ?? response?['id']) as String?;
       if (id != null && id == _interrupted) return;
@@ -166,26 +240,21 @@ class VoiceSession extends ChangeNotifier {
             _fail('语音服务拒绝了请求，请检查模型兼容性、额度和权限。');
           }
           return;
-        case 'input_audio_buffer.speech_started':
-          _interrupted = _reply;
-          _pending.clear();
-          _bytes = 0;
-          _tail?.cancel();
-          speaking = false;
-          if (ready) {
-            unawaited(
-              _audio
-                  .invokeMethod<void>('flush')
-                  .catchError((_) => _deviceError()),
-            );
-          }
+        case 'input_audio_buffer.speech_stopped':
+          speechDetected = false;
           notifyListeners();
           return;
+        case 'input_audio_buffer.speech_started':
+          speechDetected = true;
+          interrupt();
+          return;
         case 'response.created':
+          _discardAnonymousAudio = false;
           _reply = id;
           _nextReply = true;
           return;
         case 'response.done':
+          _discardAnonymousAudio = false;
           if (response?['status'] == 'failed') {
             _fail('模型回复失败，请检查实时语音服务。');
             return;
@@ -223,8 +292,9 @@ class VoiceSession extends ChangeNotifier {
       }.contains(type)) {
         return;
       }
+      if (_discardAnonymousAudio && id == null) return;
       if (_nextReply || (id != null && id != _reply)) {
-        _reply = id ?? _reply;
+        _reply = id;
         _nextReply = false;
         caption = '';
         notifyListeners();
@@ -261,8 +331,12 @@ class VoiceSession extends ChangeNotifier {
   void stop() {
     if (closed) return;
     closed = true;
+    _echo.clear();
     ready = false;
     speaking = false;
+    _inputDecay?.cancel();
+    inputLevel.value = 0;
+    outputLevel.value = 0;
     _timeout?.cancel();
     _pump?.cancel();
     _tail?.cancel();
@@ -275,6 +349,8 @@ class VoiceSession extends ChangeNotifier {
   @override
   void dispose() {
     stop();
+    inputLevel.dispose();
+    outputLevel.dispose();
     super.dispose();
   }
 }

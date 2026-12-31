@@ -390,6 +390,9 @@ void main() {
     await tester.tapAndSettle(find.text('model1 · OpenRouter'));
     await tester.tapAndSettle(find.text('model2 · OpenRouter').last);
     expect(find.text('model2 · OpenRouter'), findsOneWidget);
+    expect(find.text('自动过滤回声，可直接开口打断'), findsOneWidget);
+    await tester.tapAndSettle(find.text('强防回声'));
+    expect(find.text('AI 说话时暂停上传，可点按打断'), findsOneWidget);
     expect(find.text('开始对话'), findsOneWidget);
   });
   testWidgets('决策模型选择列表显示各模型的图片输入能力', (tester) async {
