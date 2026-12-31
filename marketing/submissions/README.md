@@ -35,3 +35,11 @@ HelloGitHub 投稿 https://github.com/521xueweihan/HelloGitHub/issues/5468
 使用 GitHub Pages 自带 Cayman 主题。浏览器提示主题的 Google Fonts 预加载警告，站点根域 favicon 返回 404，不影响正文、示例图和下载链接。本轮没有自定义主题。
 
 后续关注 HelloGitHub 审核反馈与实际访问、下载变化。尚未获得流量增长或新增用户数据，也未在 V2EX、酷安、Linux.do 发帖。
+
+## 科技爱好者周刊投稿
+
+2026-12-29 通过 ruanyf/weekly 的 GitHub Issue 提交作者自荐：https://github.com/ruanyf/weekly/issues/16445 。正文为单独改写的口语化版本，附排版示意图和下载链接，并注明图片是排版示意、不是应用截图。
+
+## 中国独立开发者项目列表投稿
+
+2026-12-29 提交 PR：https://github.com/1c7/chinese-independent-developer/pull/2830 ，同一条目同时加入轻叙 Qingxu 和 Manga Translator，等待合并。
